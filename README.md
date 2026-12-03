@@ -1,5 +1,13 @@
 # Hardening
 
+![GitHub all releases](https://img.shields.io/github/downloads/svetlyobg/Hardening/total?logo=GitHub&style=flat-square)
+![GitHub repo size](https://img.shields.io/github/repo-size/svetlyobg/Hardening)
+![GitHub top language](https://img.shields.io/github/languages/top/svetlyobg/Hardening)
+![GitHub language count](https://img.shields.io/github/languages/count/svetlyobg/Hardening)
+![GitHub pull requests](https://img.shields.io/github/issues-pr/svetlyobg/Hardening)
+![GitHub issues](https://img.shields.io/github/issues/svetlyobg/Hardening)
+![Twitter Follow](https://img.shields.io/twitter/follow/svkosev?style=social)
+
 **2026**
 
 [Security Content Application Protocols SCC 5.14.1 Windows](https://dl.dod.cyber.mil/wp-content/uploads/stigs/zip/scc-5.14.1_Windows_bundle.zip)
@@ -63,14 +71,6 @@ More detail, including Rollback, is in `Microsoft/Windows 11/README.md` and `Mic
 ### Updating to a newer STIG
 Download the new STIG zip, extract the `...Manual-xccdf.xml`, and run the two converters in `Microsoft/Common/`. `git diff` then shows exactly which rules changed.
 
-
-![GitHub all releases](https://img.shields.io/github/downloads/svetlyobg/Hardening/total?logo=GitHub&style=flat-square)
-![GitHub repo size](https://img.shields.io/github/repo-size/svetlyobg/Hardening)
-![GitHub top language](https://img.shields.io/github/languages/top/svetlyobg/Hardening)
-![GitHub language count](https://img.shields.io/github/languages/count/svetlyobg/Hardening)
-![GitHub pull requests](https://img.shields.io/github/issues-pr/svetlyobg/Hardening)
-![GitHub issues](https://img.shields.io/github/issues/svetlyobg/Hardening)
-![Twitter Follow](https://img.shields.io/twitter/follow/svkosev?style=social)
 
 Updated Links 2025! [SCAP 1.3 Content](https://www.cyber.mil/stigs/SCAP)| [Stigs](https://stigviewer.com/stigs) | [https://stigviewer.com/](https://stigviewer.com/)
 

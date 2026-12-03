@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repo is
+
+PowerShell tooling that audits and hardens Windows machines against the DISA STIG. There is no build step, package or CI test run (`.github/workflows/release.yml` only creates a GitHub Release when a `v*` tag is pushed).
+
+Only `Microsoft/Common/`, `Microsoft/Windows 11/` and `Microsoft/Windows Server 2025/` hold the current, data-driven automation. `Microsoft/Windows 10/`, `Windows Defender Antivirus/`, `MS Office/` (one `V-xxxxx.ps1`/`.bat` script per finding) and `files/` (STIG zips, STIG Viewer, LGPO, CIS-CAT, SCC) are older material, kept unchanged.
+
+## Running
+
+Run from the OS folder. The default mode is Audit (read-only). Apply and Rollback change the system, so run them on this machine only when the user explicitly asks.
+
+```powershell
+cd "Microsoft\Windows 11"          # or "Microsoft\Windows Server 2025"
+.\Run-Hardening.ps1                                     # registry rules, Audit
+.\Run-Hardening.ps1 -Policy                             # audit/account policy, Audit (needs elevation even to read)
+.\Run-Hardening.ps1 -Mode Apply -Severity CAT1,CAT2 -WhatIf
+.\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-<date>.json
+.\Run-Hardening.ps1 -Policy -Mode Rollback -BackupDir ..\Common\policy-backup-<date>
+.\Run-Hardening.ps1 -Policy -Role DC                    # Server 2025 only
+```
+If script execution is blocked, use `powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1 ...`.
+
+Regenerate the rule CSVs from a new STIG (extract `...Manual-xccdf.xml` from the zip in `files/`), then check the result with `git diff`:
+```powershell
+..\Common\Convert-StigToCsv.ps1       -XccdfFile <xml> -OutDir . -Prefix stig   # -> stig-settings.csv, stig-needs-review.csv
+..\Common\Convert-StigPolicyToCsv.ps1 -XccdfFile <xml> -OutDir .                # -> policy-settings.csv, policy-needs-review.csv
+```
+
+### Tests
+The repo has no test files. The pure helpers in `Invoke-PolicyHardening.ps1` (`Test-Compliant`, `ConvertTo-SidSet`, `Test-AuditCompliant`, `Get-SecPolicyDifference`) can be unit-tested without touching the system: dot-source the script (`. .\Microsoft\Common\Invoke-PolicyHardening.ps1 -PolicyFile x`) and it returns right after defining them (the `$MyInvocation.InvocationName -eq '.'` guard). Keep new comparison logic above that guard so it stays testable.
+
+## Architecture
+
+- **`Run-Hardening.ps1` (per OS)** is a thin wrapper. Without `-Policy` it runs only the registry engine on `stig-settings.csv` + `custom-settings.csv`. With `-Policy` it runs only the policy engine on `policy-settings.csv`. The two wrappers differ only in the Server `-Role` parameter; keep them in sync.
+- **`Common/Invoke-RegistryHardening.ps1`** reads CSVs (`Id,Severity,Path,Name,Type,Value,Description[,StigId]`). Paths are full `HKLM\...` paths used through `Registry::`. When the same Path+Name appears twice, the first row wins (the STIG file is listed before the custom one). A value counts as OK only if it exists, has the CSV's registry **type** and has the wanted value; a missing value is DIFF. Apply writes the old value (raw, unexpanded, with its original type, or `null` if it was absent) to `Common/backup-<timestamp>.json` **before** each change, atomically through a `.tmp` file. Rollback restores that type, or deletes values that were absent.
+- **`Common/Invoke-PolicyHardening.ps1`** handles three row types (`Type,Id,Severity,Role,Key,Op,Value,Description,StigId`):
+  - `Audit`: advanced audit policy via `auditpol` (English subcategory names). Apply only enables what is missing and never turns auditing off.
+  - `Account`: secedit `[System Access]` keys, compared with `Op` (`eq`, `ge`, `le`, `le_nz`, `ge_or0`).
+  - `Right`: secedit `[Privilege Rights]`, an exact SID-set match. It is off by default because it can lock users out, so it must be requested with `-PolicyType Right`.
+  - Apply first saves `audit.csv` + `secpol.inf` to `Common/policy-backup-<timestamp>/` and makes no change without a complete backup. It runs one `secedit /configure` with a fresh temp `.sdb` each time, then reads the settings back: rows become `APPLIED` only if they now comply, otherwise `FAILED`. Rollback also re-exports and diffs against the backup, and throws "Rollback INCOMPLETE" on any mismatch.
+- **Converters** treat the XCCDF purely as data. Anything that cannot be expressed exactly (ranges, conditional/NA, HKCU, non-registry, Deny-rights, unmapped accounts) goes to the `*-needs-review.csv` files with a reason instead of being guessed.
+- Backups are written next to the engines (`$PSScriptRoot` = `Microsoft/Common`) and are git-ignored.
+
+## Conventions
+
+- Generated CSVs (`stig-*`, `policy-*`) must not be hand-edited. Change the converter and regenerate. `custom-settings.csv` holds hand-written extras and may be edited.
+- Every change goes through `$PSCmdlet.ShouldProcess`, so `-WhatIf` works end to end, and `$ErrorActionPreference = 'Stop'` is set. Keep the order "back up first, then change, then verify" in any new Apply path.
+- Everything must work on Windows **Home** (no gpedit/LGPO), so use only the registry, `auditpol` and `secedit`.
+- The per-OS `README.md` files document parameters and caveats. Update them together with behaviour changes.
