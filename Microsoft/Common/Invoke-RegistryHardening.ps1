@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Registry-based hardening engine. Works on Windows Home too (no gpedit/LGPO needed).
 .PARAMETER SettingsFile
@@ -9,9 +9,12 @@
   Rollback restore values from -BackupFile
 .PARAMETER Severity
   Limit to CAT1, CAT2 or CAT3 (default: all)
+.PARAMETER Language
+  Output language: en (default) or bg.
 .EXAMPLE
-  .\Invoke-RegistryHardening.ps1 -SettingsFile '..\Windows 11\settings.csv'
-  .\Invoke-RegistryHardening.ps1 -SettingsFile '..\Windows 11\settings.csv' -Mode Apply -Severity CAT1,CAT2
+  .\Invoke-RegistryHardening.ps1 -SettingsFile '..\Windows 11\stig-settings.csv'
+  .\Invoke-RegistryHardening.ps1 -SettingsFile '..\Windows 11\stig-settings.csv' -Language bg
+  .\Invoke-RegistryHardening.ps1 -SettingsFile '..\Windows 11\stig-settings.csv' -Mode Apply -Severity CAT1,CAT2
   .\Invoke-RegistryHardening.ps1 -SettingsFile x.csv -Mode Rollback -BackupFile .\backup-20260101-120000.json
 #>
 [CmdletBinding(SupportsShouldProcess)]
@@ -19,9 +22,38 @@ param(
     [Parameter(Mandatory)][string[]]$SettingsFile,
     [ValidateSet('Audit', 'Apply', 'Rollback')][string]$Mode = 'Audit',
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
-    [string]$BackupFile
+    [string]$BackupFile,
+    [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 $ErrorActionPreference = 'Stop'
+
+$msg = if ($Language -eq 'bg') {
+    @{
+        Header        = 'ОС: {0} (сборка {1}) | Режим: {2}'
+        NeedAdmin     = 'Стартирайте като администратор за Apply/Rollback.'
+        NeedBackup    = '-BackupFile е задължителен за Rollback.'
+        Remove        = 'Изтриване'
+        Restore       = 'Възстановяване на {0}'
+        RollbackDone  = 'Възстановяването (Rollback) завърши.'
+        WrongType     = '{0} ({1}, а не {2})'
+        SetValue      = 'Задаване на {0}'
+        BackupCreated = 'Архивен файл: {0}  (връщане с -Mode Rollback -BackupFile ...)'
+        BackupSaved   = 'Архивът е запазен: {0}  (връщане с -Mode Rollback -BackupFile ...)'
+    }
+} else {
+    @{
+        Header        = 'OS: {0} (build {1}) | Mode: {2}'
+        NeedAdmin     = 'Run as Administrator for Apply/Rollback.'
+        NeedBackup    = '-BackupFile is required for Rollback.'
+        Remove        = 'Remove'
+        Restore       = 'Restore {0}'
+        RollbackDone  = 'Rollback done.'
+        WrongType     = '{0} ({1}, not {2})'
+        SetValue      = 'Set {0}'
+        BackupCreated = 'Backup file: {0}  (undo with -Mode Rollback -BackupFile ...)'
+        BackupSaved   = 'Backup saved: {0}  (undo with -Mode Rollback -BackupFile ...)'
+    }
+}
 
 function Test-Admin {
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -35,19 +67,19 @@ function Get-Current($path, $name) {
 }
 
 $os = Get-CimInstance Win32_OperatingSystem
-Write-Host "OS: $($os.Caption) (build $($os.BuildNumber)) | Mode: $Mode" -ForegroundColor Cyan
-if ($Mode -ne 'Audit' -and -not (Test-Admin)) { throw 'Run as Administrator for Apply/Rollback.' }
+Write-Host ($msg.Header -f $os.Caption, $os.BuildNumber, $Mode) -ForegroundColor Cyan
+if ($Mode -ne 'Audit' -and -not (Test-Admin)) { throw $msg.NeedAdmin }
 
 if ($Mode -eq 'Rollback') {
-    if (-not $BackupFile) { throw '-BackupFile is required for Rollback.' }
+    if (-not $BackupFile) { throw $msg.NeedBackup }
     foreach ($b in (Get-Content $BackupFile -Raw | ConvertFrom-Json)) {
         $key = "Registry::$($b.Path)"
         if ($null -eq $b.Old) {
-            if ($PSCmdlet.ShouldProcess("$($b.Path)\$($b.Name)", 'Remove')) {
+            if ($PSCmdlet.ShouldProcess("$($b.Path)\$($b.Name)", $msg.Remove)) {
                 Remove-ItemProperty -LiteralPath $key -Name $b.Name -ErrorAction SilentlyContinue
             }
         }
-        elseif ($PSCmdlet.ShouldProcess("$($b.Path)\$($b.Name)", "Restore $($b.Old)")) {
+        elseif ($PSCmdlet.ShouldProcess("$($b.Path)\$($b.Name)", ($msg.Restore -f $b.Old))) {
             if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
             # JSON turns arrays into generic ones - give them back their registry type
             $old = $b.Old
@@ -56,7 +88,7 @@ if ($Mode -eq 'Rollback') {
             New-ItemProperty -LiteralPath $key -Name $b.Name -Value $old -PropertyType $b.Type -Force | Out-Null
         }
     }
-    Write-Host 'Rollback done.' -ForegroundColor Green
+    Write-Host $msg.RollbackDone -ForegroundColor Green
     return
 }
 
@@ -74,9 +106,9 @@ foreach ($r in $rows) {
     # the type must match too: the text "1" is not the DWord 1
     $kind = if ($null -ne $cur) { "$((Get-Item -LiteralPath "Registry::$($r.Path)").GetValueKind($r.Name))" }
     $ok = ($null -ne $cur) -and ($kind -eq $r.Type) -and ("$cur" -eq "$want")
-    $shown = if ($null -ne $cur -and $kind -ne $r.Type) { "$cur ($kind, not $($r.Type))" } else { $cur }
+    $shown = if ($null -ne $cur -and $kind -ne $r.Type) { $msg.WrongType -f $cur, $kind, $r.Type } else { $cur }
     $state = if ($ok) { 'OK' } else { 'DIFF' }
-    if (-not $ok -and $Mode -eq 'Apply' -and $PSCmdlet.ShouldProcess("$($r.Path)\$($r.Name)", "Set $want")) {
+    if (-not $ok -and $Mode -eq 'Apply' -and $PSCmdlet.ShouldProcess("$($r.Path)\$($r.Name)", ($msg.SetValue -f $want))) {
         # save the old value to disk BEFORE changing it, so an interrupted Apply can still be rolled back.
         # Write to a temp file and swap it in, so the existing backup is never left half-written.
         # Keep the ORIGINAL type and the raw (unexpanded) value. For a value that does not exist yet, Old stays null.
@@ -90,7 +122,7 @@ foreach ($r in $rows) {
         $backup += [pscustomobject]@{ Path = $r.Path; Name = $r.Name; Type = $oldType; Old = $old }
         ConvertTo-Json -InputObject $backup | Set-Content -LiteralPath "$BackupFile.tmp" -Encoding UTF8 -Confirm:$false
         Move-Item -LiteralPath "$BackupFile.tmp" -Destination $BackupFile -Force -Confirm:$false
-        if ($backup.Count -eq 1) { Write-Host "Backup file: $BackupFile  (undo with -Mode Rollback -BackupFile ...)" -ForegroundColor Yellow }
+        if ($backup.Count -eq 1) { Write-Host ($msg.BackupCreated -f $BackupFile) -ForegroundColor Yellow }
         if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
         New-ItemProperty -LiteralPath $key -Name $r.Name -Value $want -PropertyType $r.Type -Force | Out-Null
         $state = 'APPLIED'
@@ -101,5 +133,5 @@ $report | Format-Table -AutoSize
 Write-Host (($report | Group-Object State | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ' | ') -ForegroundColor Cyan
 
 if ($backup.Count) {
-    Write-Host "Backup saved: $BackupFile  (undo with -Mode Rollback -BackupFile ...)" -ForegroundColor Yellow
+    Write-Host ($msg.BackupSaved -f $BackupFile) -ForegroundColor Yellow
 }

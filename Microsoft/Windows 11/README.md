@@ -4,6 +4,7 @@ Registry-based, so it also works on **Windows Home** (no gpedit / LGPO required)
 
 ```powershell
 .\Run-Hardening.ps1                                  # Audit only, changes nothing
+.\Run-Hardening.ps1 -Language bg                     # Bulgarian console output (default: en)
 .\Run-Hardening.ps1 -Mode Apply -Severity CAT1,CAT2 -WhatIf   # preview
 .\Run-Hardening.ps1 -Mode Apply -Severity CAT1,CAT2  # as Administrator; saves a backup first
 .\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-<date>.json

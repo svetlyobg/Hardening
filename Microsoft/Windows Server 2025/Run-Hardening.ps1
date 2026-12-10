@@ -18,10 +18,11 @@ param(
     [switch]$Policy,
     [ValidateSet('Audit', 'Account', 'Right')][string[]]$PolicyType = @('Audit', 'Account'),
     [ValidateSet('Member', 'DC')][string]$Role = 'Member',
-    [string]$BackupDir
+    [string]$BackupDir,
+    [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 if ($Policy) {
-    $splat = @{ PolicyFile = (Join-Path $PSScriptRoot 'policy-settings.csv'); Mode = $Mode; Type = $PolicyType; Role = $Role }
+    $splat = @{ PolicyFile = (Join-Path $PSScriptRoot 'policy-settings.csv'); Mode = $Mode; Type = $PolicyType; Role = $Role; Language = $Language }
     if ($Severity) { $splat.Severity = $Severity }
     if ($BackupDir) { $splat.BackupDir = $BackupDir }
     if ($WhatIfPreference) { $splat.WhatIf = $true }
@@ -29,7 +30,7 @@ if ($Policy) {
     return
 }
 $files = 'stig-settings.csv', 'custom-settings.csv' | ForEach-Object { Join-Path $PSScriptRoot $_ }
-$splat = @{ SettingsFile = $files; Mode = $Mode }
+$splat = @{ SettingsFile = $files; Mode = $Mode; Language = $Language }
 if ($Severity) { $splat.Severity = $Severity }
 if ($BackupFile) { $splat.BackupFile = $BackupFile }
 if ($WhatIfPreference) { $splat.WhatIf = $true }

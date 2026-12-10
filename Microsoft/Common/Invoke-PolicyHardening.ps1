@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Applies / audits the non-registry STIG rules: advanced audit policy (auditpol), account & password policy and
   user rights (secedit). Works on Windows Home too (auditpol and secedit ship with every edition).
@@ -11,11 +11,14 @@
   people out of network shares / RDP / local logon - request it explicitly with -Type Right.
 .PARAMETER Role
   Server STIGs split rules by role. Member (default) = member/standalone server + client, DC = domain controller.
+.PARAMETER Language
+  Output language: en (default) or bg.
 .NOTES
   Needs an elevated prompt for every mode (auditpol/secedit refuse otherwise).
   Subcategory names are the English auditpol names.
 .EXAMPLE
   .\Invoke-PolicyHardening.ps1 -PolicyFile '..\Windows 11\policy-settings.csv'
+  .\Invoke-PolicyHardening.ps1 -PolicyFile '..\Windows 11\policy-settings.csv' -Language bg
   .\Invoke-PolicyHardening.ps1 -PolicyFile ... -Mode Apply -Type Audit -WhatIf
   .\Invoke-PolicyHardening.ps1 -PolicyFile ... -Mode Rollback -BackupDir .\policy-backup-20260101-120000
 #>
@@ -26,7 +29,8 @@ param(
     [ValidateSet('Audit', 'Account', 'Right')][string[]]$Type = @('Audit', 'Account'),
     [ValidateSet('Member', 'DC')][string]$Role = 'Member',
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
-    [string]$BackupDir
+    [string]$BackupDir,
+    [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -77,13 +81,71 @@ function Get-SecPolicyDifference {
 
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests: stop after defining helpers
 
+$msg = if ($Language -eq 'bg') {
+    @{
+        NeedAdmin        = 'Стартирайте PowerShell като администратор — auditpol/secedit го изискват дори за Audit.'
+        SecExportFail    = 'secedit /export неуспешен (код {0})'
+        AuditGetFail     = 'auditpol /get неуспешен (код {0})'
+        NeedBackupDir    = '-BackupDir е задължителен за Rollback.'
+        MissingAuditCsv  = 'политика за одит: audit.csv липсва в архива'
+        AuditPolicy      = 'политика за одит'
+        Restore          = 'възстановяване'
+        AuditRestoreFail = 'политика за одит: auditpol /restore върна код {0}'
+        MissingSecInf    = 'политика за сигурност: secpol.inf липсва в архива'
+        SecAndRights     = 'политика за сигурност и потребителски права'
+        SecConfigFail    = 'политика за сигурност: secedit /configure върна код {0} (вижте %windir%\security\logs\scesrv.log)'
+        SecStillDiffers  = 'политика за сигурност: все още се различава от архива: {0}'
+        Restored         = 'Възстановено: {0}'
+        RollbackFailed   = "Възстановяването (Rollback) е НЕПЪЛНО:`n - {0}"
+        NothingRestored  = 'Нищо не беше възстановено.'
+        Header           = 'ОС: {0} (сборка {1}) | Режим: {2} | Типове: {3} | Роля: {4}'
+        BackupAction     = 'Създаване на архив на политиката за одит и сигурност'
+        BackupFail       = 'auditpol /backup неуспешен (код {0}) — нищо не беше променено.'
+        BackupSaved      = 'Архивът е запазен: {0}'
+        BackupDeclined   = 'Архивирането беше отказано — нищо не беше променено.'
+        AuditSetFail     = 'auditpol неуспешен за {0}'
+        SecPolicyTarget  = 'политика за сигурност'
+        SecConfigureDesc = 'secedit /configure ({0} акаунт, {1} права)'
+        SecConfigureWarn = 'secedit /configure върна код {0} (вижте %windir%\security\logs\scesrv.log)'
+        NotAppliedWarn   = '{0} настройки не бяха приложени — вижте редовете с FAILED.'
+    }
+} else {
+    @{
+        NeedAdmin        = 'Run from an elevated (Administrator) PowerShell - auditpol/secedit need it, even for Audit.'
+        SecExportFail    = 'secedit /export failed ({0})'
+        AuditGetFail     = 'auditpol /get failed (exit {0})'
+        NeedBackupDir    = '-BackupDir is required for Rollback.'
+        MissingAuditCsv  = 'audit policy: audit.csv is missing from the backup'
+        AuditPolicy      = 'audit policy'
+        Restore          = 'restore'
+        AuditRestoreFail = 'audit policy: auditpol /restore returned {0}'
+        MissingSecInf    = 'security policy: secpol.inf is missing from the backup'
+        SecAndRights     = 'security policy and user rights'
+        SecConfigFail    = 'security policy: secedit /configure returned {0} (see %windir%\security\logs\scesrv.log)'
+        SecStillDiffers  = 'security policy: still differs from the backup: {0}'
+        Restored         = 'Restored: {0}'
+        RollbackFailed   = "Rollback INCOMPLETE:`n - {0}"
+        NothingRestored  = 'Nothing was restored.'
+        Header           = 'OS: {0} (build {1}) | Mode: {2} | Types: {3} | Role: {4}'
+        BackupAction     = 'Create backup of audit + security policy'
+        BackupFail       = 'auditpol /backup failed (exit {0}) - nothing was changed.'
+        BackupSaved      = 'Backup saved: {0}'
+        BackupDeclined   = 'Backup declined - nothing was changed.'
+        AuditSetFail     = 'auditpol failed for {0}'
+        SecPolicyTarget  = 'security policy'
+        SecConfigureDesc = 'secedit /configure ({0} account, {1} rights)'
+        SecConfigureWarn = 'secedit /configure returned {0} (see %windir%\security\logs\scesrv.log)'
+        NotAppliedWarn   = '{0} setting(s) were not applied - see the FAILED rows.'
+    }
+}
+
 # ---------- system access ----------
 function Test-Admin { ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
-if (-not (Test-Admin)) { throw 'Run from an elevated (Administrator) PowerShell - auditpol/secedit need it, even for Audit.' }
+if (-not (Test-Admin)) { throw $msg.NeedAdmin }
 
 function Export-SecPolicy([string]$Path) {
     & secedit.exe /export /cfg $Path /areas SECURITYPOLICY USER_RIGHTS /quiet | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "secedit /export failed ($LASTEXITCODE)" }
+    if ($LASTEXITCODE -ne 0) { throw ($msg.SecExportFail -f $LASTEXITCODE) }
 }
 function Read-Ini([string]$Path) {
     $h = @{}; $sec = ''
@@ -101,7 +163,7 @@ function Get-AuditSetting([string]$Sub) {
         $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
         $lines = & auditpol.exe /get /category:* /r 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -match ',' }
         $ErrorActionPreference = $old
-        if ($LASTEXITCODE -ne 0 -or -not $lines) { throw "auditpol /get failed (exit $LASTEXITCODE)" }
+        if ($LASTEXITCODE -ne 0 -or -not $lines) { throw ($msg.AuditGetFail -f $LASTEXITCODE) }
         foreach ($l in ($lines | Select-Object -Skip 1)) {
             $f = $l -split ','
             if ($f.Count -ge 5) { $script:AuditTable[$f[2].Trim()] = $f[4].Trim() }
@@ -135,33 +197,33 @@ function Get-RowResult($Row, [hashtable]$Ini) {
 }
 
 if ($Mode -eq 'Rollback') {
-    if (-not $BackupDir -or -not (Test-Path $BackupDir)) { throw '-BackupDir is required for Rollback.' }
+    if (-not $BackupDir -or -not (Test-Path $BackupDir)) { throw $msg.NeedBackupDir }
     $auditFile = Join-Path $BackupDir 'audit.csv'
     $secFile = Join-Path $BackupDir 'secpol.inf'
     $done = @(); $failed = @()
 
-    if (-not (Test-Path -LiteralPath $auditFile)) { $failed += 'audit policy: audit.csv is missing from the backup' }
-    elseif ($PSCmdlet.ShouldProcess('audit policy', 'restore')) {
+    if (-not (Test-Path -LiteralPath $auditFile)) { $failed += $msg.MissingAuditCsv }
+    elseif ($PSCmdlet.ShouldProcess($msg.AuditPolicy, $msg.Restore)) {
         & auditpol.exe /restore /file:"$auditFile" | Out-Null
-        if ($LASTEXITCODE -ne 0) { $failed += "audit policy: auditpol /restore returned $LASTEXITCODE" } else { $done += 'audit policy' }
+        if ($LASTEXITCODE -ne 0) { $failed += ($msg.AuditRestoreFail -f $LASTEXITCODE) } else { $done += $msg.AuditPolicy }
     }
 
-    if (-not (Test-Path -LiteralPath $secFile)) { $failed += 'security policy: secpol.inf is missing from the backup' }
-    elseif ($PSCmdlet.ShouldProcess('security policy / user rights', 'restore')) {
+    if (-not (Test-Path -LiteralPath $secFile)) { $failed += $msg.MissingSecInf }
+    elseif ($PSCmdlet.ShouldProcess($msg.SecAndRights, $msg.Restore)) {
         $code = Invoke-SecEditConfigure $secFile
         # read the policy back: exit code 0 alone does not prove that every setting returned
         $now = Join-Path $env:TEMP ("secpol-{0}.inf" -f [guid]::NewGuid())
         Export-SecPolicy $now
         $diff = @(Get-SecPolicyDifference (Read-Ini $secFile) (Read-Ini $now))
         Remove-Item -LiteralPath $now -ErrorAction SilentlyContinue -Confirm:$false
-        if ($code -ne 0) { $failed += "security policy: secedit /configure returned $code (see %windir%\security\logs\scesrv.log)" }
-        if ($diff) { $failed += "security policy: still differs from the backup: $(($diff | Sort-Object) -join ', ')" }
-        if ($code -eq 0 -and -not $diff) { $done += 'security policy and user rights' }
+        if ($code -ne 0) { $failed += ($msg.SecConfigFail -f $code) }
+        if ($diff) { $failed += ($msg.SecStillDiffers -f (($diff | Sort-Object) -join ', ')) }
+        if ($code -eq 0 -and -not $diff) { $done += $msg.SecAndRights }
     }
 
-    if ($done) { Write-Host "Restored: $($done -join ', ')" -ForegroundColor Green }
-    if ($failed) { throw ("Rollback INCOMPLETE:`n - " + ($failed -join "`n - ")) }
-    if (-not $done) { Write-Host 'Nothing was restored.' -ForegroundColor Yellow }
+    if ($done) { Write-Host ($msg.Restored -f ($done -join ', ')) -ForegroundColor Green }
+    if ($failed) { throw ($msg.RollbackFailed -f ($failed -join "`n - ")) }
+    if (-not $done) { Write-Host $msg.NothingRestored -ForegroundColor Yellow }
     return
 }
 
@@ -171,7 +233,7 @@ if ($Severity) { $rows = $rows | Where-Object { $Severity -contains $_.Severity 
 $rows = @($rows)
 
 $os = Get-CimInstance Win32_OperatingSystem
-Write-Host "OS: $($os.Caption) (build $($os.BuildNumber)) | Mode: $Mode | Types: $($Type -join ',') | Role: $Role" -ForegroundColor Cyan
+Write-Host ($msg.Header -f $os.Caption, $os.BuildNumber, $Mode, ($Type -join ','), $Role) -ForegroundColor Cyan
 
 $tmp = Join-Path $env:TEMP ("secpol-{0}.inf" -f [guid]::NewGuid())
 Export-SecPolicy $tmp
@@ -194,14 +256,14 @@ foreach ($r in $rows) {
 if ($Mode -eq 'Apply' -and ($auditNeed.Count + $accountSet.Count + $rightSet.Count)) {
     $BackupDir = Join-Path $PSScriptRoot ('policy-backup-{0:yyyyMMdd-HHmmss}' -f (Get-Date))
     # no complete backup = no changes
-    if ($PSCmdlet.ShouldProcess($BackupDir, 'Create backup of audit + security policy')) {
+    if ($PSCmdlet.ShouldProcess($BackupDir, $msg.BackupAction)) {
         New-Item -ItemType Directory -Path $BackupDir -Confirm:$false | Out-Null
         & auditpol.exe /backup /file:"$BackupDir\audit.csv" | Out-Null
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$BackupDir\audit.csv")) { throw "auditpol /backup failed (exit $LASTEXITCODE) - nothing was changed." }
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$BackupDir\audit.csv")) { throw ($msg.BackupFail -f $LASTEXITCODE) }
         Copy-Item -LiteralPath $tmp -Destination "$BackupDir\secpol.inf" -Confirm:$false
-        Write-Host "Backup saved: $BackupDir" -ForegroundColor Yellow
+        Write-Host ($msg.BackupSaved -f $BackupDir) -ForegroundColor Yellow
     }
-    elseif (-not $WhatIfPreference) { throw 'Backup declined - nothing was changed.' }
+    elseif (-not $WhatIfPreference) { throw $msg.BackupDeclined }
     $tried = @{}   # "Type|Setting" for which a change was actually attempted
     # audit policy: only switch on what is missing, never turn anything off
     foreach ($sub in $auditNeed.Keys) {
@@ -209,7 +271,7 @@ if ($Mode -eq 'Apply' -and ($auditNeed.Count + $accountSet.Count + $rightSet.Cou
         $aa = @("/set", "/subcategory:$sub")
         if ($want -match 'Success') { $aa += '/success:enable' }
         if ($want -match 'Failure') { $aa += '/failure:enable' }
-        if ($PSCmdlet.ShouldProcess("auditpol $sub", ($aa -join ' '))) { $tried["Audit|$sub"] = $true; & auditpol.exe @aa | Out-Null; if ($LASTEXITCODE -ne 0) { Write-Warning "auditpol failed for $sub" } }
+        if ($PSCmdlet.ShouldProcess("auditpol $sub", ($aa -join ' '))) { $tried["Audit|$sub"] = $true; & auditpol.exe @aa | Out-Null; if ($LASTEXITCODE -ne 0) { Write-Warning ($msg.AuditSetFail -f $sub) } }
     }
     # account policy + user rights via one INF
     if ($accountSet.Count + $rightSet.Count) {
@@ -219,11 +281,11 @@ if ($Mode -eq 'Apply' -and ($auditNeed.Count + $accountSet.Count + $rightSet.Cou
         if ($accountSet.Count) { [void]$sb.AppendLine('[System Access]'); foreach ($k in $accountSet.Keys) { [void]$sb.AppendLine("$k = $($accountSet[$k])") } }
         if ($rightSet.Count) { [void]$sb.AppendLine('[Privilege Rights]'); foreach ($k in $rightSet.Keys) { [void]$sb.AppendLine("$k = " + ($rightSet[$k] -replace ';', ',')) } }
         Set-Content -LiteralPath $inf -Value $sb.ToString() -Encoding Unicode
-        if ($PSCmdlet.ShouldProcess('security policy', "secedit /configure ($($accountSet.Count) account, $($rightSet.Count) rights)")) {
+        if ($PSCmdlet.ShouldProcess($msg.SecPolicyTarget, ($msg.SecConfigureDesc -f $accountSet.Count, $rightSet.Count))) {
             foreach ($k in $accountSet.Keys) { $tried["Account|$k"] = $true }
             foreach ($k in $rightSet.Keys) { $tried["Right|$k"] = $true }
             $code = Invoke-SecEditConfigure $inf
-            if ($code -ne 0) { Write-Warning "secedit /configure returned $code (see %windir%\security\logs\scesrv.log)" }
+            if ($code -ne 0) { Write-Warning ($msg.SecConfigureWarn -f $code) }
         }
         Remove-Item $inf -ErrorAction SilentlyContinue
     }
@@ -245,4 +307,4 @@ Remove-Item $tmp -ErrorAction SilentlyContinue
 $report | Format-Table -AutoSize
 Write-Host (($report | Group-Object State | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ' | ') -ForegroundColor Cyan
 $notApplied = @($report | Where-Object State -eq 'FAILED').Count
-if ($notApplied) { Write-Warning "$notApplied setting(s) were not applied - see the FAILED rows." }
+if ($notApplied) { Write-Warning ($msg.NotAppliedWarn -f $notApplied) }
