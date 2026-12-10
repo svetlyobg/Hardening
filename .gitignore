@@ -4,6 +4,9 @@ Microsoft/Common/policy-backup-*/
 Microsoft/Common/modular-backup-*/
 Microsoft/Common/gpo-export-*/
 
+# STIG update check reports, baseline and downloads (Get-StigUpdates.ps1)
+Microsoft/Common/stig-updates/
+
 # Visual Studio local workspace files
 .vs/
 

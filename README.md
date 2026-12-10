@@ -127,7 +127,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1 -Languag
 
 ### Обновяване до по-нов STIG
 
-Изтеглете новия STIG архив, разархивирайте `...Manual-xccdf.xml` и пуснете двата конвертора в `Microsoft/Common/`. След това `git diff` показва точно кои правила са се променили.
+Проверете дали има нова версия с `Microsoft/Common/Get-StigUpdates.ps1`. Скриптът само чете публичния каталог на [cyber.mil](https://www.cyber.mil/stigs/downloads) и не променя системата:
+
+```powershell
+cd Microsoft\Common
+.\Get-StigUpdates.ps1 -Language bg                 # STIG zip-овете във files/ спрямо най-новата версия + нови/обновени записи
+.\Get-StigUpdates.ps1 -All                         # целият каталог, не само Windows/Microsoft
+.\Get-StigUpdates.ps1 -Keyword 'vmware','server 2025'
+.\Get-StigUpdates.ps1 -Download -WhatIf            # кои нови файлове ще се свалят
+```
+
+Отчетите (`stigs_repo_versions.csv`, `stigs_all.csv`, `stigs_new_and_updated.csv`, `stigs_new_links.txt`) и базата от предишната проверка (`stigs_baseline.json`) се записват в `Microsoft/Common/stig-updates/`, която git пренебрегва. При `-Download` се свалят само файлове от `dl.dod.cyber.mil` и `dl.cyber.mil` в `stig-updates/downloads/`. Те не се разархивират и не се пускат. Ако сваляне се провали, базата не се обновява и промените се показват отново при следващата проверка.
+
+След това сложете новия zip във `files/`, разархивирайте `...Manual-xccdf.xml` и пуснете двата конвертора в `Microsoft/Common/`. След това `git diff` показва точно кои правила са се променили.
+
+Скриптът ползва същата публична (гост) заявка, с която страницата на cyber.mil зарежда каталога. Ако cyber.mil смени вътрешния идентификатор `@udd/01pRw0000002mOj`, скриптът спира с грешка. Тогава отворете страницата с `F12 → Network → Fetch/XHR`, намерете POST заявката `execute?language=en-US...`, вземете новия `classname` от раздела **Payload** и го сменете в `Get-StigUpdates.ps1`.
 
 ### Тестове
 
@@ -273,7 +287,21 @@ More detail (including `Rollback` and `-Role DC`) is in `Microsoft/Windows 11/RE
 
 ### Updating to a newer STIG
 
-Download the new STIG zip, extract the `...Manual-xccdf.xml`, and run the two converters in `Microsoft/Common/`. Then run `git diff` to see exactly which rules changed.
+Check for a newer release with `Microsoft/Common/Get-StigUpdates.ps1`. It only reads the public [cyber.mil](https://www.cyber.mil/stigs/downloads) catalog and does not change the system:
+
+```powershell
+cd Microsoft\Common
+.\Get-StigUpdates.ps1                              # STIG zips in files/ vs the latest release + new/updated entries
+.\Get-StigUpdates.ps1 -All                         # the whole catalog, not only Windows/Microsoft
+.\Get-StigUpdates.ps1 -Keyword 'vmware','server 2025'
+.\Get-StigUpdates.ps1 -Download -WhatIf            # which new files would be downloaded
+```
+
+Reports (`stigs_repo_versions.csv`, `stigs_all.csv`, `stigs_new_and_updated.csv`, `stigs_new_links.txt`) and the previous-run baseline (`stigs_baseline.json`) go to `Microsoft/Common/stig-updates/`, which git ignores. `-Download` saves files only from `dl.dod.cyber.mil` and `dl.cyber.mil` to `stig-updates/downloads/`; they are never extracted or run. If a download fails, the baseline is not updated, so the same changes are reported again next time.
+
+Then put the new zip in `files/`, extract the `...Manual-xccdf.xml`, and run the two converters in `Microsoft/Common/`. Then run `git diff` to see exactly which rules changed.
+
+The script uses the same public (guest) request the cyber.mil page uses to load its catalog. If cyber.mil changes the internal id `@udd/01pRw0000002mOj`, the script stops with an error. Open the page with `F12 → Network → Fetch/XHR`, find the POST request `execute?language=en-US...`, copy the new `classname` from the **Payload** tab and replace it in `Get-StigUpdates.ps1`.
 
 ### Tests
 
