@@ -82,7 +82,14 @@ cd "Microsoft\Windows 11"
 .\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-YYYYMMDD-HHMMSS.json
 ```
 
-Ако изпълнението на скриптове е блокирано от ExecutionPolicy:
+Ако изпълнението на скриптове е блокирано от ExecutionPolicy (важи само за текущия прозорец):
+
+```powershell
+Set-ExecutionPolicy Bypass -Scope Process
+.\Run-Hardening.ps1 -Language bg
+```
+
+Или с еднократно стартиране:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1 -Language bg
@@ -193,7 +200,14 @@ cd "Microsoft\Windows 11"
 .\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-YYYYMMDD-HHMMSS.json
 ```
 
-If script execution is blocked by ExecutionPolicy:
+If script execution is blocked by ExecutionPolicy (affects only the current PowerShell window):
+
+```powershell
+Set-ExecutionPolicy Bypass -Scope Process
+.\Run-Hardening.ps1
+```
+
+Or as a one-off invocation:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1

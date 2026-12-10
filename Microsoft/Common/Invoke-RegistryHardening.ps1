@@ -129,8 +129,28 @@ foreach ($r in $rows) {
     }
     $report += [pscustomobject]@{ Id = $r.Id; Sev = $r.Severity; State = $state; Current = $shown; Wanted = $want; Setting = $r.Name; Description = $r.Description }
 }
-$report | Format-Table -AutoSize
-Write-Host (($report | Group-Object State | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ' | ') -ForegroundColor Cyan
+$report | ForEach-Object {
+    if ($Language -eq 'bg') {
+        $st = switch ($_.State) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } default { $_.State } }
+        [pscustomobject]@{
+            'ID'        = $_.Id
+            'Крит.'     = $_.Sev
+            'Статус'    = $st
+            'Текущо'    = $_.Current
+            'Изисквано' = $_.Wanted
+            'Настройка' = $_.Setting
+            'Описание'  = $_.Description
+        }
+    } else {
+        $_
+    }
+} | Format-Table -AutoSize
+Write-Host (($report | Group-Object State | ForEach-Object {
+    $lbl = if ($Language -eq 'bg') {
+        switch ($_.Name) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } default { $_.Name } }
+    } else { $_.Name }
+    "${lbl}: $($_.Count)"
+}) -join ' | ') -ForegroundColor Cyan
 
 if ($backup.Count) {
     Write-Host ($msg.BackupSaved -f $BackupFile) -ForegroundColor Yellow

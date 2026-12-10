@@ -304,7 +304,49 @@ if ($Mode -eq 'Apply' -and ($auditNeed.Count + $accountSet.Count + $rightSet.Cou
 }
 Remove-Item $tmp -ErrorAction SilentlyContinue
 
-$report | Format-Table -AutoSize
-Write-Host (($report | Group-Object State | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ' | ') -ForegroundColor Cyan
+function Format-LocalizedValue([string]$Value, [string]$Lang) {
+    if ($Lang -ne 'bg' -or -not $Value) { return $Value }
+    switch ($Value) {
+        'No Auditing'         { return 'Без одит' }
+        'Success and Failure' { return 'Успех и неуспех' }
+        'Success'             { return 'Успех' }
+        'Failure'             { return 'Неуспех' }
+    }
+    if ($Value -match '^(eq|ge|le|le_nz|ge_or0)\s+(.+)$') {
+        $op = $Matches[1]; $v = $Matches[2]
+        switch ($op) {
+            'eq'     { return "= $v" }
+            'ge'     { return ">= $v" }
+            'le'     { return "<= $v" }
+            'le_nz'  { return "1..$v" }
+            'ge_or0' { return ">= $v (или 0)" }
+        }
+    }
+    $Value
+}
+
+$report | ForEach-Object {
+    if ($Language -eq 'bg') {
+        $tp = switch ($_.Type)  { 'Audit' { 'Одит' } 'Account' { 'Акаунт' } 'Right' { 'Права' } default { $_.Type } }
+        $st = switch ($_.State) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } default { $_.State } }
+        [pscustomobject]@{
+            'Тип'       = $tp
+            'ID'        = $_.Id
+            'Крит.'     = $_.Sev
+            'Статус'    = $st
+            'Настройка' = $_.Setting
+            'Текущо'    = Format-LocalizedValue "$($_.Current)" $Language
+            'Изисквано' = Format-LocalizedValue "$($_.Wanted)" $Language
+        }
+    } else {
+        $_
+    }
+} | Format-Table -AutoSize
+Write-Host (($report | Group-Object State | ForEach-Object {
+    $lbl = if ($Language -eq 'bg') {
+        switch ($_.Name) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } default { $_.Name } }
+    } else { $_.Name }
+    "${lbl}: $($_.Count)"
+}) -join ' | ') -ForegroundColor Cyan
 $notApplied = @($report | Where-Object State -eq 'FAILED').Count
 if ($notApplied) { Write-Warning ($msg.NotAppliedWarn -f $notApplied) }
