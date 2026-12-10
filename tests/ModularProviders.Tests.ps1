@@ -1,4 +1,4 @@
-#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+﻿#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 BeforeAll {
     $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -193,6 +193,17 @@ Describe 'Modular hardening engine & providers' {
             Test-SecurityStateCompliant -Rule ([pscustomobject]@{ Target = 'VBS'; Value = 'Running' }) -Current ([pscustomobject]@{ Available = $true; Value = 'NotEnabled' }) | Should -BeFalse
             Test-SecurityStateCompliant -Rule ([pscustomobject]@{ Target = 'TPM'; Value = 'True' }) -Current ([pscustomobject]@{ Available = $false; Value = $null }) | Should -BeFalse
         }
+
+        It 'distinguishes TPM elevation errors from genuinely absent TPM' {
+            Test-SecurityStateElevationError -Exception ([System.Exception]::new('Administrator privileges are required to run this command.')) -IsElevated $false -IsTpm | Should -BeTrue
+            Test-SecurityStateElevationError -Exception ([System.Exception]::new('WMI error 0x80041003')) -IsElevated $false -IsTpm | Should -BeTrue
+            Test-SecurityStateElevationError -Exception ([System.Exception]::new('Localized TPM error')) -Category 'PermissionDenied' -IsElevated $false -IsTpm | Should -BeTrue
+            Test-SecurityStateElevationError -Exception ([System.Exception]::new('Generic non-elevated TpmWmiException')) -IsElevated $false -IsTpm | Should -BeTrue
+
+            # Genuinely absent TPM must stay Unavailable (not NeedsAdmin)
+            Test-SecurityStateElevationError -Exception ([System.Exception]::new('A compatible Trusted Platform Module (TPM) Security Device cannot be found on this computer (0x8028400F).')) -IsElevated $false -IsTpm | Should -BeFalse
+            Test-SecurityStateElevationError -Exception ([System.Exception]::new('Hardware TPM failure')) -IsElevated $true -IsTpm | Should -BeFalse
+        }
     }
 
     Context 'LocalAccount provider (pure helpers & self-lockout guard)' {
@@ -243,6 +254,34 @@ Describe 'Modular hardening engine & providers' {
 
         It 'formats NeedsAdmin current values as empty string' {
             Format-ModularCurrentValue -ProviderName 'SecurityState' -Current ([pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $true }) | Should -Be ''
+        }
+
+        It 'converts plan precondition blocks (NOT_APPLICABLE, NEEDS_ADMIN, PENDING_REBOOT) to SKIPPED with real bilingual reasons' {
+            # Non-plan runs keep their native states
+            $audNa = Resolve-ModularPlanPrecondition -IsPlanRow $false -IsApplicable $false -NeedsAdmin $false -PendingReboot $false -Language 'en'
+            $audNa.Stop | Should -BeTrue; $audNa.State | Should -Be 'NOT_APPLICABLE'
+
+            $audAdm = Resolve-ModularPlanPrecondition -IsPlanRow $false -IsApplicable $true -NeedsAdmin $true -PendingReboot $false -Language 'en'
+            $audAdm.Stop | Should -BeTrue; $audAdm.State | Should -Be 'NEEDS_ADMIN'
+
+            $audReb = Resolve-ModularPlanPrecondition -IsPlanRow $false -IsApplicable $true -NeedsAdmin $false -PendingReboot $true -Language 'en'
+            $audReb.Stop | Should -BeTrue; $audReb.State | Should -Be 'PENDING_REBOOT'
+
+            # ApplyPlan runs mark them SKIPPED with specific bilingual reasons
+            $planNaEn = Resolve-ModularPlanPrecondition -IsPlanRow $true -IsApplicable $false -NeedsAdmin $false -PendingReboot $false -Language 'en'
+            $planNaEn.State | Should -Be 'SKIPPED'; $planNaEn.Reason | Should -Match 'not applicable'
+
+            $planNaBg = Resolve-ModularPlanPrecondition -IsPlanRow $true -IsApplicable $false -NeedsAdmin $false -PendingReboot $false -Language 'bg'
+            $planNaBg.State | Should -Be 'SKIPPED'; $planNaBg.Reason | Should -Match 'не е приложимо'
+
+            $planAdmEn = Resolve-ModularPlanPrecondition -IsPlanRow $true -IsApplicable $true -NeedsAdmin $true -PendingReboot $false -Language 'en'
+            $planAdmEn.State | Should -Be 'SKIPPED'; $planAdmEn.Reason | Should -Match 'Administrator'
+
+            $planRebBg = Resolve-ModularPlanPrecondition -IsPlanRow $true -IsApplicable $true -NeedsAdmin $false -PendingReboot $true -Language 'bg'
+            $planRebBg.State | Should -Be 'SKIPPED'; $planRebBg.Reason | Should -Match 'рестарт'
+
+            $ok = Resolve-ModularPlanPrecondition -IsPlanRow $true -IsApplicable $true -NeedsAdmin $false -PendingReboot $false -Language 'en'
+            $ok.Stop | Should -BeFalse
         }
 
         It 'verifies rollback restoration across providers' {

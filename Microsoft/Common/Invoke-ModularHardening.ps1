@@ -212,6 +212,38 @@ function Format-ModularCurrentValue {
     }
 }
 
+function Resolve-ModularPlanPrecondition {
+    param(
+        [bool]$IsPlanRow,
+        [bool]$IsApplicable,
+        [bool]$NeedsAdmin,
+        [bool]$PendingReboot,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if (-not $IsApplicable) {
+        if ($IsPlanRow) {
+            $r = if ($Language -eq 'bg') { 'Правилото не е приложимо за тази система.' } else { 'Rule is not applicable to this system.' }
+            return [pscustomobject]@{ Stop = $true; State = 'SKIPPED'; Reason = $r }
+        }
+        return [pscustomobject]@{ Stop = $true; State = 'NOT_APPLICABLE'; Reason = '' }
+    }
+    if ($NeedsAdmin) {
+        if ($IsPlanRow) {
+            $r = if ($Language -eq 'bg') { 'Правилото изисква администраторски права.' } else { 'Rule requires Administrator privileges.' }
+            return [pscustomobject]@{ Stop = $true; State = 'SKIPPED'; Reason = $r }
+        }
+        return [pscustomobject]@{ Stop = $true; State = 'NEEDS_ADMIN'; Reason = '' }
+    }
+    if ($PendingReboot) {
+        if ($IsPlanRow) {
+            $r = if ($Language -eq 'bg') { 'Компонентът изисква рестарт преди промяна.' } else { 'Feature has a pending reboot.' }
+            return [pscustomobject]@{ Stop = $true; State = 'SKIPPED'; Reason = $r }
+        }
+        return [pscustomobject]@{ Stop = $true; State = 'PENDING_REBOOT'; Reason = '' }
+    }
+    return [pscustomobject]@{ Stop = $false; State = $null; Reason = '' }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests: stop after loading providers & helpers
 
 $msg = if ($Language -eq 'bg') {
@@ -378,106 +410,109 @@ foreach ($r in $rows) {
     $canonCur = $null
     $state = 'DIFF'
     $reason = ''
+    $isPlanRow = ($Mode -eq 'Apply' -and $planById.ContainsKey("$($r.Id)"))
+    if ($isPlanRow) { $seenPlanIds["$($r.Id)"] = $true }
 
     try {
-        if (-not (Test-RuleApplicability -Rule $r -Environment $envInfo)) {
-            $report += [pscustomobject]@{
-                Type    = $provName
-                Id      = $r.Id
-                Sev     = $r.Severity
-                State   = 'NOT_APPLICABLE'
-                Setting = $settingLabel
-                Current = ''
-                Wanted  = $r.Value
-                Reason  = ''
+        $isApplicable = Test-RuleApplicability -Rule $r -Environment $envInfo
+        $preApp = Resolve-ModularPlanPrecondition -IsPlanRow $isPlanRow -IsApplicable $isApplicable -NeedsAdmin $false -PendingReboot $false -Language $Language
+        if ($preApp.Stop) {
+            $state = $preApp.State
+            $reason = $preApp.Reason
+            if ($isPlanRow -and $reason) {
+                Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
             }
-            continue
-        }
-
-        $getCmd = "Get-${provName}State"
-        $testCmd = "Test-${provName}Compliant"
-        $cur = & $getCmd -Rule $r
-        $canonCur = ConvertTo-CanonicalModularCurrent -ProviderName $provName -Rule $r -Current $cur
-
-        if ($cur -and $cur.PSObject.Properties.Name -contains 'NeedsAdmin' -and [bool]$cur.NeedsAdmin) {
-            $state = 'NEEDS_ADMIN'
-        } elseif ($provName -eq 'Feature' -and (Test-FeaturePendingReboot -Rule $r -Current $cur)) {
-            $state = 'PENDING_REBOOT'
         } else {
-            $ok = & $testCmd -Rule $r -Current $cur
-            $state = if ($ok) { 'OK' } else { 'DIFF' }
+            $getCmd = "Get-${provName}State"
+            $testCmd = "Test-${provName}Compliant"
+            $cur = & $getCmd -Rule $r
+            $canonCur = ConvertTo-CanonicalModularCurrent -ProviderName $provName -Rule $r -Current $cur
 
-            $planBlocked = $false
-            if ($Mode -eq 'Apply' -and $planById.ContainsKey("$($r.Id)")) {
-                $seenPlanIds["$($r.Id)"] = $true
-                $pi = $planById["$($r.Id)"]
-                if ("$($r.Value)" -ine "$($pi.Wanted)") {
-                    $state = 'SKIPPED'
-                    $reason = $msg.RuleChanged
+            $needsAdmin = ($null -ne $cur -and $cur.PSObject.Properties.Name -contains 'NeedsAdmin' -and [bool]$cur.NeedsAdmin)
+            $pendingReboot = ($provName -eq 'Feature' -and (Test-FeaturePendingReboot -Rule $r -Current $cur))
+            $pre = Resolve-ModularPlanPrecondition -IsPlanRow $isPlanRow -IsApplicable $true -NeedsAdmin $needsAdmin -PendingReboot $pendingReboot -Language $Language
+
+            if ($pre.Stop) {
+                $state = $pre.State
+                $reason = $pre.Reason
+                if ($isPlanRow -and $reason) {
                     Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
-                    $planBlocked = $true
-                } elseif (-not (Test-PlanItemCurrentMatch -PlanItem $pi -LiveCurrent $canonCur)) {
-                    $state = 'SKIPPED'
-                    $reason = $msg.CurrentDrift -f "$($pi.ExpectedCurrent)", "$canonCur"
-                    Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
-                    $planBlocked = $true
                 }
-            }
+            } else {
+                $ok = & $testCmd -Rule $r -Current $cur
+                $state = if ($ok) { 'OK' } else { 'DIFF' }
 
-            if (-not $ok -and -not $planBlocked -and $Mode -eq 'Apply' -and $provInfo.SupportsApply) {
-                if (-not $rpAttempted -and -not $SkipRestorePoint) {
-                    $rpAttempted = $true
-                    $rpDesc = 'Hardening Modular Apply ({0:yyyy-MM-dd HH:mm})' -f (Get-Date)
-                    $null = Invoke-HardeningRestorePoint -Description $rpDesc -IsServer $envInfo.IsServer -SkipRestorePoint:$SkipRestorePoint -Language $Language -WhatIf:$WhatIfPreference
-                }
-
-                $backupCmd = "ConvertTo-${provName}BackupEntry"
-                $setCmd = "Set-${provName}State"
-                $entry = & $backupCmd -Rule $r -Current $cur
-
-                if (-not $WhatIfPreference) {
-                    if (-not (Test-Path -LiteralPath $manifestDir)) {
-                        New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
-                    }
-                    $backupEntries.Add($entry)
-                    Save-ManifestAtomic -ManifestPath $manifestPath -ManifestObject ([ordered]@{
-                        CreatedAt   = (Get-Date).ToString('o')
-                        Environment = $envInfo
-                        Entries     = @($backupEntries)
-                    })
-                    if ($backupEntries.Count -eq 1 -and -not $Quiet) {
-                        Write-Host ($msg.BackupCreated -f $manifestPath) -ForegroundColor Yellow
+                $planBlocked = $false
+                if ($isPlanRow) {
+                    $pi = $planById["$($r.Id)"]
+                    if ("$($r.Value)" -ine "$($pi.Wanted)") {
+                        $state = 'SKIPPED'
+                        $reason = $msg.RuleChanged
+                        Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
+                        $planBlocked = $true
+                    } elseif (-not (Test-PlanItemCurrentMatch -PlanItem $pi -LiveCurrent $canonCur)) {
+                        $state = 'SKIPPED'
+                        $reason = $msg.CurrentDrift -f "$($pi.ExpectedCurrent)", "$canonCur"
+                        Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
+                        $planBlocked = $true
                     }
                 }
 
-                $setResult = & $setCmd -Rule $r -Current $cur -Context $ctx -WhatIf:$WhatIfPreference
-                if ($setResult -and $setResult.Skipped) {
-                    if (-not $WhatIfPreference -and $backupEntries.Count -gt 0) {
-                        $backupEntries.RemoveAt($backupEntries.Count - 1)
+                if (-not $ok -and -not $planBlocked -and $Mode -eq 'Apply' -and $provInfo.SupportsApply) {
+                    if (-not $rpAttempted -and -not $SkipRestorePoint) {
+                        $rpAttempted = $true
+                        $rpDesc = 'Hardening Modular Apply ({0:yyyy-MM-dd HH:mm})' -f (Get-Date)
+                        $null = Invoke-HardeningRestorePoint -Description $rpDesc -IsServer $envInfo.IsServer -SkipRestorePoint:$SkipRestorePoint -Language $Language -WhatIf:$WhatIfPreference
+                    }
+
+                    $backupCmd = "ConvertTo-${provName}BackupEntry"
+                    $setCmd = "Set-${provName}State"
+                    $entry = & $backupCmd -Rule $r -Current $cur
+
+                    if (-not $WhatIfPreference) {
+                        if (-not (Test-Path -LiteralPath $manifestDir)) {
+                            New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
+                        }
+                        $backupEntries.Add($entry)
                         Save-ManifestAtomic -ManifestPath $manifestPath -ManifestObject ([ordered]@{
                             CreatedAt   = (Get-Date).ToString('o')
                             Environment = $envInfo
                             Entries     = @($backupEntries)
                         })
+                        if ($backupEntries.Count -eq 1 -and -not $Quiet) {
+                            Write-Host ($msg.BackupCreated -f $manifestPath) -ForegroundColor Yellow
+                        }
                     }
-                    $state = 'SKIPPED'
-                    if ($setResult.Reason) { $reason = "$($setResult.Reason)" }
-                } elseif (-not $WhatIfPreference) {
-                    $curAfter = & $getCmd -Rule $r
-                    $okAfter = & $testCmd -Rule $r -Current $curAfter
-                    $cur = $curAfter
-                    $canonCur = ConvertTo-CanonicalModularCurrent -ProviderName $provName -Rule $r -Current $cur
-                    $restartNeeded = ($setResult -and $setResult.ContainsKey('RestartNeeded') -and [bool]$setResult.RestartNeeded)
-                    if ($provName -eq 'Feature' -and ($restartNeeded -or (Test-FeaturePendingReboot -Rule $r -Current $curAfter))) {
-                        $state = 'PENDING_REBOOT'
-                    } elseif ($okAfter) {
-                        $state = 'APPLIED'
-                    } elseif ($provName -eq 'Firewall' -and (Test-FirewallGpoOverride -Rule $r -Current $curAfter)) {
-                        $state = 'FAILED'
-                        $reason = $msg.GpoOverride -f "$($curAfter.Value)"
-                        Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
-                    } else {
-                        $state = 'FAILED'
+
+                    $setResult = & $setCmd -Rule $r -Current $cur -Context $ctx -WhatIf:$WhatIfPreference
+                    if ($setResult -and $setResult.Skipped) {
+                        if (-not $WhatIfPreference -and $backupEntries.Count -gt 0) {
+                            $backupEntries.RemoveAt($backupEntries.Count - 1)
+                            Save-ManifestAtomic -ManifestPath $manifestPath -ManifestObject ([ordered]@{
+                                CreatedAt   = (Get-Date).ToString('o')
+                                Environment = $envInfo
+                                Entries     = @($backupEntries)
+                            })
+                        }
+                        $state = 'SKIPPED'
+                        if ($setResult.Reason) { $reason = "$($setResult.Reason)" }
+                    } elseif (-not $WhatIfPreference) {
+                        $curAfter = & $getCmd -Rule $r
+                        $okAfter = & $testCmd -Rule $r -Current $curAfter
+                        $cur = $curAfter
+                        $canonCur = ConvertTo-CanonicalModularCurrent -ProviderName $provName -Rule $r -Current $cur
+                        $restartNeeded = ($setResult -and $setResult.ContainsKey('RestartNeeded') -and [bool]$setResult.RestartNeeded)
+                        if ($provName -eq 'Feature' -and ($restartNeeded -or (Test-FeaturePendingReboot -Rule $r -Current $curAfter))) {
+                            $state = 'PENDING_REBOOT'
+                        } elseif ($okAfter) {
+                            $state = 'APPLIED'
+                        } elseif ($provName -eq 'Firewall' -and (Test-FirewallGpoOverride -Rule $r -Current $curAfter)) {
+                            $state = 'FAILED'
+                            $reason = $msg.GpoOverride -f "$($curAfter.Value)"
+                            Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
+                        } else {
+                            $state = 'FAILED'
+                        }
                     }
                 }
             }

@@ -10,11 +10,38 @@
   .\Convert-StigToCsv.ps1 -XccdfFile .\U_MS_Windows_11_STIG_V2R11_Manual-xccdf.xml -OutDir '..\Windows 11' -Prefix stig
 #>
 param(
-    [Parameter(Mandatory)][string]$XccdfFile,
-    [Parameter(Mandatory)][string]$OutDir,
+    [string]$XccdfFile,
+    [string]$OutDir,
     [string]$Prefix = 'stig'
 )
 $ErrorActionPreference = 'Stop'
+
+function Test-ValidStigRegistryPath {
+    param([string]$RegistryPath)
+    if ([string]::IsNullOrWhiteSpace($RegistryPath)) { return $false }
+    if ($RegistryPath -match '[()]' -or $RegistryPath -match '\s{2,}') { return $false }
+    $trimmed = $RegistryPath.Trim('\')
+    if ([string]::IsNullOrWhiteSpace($trimmed)) { return $false }
+    foreach ($seg in ($trimmed -split '\\')) {
+        if ([string]::IsNullOrEmpty($seg)) { return $false }
+        if ($seg -ne $seg.Trim()) { return $false }
+    }
+    return $true
+}
+
+function Test-ValidStigRegistryValueName {
+    param([string]$ValueName)
+    if ([string]::IsNullOrWhiteSpace($ValueName)) { return $false }
+    if ($ValueName -ne $ValueName.Trim()) { return $false }
+    if ($ValueName -match '[()]' -or $ValueName -match '\s{2,}') { return $false }
+    return $true
+}
+
+if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests
+if (-not $XccdfFile -or -not $OutDir) {
+    throw 'Both -XccdfFile and -OutDir are required.'
+}
+
 [xml]$doc = Get-Content -LiteralPath $XccdfFile -Raw -Encoding UTF8
 $ns = New-Object Xml.XmlNamespaceManager $doc.NameTable
 $ns.AddNamespace('x', $doc.DocumentElement.NamespaceURI)
@@ -56,6 +83,7 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
     elseif (($tuples.Name | Select-Object -Unique).Count -ne $tuples.Count) { $reason = 'same value name with several allowed values' }
     elseif ($tuples | Where-Object { $_.Hive -ne 'HKEY_LOCAL_MACHINE' }) { $reason = 'per-user / non-HKLM hive' }
     elseif ($tuples | Where-Object { -not $_.Path -or -not $_.Hive }) { $reason = 'registry path/hive not parsed' }
+    elseif ($tuples | Where-Object { -not (Test-ValidStigRegistryPath $_.Path) -or -not (Test-ValidStigRegistryValueName $_.Name) }) { $reason = 'malformed registry path/name (contains note, parentheses, or extra spaces)' }
     elseif ($tuples | Where-Object { -not $_.Type -or -not $typeMap.ContainsKey($_.Type) }) { $reason = 'unsupported registry type' }
     if ($reason) { Add-Review $reason; continue }
 

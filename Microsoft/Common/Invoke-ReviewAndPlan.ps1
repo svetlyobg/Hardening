@@ -356,6 +356,10 @@ if (Test-Path -LiteralPath $modCsv) {
     if ($RuleType) { $modSplat.RuleType = $RuleType }
     if ($ProfileName -and -not $RuleType) { $modSplat.Profile = $ProfileName; if ($ProfileFile) { $modSplat.ProfileFile = $ProfileFile } }
     $modAudit = & (Join-Path $PSScriptRoot 'Invoke-ModularHardening.ps1') @modSplat
+    $needsAdminIds = @($modAudit.Rows | Where-Object { $_.State -eq 'NEEDS_ADMIN' } | ForEach-Object { "$($_.Id)" } | Select-Object -Unique)
+    if ($needsAdminIds.Count -gt 0) {
+        Write-Warning (Format-ModularNeedsAdminWarning -Ids $needsAdminIds -Language $Language)
+    }
     foreach ($row in @($modAudit.Rows | Where-Object { $_.State -eq 'DIFF' -and $_.SupportsApply })) {
         $risk = Get-RuleRiskLevel -Rule $row.Rule -Engine 'Modular' -Config $profCfg
         $planItems.Add([ordered]@{

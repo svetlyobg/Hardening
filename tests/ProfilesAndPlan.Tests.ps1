@@ -211,4 +211,44 @@ Describe 'Data-driven profiles, risk evaluation, canonical values, and plans' {
             $inf | Should -Not -Match 'Privilege Rights'
         }
     }
+
+    Context 'Review NEEDS_ADMIN warning, wrapper parameter validation, and STIG converter path checks' {
+        BeforeAll {
+            $script:repoRoot = Split-Path -Parent $PSScriptRoot
+            . (Join-Path $script:repoRoot 'Microsoft\Common\Convert-StigToCsv.ps1')
+        }
+
+        It 'formats bilingual warning listing modular NEEDS_ADMIN rule Ids' {
+            $en = Format-ModularNeedsAdminWarning -Ids @('MOD-FEAT-001', 'MOD-SEC-001', 'MOD-FEAT-001') -Language 'en'
+            $en | Should -Be '2 modular rule(s) need Administrator and were left out of this review: MOD-FEAT-001, MOD-SEC-001'
+
+            $bg = Format-ModularNeedsAdminWarning -Ids @('MOD-FEAT-001', 'MOD-SEC-001') -Language 'bg'
+            $bg | Should -Match '^2 модулни правила изискват администраторски права'
+            $bg | Should -Match 'MOD-FEAT-001, MOD-SEC-001'
+
+            Format-ModularNeedsAdminWarning -Ids @() -Language 'en' | Should -BeNullOrEmpty
+        }
+
+        It 'rejects -Mode Apply combined with -Review or -ApplyPlan in both Run-Hardening.ps1 wrappers' {
+            $w11 = Join-Path $script:repoRoot 'Microsoft\Windows 11\Run-Hardening.ps1'
+            $s25 = Join-Path $script:repoRoot 'Microsoft\Windows Server 2025\Run-Hardening.ps1'
+
+            { & $w11 -Mode Apply -Review } | Should -Throw '*do not combine them with -Mode Apply*'
+            { & $w11 -Mode Apply -ApplyPlan 'plan.json' -Language bg } | Should -Throw '*не ги комбинирайте с -Mode Apply*'
+            { & $s25 -Mode Apply -Review } | Should -Throw '*do not combine them with -Mode Apply*'
+            { & $s25 -Mode Apply -ApplyPlan 'plan.json' -Language bg } | Should -Throw '*не ги комбинирайте с -Mode Apply*'
+        }
+
+        It 'rejects malformed registry paths/names with notes, parentheses, double spaces, or padded segments' {
+            Test-ValidStigRegistryPath '\SOFTWARE\Policies\Microsoft\Windows\System\' | Should -BeTrue
+            Test-ValidStigRegistryPath '\Software\Microsoft\Policymanager\current\device\search  (For Intune-managed systems)' | Should -BeFalse
+            Test-ValidStigRegistryPath '\SOFTWARE\Microsoft\Policies\PassportForWork\Biometrics\   (For Intune-managed systems)' | Should -BeFalse
+            Test-ValidStigRegistryPath '\SOFTWARE\Policies\Microsoft\ Windows\System' | Should -BeFalse
+            Test-ValidStigRegistryPath '\SOFTWARE\Policies\Microsoft\Windows  System' | Should -BeFalse
+
+            Test-ValidStigRegistryValueName 'AllowIndexingEncryptedStoresOrItems' | Should -BeTrue
+            Test-ValidStigRegistryValueName 'FacialFeaturesUseEnhancedAntiSpoofing  (For Intune-managed systems)' | Should -BeFalse
+            Test-ValidStigRegistryValueName ' PaddedName' | Should -BeFalse
+        }
+    }
 }

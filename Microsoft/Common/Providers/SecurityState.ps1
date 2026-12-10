@@ -13,7 +13,41 @@ function Get-SecurityStateProviderInfo {
     }
 }
 
-# ---------- pure helper (unit-testable) ----------
+# ---------- pure helpers (unit-testable) ----------
+function Test-SecurityStateElevationError {
+    param(
+        $Exception,
+        [string]$Category,
+        [bool]$IsElevated = $false,
+        [switch]$IsTpm
+    )
+    if ($Category -ieq 'PermissionDenied') { return $true }
+
+    $cur = $Exception
+    while ($null -ne $cur) {
+        if ($cur -is [System.UnauthorizedAccessException]) { return $true }
+        $hr = $cur.HResult
+        # 0x80070005 (E_ACCESSDENIED), 0x800702E4 (ERROR_ELEVATION_REQUIRED), 0x80041003 (WBEM_E_ACCESS_DENIED)
+        if ($hr -in (-2147024891, -2147024156, -2147217405)) { return $true }
+        $msg = "$($cur.Message)"
+        if ($msg -match '(?i)Access is denied|Access denied|Unauthorized|requires elevation|elevation|elevated|Privilege|Administrator|sufficient permissions|permission denied|0x80070005|0x800702E4|0x80041003|WBEM_E_ACCESS_DENIED') {
+            return $true
+        }
+        if ($IsTpm) {
+            # 0x8028400F (TBS_E_TPM_NOT_FOUND): TPM is genuinely absent, not a permissions issue
+            if ($hr -eq -2144845809 -or $msg -match '(?i)cannot be found|not found|not present|no compatible|0x8028400F') {
+                return $false
+            }
+        }
+        $cur = $cur.InnerException
+    }
+
+    if ($IsTpm -and -not $IsElevated -and $null -ne $Exception) {
+        return $true
+    }
+    return $false
+}
+
 function Test-SecurityStateCompliant {
     param(
         [Parameter(Mandatory)]$Rule,
@@ -37,6 +71,7 @@ function Test-SecurityStateCompliant {
 # ---------- system access (read-only) ----------
 function Get-SecurityStateState {
     param([Parameter(Mandatory)]$Rule)
+    $isElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     switch ("$($Rule.Target)".Trim()) {
         'BitLocker' {
             if (-not (Get-Command 'Get-BitLockerVolume' -ErrorAction SilentlyContinue)) {
@@ -48,8 +83,7 @@ function Get-SecurityStateState {
                 if ($null -eq $vol) { return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false } }
                 return [pscustomobject]@{ Available = $true; Value = "$($vol.ProtectionStatus)"; NeedsAdmin = $false }
             } catch {
-                $ex = $_.Exception
-                if ($ex -is [System.UnauthorizedAccessException] -or $ex.Message -match '(?i)Access denied|Access is denied|elevation|Privilege') {
+                if (Test-SecurityStateElevationError -Exception $_.Exception -Category "$($_.CategoryInfo.Category)" -IsElevated $isElevated) {
                     return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $true }
                 }
                 return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false }
@@ -67,7 +101,7 @@ function Get-SecurityStateState {
             } catch [System.PlatformNotSupportedException] {
                 return [pscustomobject]@{ Available = $false; Value = 'Unsupported'; NeedsAdmin = $false }
             } catch {
-                if ($_.Exception.Message -match '(?i)Access is denied|Unauthorized|elevation|Privilege') {
+                if (Test-SecurityStateElevationError -Exception $_.Exception -Category "$($_.CategoryInfo.Category)" -IsElevated $isElevated) {
                     return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $true }
                 }
                 return [pscustomobject]@{ Available = $false; Value = 'Unsupported'; NeedsAdmin = $false }
@@ -79,13 +113,13 @@ function Get-SecurityStateState {
             }
             try {
                 $tpm = Get-Tpm -ErrorAction Stop
-                if ($null -eq $tpm) { return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false } }
+                # Non-elevated Get-Tpm does not throw: it returns the string "Administrator privilege is required..." instead of a TPM object
+                if ($null -eq $tpm -or $tpm -is [string]) { return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = (-not $isElevated) } }
                 $prop = if ($Rule.Property) { "$($Rule.Property)".Trim() } else { 'TpmReady' }
                 $val = if ($tpm.PSObject.Properties.Name -contains $prop) { "$($tpm.$prop)" } else { $null }
                 return [pscustomobject]@{ Available = ($null -ne $val); Value = $val; NeedsAdmin = $false }
             } catch {
-                $ex = $_.Exception
-                if ($ex -is [System.UnauthorizedAccessException] -or $ex.Message -match '(?i)Access denied|Access is denied|elevation|Privilege') {
+                if (Test-SecurityStateElevationError -Exception $_.Exception -Category "$($_.CategoryInfo.Category)" -IsElevated $isElevated -IsTpm) {
                     return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $true }
                 }
                 return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false }

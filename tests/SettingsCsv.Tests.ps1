@@ -115,6 +115,23 @@ Describe 'Settings CSV validation' {
             $invalid = @($script:rows | Where-Object { [string]::IsNullOrWhiteSpace($_.Name) } | ForEach-Object { $_.Id })
             $invalid | Should -BeNullOrEmpty
         }
+
+        It 'has clean registry paths and names without parentheses, double spaces, or leading/trailing segment spaces' {
+            $badPaths = @($script:rows | Where-Object {
+                $p = "$($_.Path)"
+                $hasBadChars = ($p -match '\(') -or ($p -match '\s{2,}')
+                $segs = $p.Trim('\') -split '\\'
+                $hasBadSeg = @($segs | Where-Object { [string]::IsNullOrEmpty($_) -or ($_ -ne $_.Trim()) }).Count -gt 0
+                $hasBadChars -or $hasBadSeg
+            } | ForEach-Object { "$($_.Id): '$($_.Path)'" })
+            $badPaths | Should -BeNullOrEmpty
+
+            $badNames = @($script:rows | Where-Object {
+                $n = "$($_.Name)"
+                ($n -match '\(') -or ($n -match '\s{2,}') -or ($n -ne $n.Trim())
+            } | ForEach-Object { "$($_.Id): '$($_.Name)'" })
+            $badNames | Should -BeNullOrEmpty
+        }
     }
 
     Context 'Policy CSV rules (<Label>)' -ForEach $policyCsvCases {

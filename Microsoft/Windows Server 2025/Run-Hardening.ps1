@@ -57,6 +57,14 @@ if (($SavePlan -or $NoPrompt) -and -not $Review) {
     }
     throw $errMsg
 }
+if ($Mode -eq 'Apply' -and ($Review -or $ApplyPlan)) {
+    $errMsg = if ($Language -eq 'bg') {
+        '-Review / -ApplyPlan сами определят дали да приложат промените — не ги комбинирайте с -Mode Apply.'
+    } else {
+        '-Review / -ApplyPlan decide by themselves whether to apply; do not combine them with -Mode Apply.'
+    }
+    throw $errMsg
+}
 if ($Policy -and $Modular -and -not $Review -and -not $ApplyPlan) {
     $errMsg = if ($Language -eq 'bg') {
         'Изберете -Policy или -Modular поотделно, или използвайте -Review за комбиниран преглед.'

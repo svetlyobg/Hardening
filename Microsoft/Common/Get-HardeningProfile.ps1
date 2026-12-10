@@ -395,6 +395,20 @@ function Select-FilteredHardeningRow {
     return @($Rows | Where-Object { $idSet.Contains("$($_.Id)".Trim()) })
 }
 
+function Format-ModularNeedsAdminWarning {
+    param(
+        [string[]]$Ids,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $uniqueIds = @($Ids | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+    if ($uniqueIds.Count -eq 0) { return $null }
+    $list = $uniqueIds -join ', '
+    if ($Language -eq 'bg') {
+        return "{0} модулни правила изискват администраторски права и бяха пропуснати в този преглед: {1}" -f $uniqueIds.Count, $list
+    }
+    return "{0} modular rule(s) need Administrator and were left out of this review: {1}" -f $uniqueIds.Count, $list
+}
+
 # ---------- shared System Restore point helper ----------
 function Invoke-HardeningRestorePoint {
     [CmdletBinding(SupportsShouldProcess)]
