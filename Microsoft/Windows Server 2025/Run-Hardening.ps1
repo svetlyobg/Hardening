@@ -24,6 +24,10 @@ param(
     [switch]$SkipRestorePoint,
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
+# Detect OS/edition/build/role and warn if this system does not match Windows Server 2025
+. (Join-Path $PSScriptRoot '..\Common\Get-SystemEnvironment.ps1')
+$null = Test-HardeningCompatibility -TargetOS Server2025 -Mode $Mode -Role $Role -Policy:$Policy -Language $Language
+
 # Apply profile presets unless the caller explicitly overrode -Severity or -PolicyType
 if ($Profile) {
     if (-not $PSBoundParameters.ContainsKey('Severity')) {

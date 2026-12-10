@@ -22,6 +22,10 @@ param(
     [switch]$SkipRestorePoint,
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
+# Detect OS/edition/build/role and warn if this system does not match Windows 11
+. (Join-Path $PSScriptRoot '..\Common\Get-SystemEnvironment.ps1')
+$null = Test-HardeningCompatibility -TargetOS Windows11 -Mode $Mode -Policy:$Policy -Language $Language
+
 # Apply profile presets unless the caller explicitly overrode -Severity or -PolicyType
 if ($Profile) {
     if (-not $PSBoundParameters.ContainsKey('Severity')) {
