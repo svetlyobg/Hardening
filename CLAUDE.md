@@ -21,6 +21,7 @@ cd "Microsoft\Windows 11"          # or "Microsoft\Windows Server 2025"
 .\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-<date>.json
 .\Run-Hardening.ps1 -Policy -Mode Rollback -BackupDir ..\Common\policy-backup-<date>
 .\Run-Hardening.ps1 -Policy -Role DC                    # Server 2025 only
+.\Run-Hardening.ps1 -Profile Recommended -ExportGpo Combined -Language bg   # GPO export (Combined | PerRule)
 ```
 If script execution is blocked, run `Set-ExecutionPolicy Bypass -Scope Process` in the current window or use `powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1 ...`.
 
@@ -35,7 +36,9 @@ The repo has no test files. The pure helpers in `Invoke-PolicyHardening.ps1` (`T
 
 ## Architecture
 
-- **`Run-Hardening.ps1` (per OS)** is a thin wrapper. Without `-Policy` it runs only the registry engine on `stig-settings.csv` + `custom-settings.csv`. With `-Policy` it runs only the policy engine on `policy-settings.csv`. Supports `-Profile Basic|Recommended|Maximum` (`Basic`: `CAT1`/`Audit`; `Recommended`: `CAT1,CAT2`/`Audit,Account`; `Maximum`: all; explicit `-Severity`/`-PolicyType` override the profile), `-Language en|bg`, and `-SkipRestorePoint`. The two wrappers differ only in the Server `-Role` parameter; keep them in sync.
+- **`Run-Hardening.ps1` (per OS)** is a thin wrapper. It first calls `Common/Get-SystemEnvironment.ps1` (`Test-HardeningCompatibility`) to detect Windows version, edition, release, build, and domain role and emit warnings on unsupported OS/build, Windows Home caveats, Domain Member `Apply`, or DC role mismatch. Without `-Policy` it runs only the registry engine on `stig-settings.csv` + `custom-settings.csv`. With `-Policy` it runs only the policy engine on `policy-settings.csv`. With `-ExportGpo Combined|PerRule` it delegates to `Common/Export-HardeningGpo.ps1` (optionally with `-ExportDir`). Supports `-Profile Basic|Recommended|Maximum` (`Basic`: `CAT1`/`Audit`; `Recommended`: `CAT1,CAT2`/`Audit,Account`; `Maximum`: all; explicit `-Severity`/`-PolicyType` override the profile), `-Language en|bg`, and `-SkipRestorePoint`. The two wrappers differ only in the Server `-Role` parameter; keep them in sync.
+- **`Common/Get-SystemEnvironment.ps1`** detects `Caption`, `EditionID`, `DisplayVersion`, full `Build.UBR`, and `DomainRole` (Workgroup / Domain Member / DC) and warns when the system does not match the target OS rule set.
+- **`Common/Export-HardeningGpo.ps1`** exports selected registry and policy rules as GPO-ready files (`lgpo-registry.txt`, `GptTmpl.inf`, `audit.csv`, `README-IMPORT.txt`) with dated comments — either as one `Combined` package or one folder `PerRule`. Default output folders (`Common/gpo-export-*/`) are git-ignored.
 - **`Common/Invoke-RegistryHardening.ps1`** reads CSVs (`Id,Severity,Path,Name,Type,Value,Description[,StigId]`). Paths are full `HKLM\...` paths used through `Registry::`. When the same Path+Name appears twice, the first row wins (the STIG file is listed before the custom one). A value counts as OK only if it exists, has the CSV's registry **type** and has the wanted value; a missing value is DIFF. Before the first change in `Apply`, it attempts to create a Windows System Restore point (`root\default:SystemRestore` `CreateRestorePoint`, warning on failure unless `-SkipRestorePoint` is set), then writes each old value (raw, unexpanded, with its original type, or `null` if it was absent) to `Common/backup-<timestamp>.json` **before** each change, atomically through a `.tmp` file. Rollback restores that type, or deletes values that were absent.
 - **`Common/Invoke-PolicyHardening.ps1`** handles three row types (`Type,Id,Severity,Role,Key,Op,Value,Description,StigId`):
   - `Audit`: advanced audit policy via `auditpol` (English subcategory names). Apply only enables what is missing and never turns auditing off.
@@ -51,5 +54,5 @@ The repo has no test files. The pure helpers in `Invoke-PolicyHardening.ps1` (`T
 - Generated CSVs (`stig-*`, `policy-*`) must not be hand-edited. Change the converter and regenerate. `custom-settings.csv` holds hand-written extras and may be edited.
 - Every change goes through `$PSCmdlet.ShouldProcess`, so `-WhatIf` works end to end, and `$ErrorActionPreference = 'Stop'` is set. Keep the order "back up first, then change, then verify" in any new Apply path.
 - Everything must work on Windows **Home** (no gpedit/LGPO), so use only the registry, `auditpol` and `secedit`.
-- Keep `.ps1` files containing Cyrillic (`Invoke-RegistryHardening.ps1`, `Invoke-PolicyHardening.ps1`) saved as **UTF-8 with BOM** so Windows PowerShell 5.1 parses them cleanly.
+- Keep `.ps1` files containing Cyrillic (`Invoke-RegistryHardening.ps1`, `Invoke-PolicyHardening.ps1`, `Get-SystemEnvironment.ps1`, `Export-HardeningGpo.ps1`) saved as **UTF-8 with BOM** so Windows PowerShell 5.1 parses them cleanly.
 - The root and per-OS `README.md` files document parameters and caveats. Update them together with behaviour changes.
