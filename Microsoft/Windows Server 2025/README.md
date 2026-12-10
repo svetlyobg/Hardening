@@ -4,6 +4,7 @@ Same engine as Windows 11 (`..\Common\Invoke-RegistryHardening.ps1`).
 
 ```powershell
 .\Run-Hardening.ps1                                           # Audit only
+.\Run-Hardening.ps1 -Profile Recommended                      # Basic | Recommended | Maximum
 .\Run-Hardening.ps1 -Language bg                              # Bulgarian console output (default: en)
 .\Run-Hardening.ps1 -Mode Apply -Severity CAT1,CAT2 -WhatIf   # preview
 .\Run-Hardening.ps1 -Mode Apply -Severity CAT1,CAT2           # as Administrator

@@ -30,6 +30,7 @@ param(
     [ValidateSet('Member', 'DC')][string]$Role = 'Member',
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
     [string]$BackupDir,
+    [switch]$SkipRestorePoint,
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 $ErrorActionPreference = 'Stop'
@@ -107,7 +108,10 @@ $msg = if ($Language -eq 'bg') {
         SecPolicyTarget  = 'политика за сигурност'
         SecConfigureDesc = 'secedit /configure ({0} акаунт, {1} права)'
         SecConfigureWarn = 'secedit /configure върна код {0} (вижте %windir%\security\logs\scesrv.log)'
-        NotAppliedWarn   = '{0} настройки не бяха приложени — вижте редовете с FAILED.'
+        NotAppliedWarn   = '{0} настройки не бяха приложени — вижте редовете с НЕУСПЕШНО.'
+        RpAction         = 'Създаване на точка за възстановяване (System Restore)'
+        RpCreated        = 'Създадена е точка за възстановяване (System Restore): {0}'
+        RpFailed         = 'Неуспешно създаване на System Restore точка ({0}). Продължаваме с архива на политиките.'
     }
 } else {
     @{
@@ -136,6 +140,9 @@ $msg = if ($Language -eq 'bg') {
         SecConfigureDesc = 'secedit /configure ({0} account, {1} rights)'
         SecConfigureWarn = 'secedit /configure returned {0} (see %windir%\security\logs\scesrv.log)'
         NotAppliedWarn   = '{0} setting(s) were not applied - see the FAILED rows.'
+        RpAction         = 'Create System Restore point'
+        RpCreated        = 'System Restore point created: {0}'
+        RpFailed         = 'Could not create System Restore point ({0}). Continuing with policy backup.'
     }
 }
 
@@ -254,6 +261,18 @@ foreach ($r in $rows) {
 }
 
 if ($Mode -eq 'Apply' -and ($auditNeed.Count + $accountSet.Count + $rightSet.Count)) {
+    if (-not $SkipRestorePoint) {
+        $rpDesc = 'Hardening Policy Apply ({0:yyyy-MM-dd HH:mm})' -f (Get-Date)
+        if ($PSCmdlet.ShouldProcess($rpDesc, $msg.RpAction)) {
+            try {
+                $rpRes = Invoke-CimMethod -Namespace 'root\default' -ClassName 'SystemRestore' -MethodName 'CreateRestorePoint' -Arguments @{ Description = $rpDesc; RestorePointType = [uint32]12; EventType = [uint32]100 }
+                if ($rpRes.ReturnValue -eq 0) { Write-Host ($msg.RpCreated -f $rpDesc) -ForegroundColor Cyan }
+                else { Write-Warning ($msg.RpFailed -f "code $($rpRes.ReturnValue)") }
+            } catch {
+                Write-Warning ($msg.RpFailed -f $_.Exception.Message)
+            }
+        }
+    }
     $BackupDir = Join-Path $PSScriptRoot ('policy-backup-{0:yyyyMMdd-HHmmss}' -f (Get-Date))
     # no complete backup = no changes
     if ($PSCmdlet.ShouldProcess($BackupDir, $msg.BackupAction)) {

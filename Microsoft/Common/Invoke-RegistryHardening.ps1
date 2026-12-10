@@ -23,6 +23,7 @@ param(
     [ValidateSet('Audit', 'Apply', 'Rollback')][string]$Mode = 'Audit',
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
     [string]$BackupFile,
+    [switch]$SkipRestorePoint,
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 $ErrorActionPreference = 'Stop'
@@ -39,6 +40,9 @@ $msg = if ($Language -eq 'bg') {
         SetValue      = 'Задаване на {0}'
         BackupCreated = 'Архивен файл: {0}  (връщане с -Mode Rollback -BackupFile ...)'
         BackupSaved   = 'Архивът е запазен: {0}  (връщане с -Mode Rollback -BackupFile ...)'
+        RpAction      = 'Създаване на точка за възстановяване (System Restore)'
+        RpCreated     = 'Създадена е точка за възстановяване (System Restore): {0}'
+        RpFailed      = 'Неуспешно създаване на System Restore точка ({0}). Продължаваме с JSON архива.'
     }
 } else {
     @{
@@ -52,6 +56,9 @@ $msg = if ($Language -eq 'bg') {
         SetValue      = 'Set {0}'
         BackupCreated = 'Backup file: {0}  (undo with -Mode Rollback -BackupFile ...)'
         BackupSaved   = 'Backup saved: {0}  (undo with -Mode Rollback -BackupFile ...)'
+        RpAction      = 'Create System Restore point'
+        RpCreated     = 'System Restore point created: {0}'
+        RpFailed      = 'Could not create System Restore point ({0}). Continuing with JSON backup.'
     }
 }
 
@@ -99,6 +106,7 @@ $rows = $rows | Group-Object { "$($_.Path)|$($_.Name)".ToLower() } | ForEach-Obj
 
 $backup = @()
 $report = @()
+$rpAttempted = $false
 if ($Mode -eq 'Apply') { $BackupFile = Join-Path $PSScriptRoot ('backup-{0:yyyyMMdd-HHmmss}.json' -f (Get-Date)) }
 foreach ($r in $rows) {
     $want = if ($r.Type -eq 'DWord') { [int]$r.Value } else { $r.Value }
@@ -108,6 +116,21 @@ foreach ($r in $rows) {
     $ok = ($null -ne $cur) -and ($kind -eq $r.Type) -and ("$cur" -eq "$want")
     $shown = if ($null -ne $cur -and $kind -ne $r.Type) { $msg.WrongType -f $cur, $kind, $r.Type } else { $cur }
     $state = if ($ok) { 'OK' } else { 'DIFF' }
+    if (-not $ok -and $Mode -eq 'Apply') {
+        if (-not $rpAttempted -and -not $SkipRestorePoint) {
+            $rpAttempted = $true
+            $rpDesc = 'Hardening Registry Apply ({0:yyyy-MM-dd HH:mm})' -f (Get-Date)
+            if ($PSCmdlet.ShouldProcess($rpDesc, $msg.RpAction)) {
+                try {
+                    $rpRes = Invoke-CimMethod -Namespace 'root\default' -ClassName 'SystemRestore' -MethodName 'CreateRestorePoint' -Arguments @{ Description = $rpDesc; RestorePointType = [uint32]12; EventType = [uint32]100 }
+                    if ($rpRes.ReturnValue -eq 0) { Write-Host ($msg.RpCreated -f $rpDesc) -ForegroundColor Cyan }
+                    else { Write-Warning ($msg.RpFailed -f "code $($rpRes.ReturnValue)") }
+                } catch {
+                    Write-Warning ($msg.RpFailed -f $_.Exception.Message)
+                }
+            }
+        }
+    }
     if (-not $ok -and $Mode -eq 'Apply' -and $PSCmdlet.ShouldProcess("$($r.Path)\$($r.Name)", ($msg.SetValue -f $want))) {
         # save the old value to disk BEFORE changing it, so an interrupted Apply can still be rolled back.
         # Write to a temp file and swap it in, so the existing backup is never left half-written.

@@ -26,7 +26,8 @@ PowerShell инструменти и скриптове за одит и втв�
 
 - **Одит по подразбиране (`Audit`):** само чете текущите настройки и отчита разликите спрямо STIG — не прави промени.
 - **Преглед преди промяна (`-WhatIf`):** показва точно какво ще промени `Apply`, без да го прилага.
-- **Автоматичен архив и връщане (`Rollback`):** всяко прилагане (`Apply`) първо записва резервно копие (JSON за регистъра или `audit.csv` + `secpol.inf` за политиките) и поддържа възстановяване с `-Mode Rollback`.
+- **Профили (`-Profile Basic|Recommended|Maximum`):** `Basic` (`CAT1` / само `Audit`), `Recommended` (`CAT1+CAT2` / `Audit+Account`), `Maximum` (всички `CAT1–CAT3` / `Audit+Account+Right`).
+- **Автоматичен архив, System Restore и връщане (`Rollback`):** всяко прилагане (`Apply`) опитва да създаде Windows System Restore точка (освен с `-SkipRestorePoint`), записва резервно копие (JSON за регистъра или `audit.csv` + `secpol.inf` за политиките) и поддържа възстановяване с `-Mode Rollback`.
 - **Политики за одит, акаунти и права (`-Policy`):** промените в одит политиката (`auditpol`) само включват липсващото логване и никога не изключват съществуващо. Потребителските права (`Right`) са изключени по подразбиране и се прилагат само при изрично `-PolicyType Right`.
 - **Двуезичен изход (`-Language en|bg`):** английски по подразбиране, български с `-Language bg`.
 - **Генериране от STIG XML:** конверторите в `Microsoft/Common/` превръщат официалния DISA `...Manual-xccdf.xml` в CSV файлове с правила.
@@ -102,12 +103,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1 -Languag
 | Параметър | Стойности | По подразбиране | Описание |
 |---|---|---|---|
 | `-Mode` | `Audit`, `Apply`, `Rollback` | `Audit` | Режим на работа: само одит, прилагане или връщане от архив. |
-| `-Severity` | `CAT1`, `CAT2`, `CAT3` | всички | Филтрира правилата по критичност. |
+| `-Profile` | `Basic`, `Recommended`, `Maximum` | — | Готов профил (`Basic`: `CAT1`/`Audit`; `Recommended`: `CAT1,CAT2`/`Audit,Account`; `Maximum`: всички). |
+| `-Severity` | `CAT1`, `CAT2`, `CAT3` | всички | Филтрира правилата по критичност (има приоритет над `-Profile`). |
 | `-BackupFile` | път до `.json` | — | Архивен файл за `-Mode Rollback` (при правила за регистъра). |
 | `-Policy` | switch | изключен | Стартира `Invoke-PolicyHardening.ps1` вместо енджина за регистъра. |
-| `-PolicyType` | `Audit`, `Account`, `Right` | `Audit`, `Account` | Типове политики при `-Policy`. `Right` се задава само изрично. |
+| `-PolicyType` | `Audit`, `Account`, `Right` | `Audit`, `Account` | Типове политики при `-Policy` (има приоритет над `-Profile`). `Right` се задава изрично или с `-Profile Maximum`. |
 | `-Role` | `Member`, `DC` | `Member` | Само за Windows Server 2025: Member/Standalone сървър или Domain Controller. |
 | `-BackupDir` | път до папка | — | Архивна папка за `-Policy -Mode Rollback`. |
+| `-SkipRestorePoint` | switch | изключен | Пропуска създаването на Windows System Restore точка преди `Apply`. |
 | `-Language` | `en`, `bg` | `en` | Език на изхода в конзолата. |
 | `-WhatIf` | switch | изключен | Показва планираните промени без да ги прилага. |
 
@@ -144,7 +147,8 @@ The automated engines do not require `gpedit` or `LGPO`, so they also work on **
 
 - **Audit by default (`Audit`):** reads your current settings and prints what differs from the STIG without making any changes.
 - **Dry-run preview (`-WhatIf`):** shows exactly what `Apply` would change without modifying the system.
-- **Automatic backup & `Rollback`:** every `Apply` saves a backup first (JSON for registry rules, `audit.csv` + `secpol.inf` for policies) and supports restoring it with `-Mode Rollback`.
+- **Preset profiles (`-Profile Basic|Recommended|Maximum`):** `Basic` (`CAT1` / `Audit` only), `Recommended` (`CAT1+CAT2` / `Audit+Account`), `Maximum` (all `CAT1–CAT3` / `Audit+Account+Right`).
+- **Automatic backup, System Restore & `Rollback`:** every `Apply` attempts to create a Windows System Restore point (unless `-SkipRestorePoint` is set), saves a backup first (JSON for registry rules, `audit.csv` + `secpol.inf` for policies), and supports restoring it with `-Mode Rollback`.
 - **Audit, account & user-rights policies (`-Policy`):** audit policy changes only enable missing logging and never turn anything off. User rights (`Right`) are excluded by default and only run when explicitly requested with `-PolicyType Right`.
 - **Bilingual output (`-Language en|bg`):** English by default, Bulgarian with `-Language bg`.
 - **Data-driven STIG converters:** converters in `Microsoft/Common/` turn official DISA `...Manual-xccdf.xml` files into CSV rule sets.
@@ -220,12 +224,14 @@ More detail (including `Rollback` and `-Role DC`) is in `Microsoft/Windows 11/RE
 | Parameter | Values | Default | Description |
 |---|---|---|---|
 | `-Mode` | `Audit`, `Apply`, `Rollback` | `Audit` | Execution mode: read-only audit, apply changes, or restore from backup. |
-| `-Severity` | `CAT1`, `CAT2`, `CAT3` | all | Filter rules by STIG severity category. |
+| `-Profile` | `Basic`, `Recommended`, `Maximum` | — | Preset profile (`Basic`: `CAT1`/`Audit`; `Recommended`: `CAT1,CAT2`/`Audit,Account`; `Maximum`: all). |
+| `-Severity` | `CAT1`, `CAT2`, `CAT3` | all | Filter rules by STIG severity category (overrides `-Profile`). |
 | `-BackupFile` | path to `.json` | — | Registry backup file used with `-Mode Rollback`. |
 | `-Policy` | switch | off | Runs `Invoke-PolicyHardening.ps1` instead of the registry engine. |
-| `-PolicyType` | `Audit`, `Account`, `Right` | `Audit`, `Account` | Policy types when `-Policy` is set. `Right` must be requested explicitly. |
+| `-PolicyType` | `Audit`, `Account`, `Right` | `Audit`, `Account` | Policy types when `-Policy` is set (overrides `-Profile`). `Right` requires explicit selection or `-Profile Maximum`. |
 | `-Role` | `Member`, `DC` | `Member` | Windows Server 2025 only: Member/Standalone server or Domain Controller. |
 | `-BackupDir` | folder path | — | Policy backup directory used with `-Policy -Mode Rollback`. |
+| `-SkipRestorePoint` | switch | off | Skip creating a Windows System Restore point before `Apply`. |
 | `-Language` | `en`, `bg` | `en` | Console output language. |
 | `-WhatIf` | switch | off | Preview changes without modifying the system. |
 
