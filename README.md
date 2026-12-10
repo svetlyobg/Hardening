@@ -12,6 +12,8 @@
 
 [Български](#български) · [English](#english)
 
+![Hardening Audit Output](docs/screenshot.png)
+
 ---
 
 ## Български
