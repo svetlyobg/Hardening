@@ -129,7 +129,16 @@ foreach ($r in $rows) {
     }
     $report += [pscustomobject]@{ Id = $r.Id; Sev = $r.Severity; State = $state; Current = $shown; Wanted = $want; Setting = $r.Name; Description = $r.Description }
 }
-$report | ForEach-Object {
+function Get-StateColor([string]$State) {
+    switch ($State) {
+        { $_ -in 'OK', 'ОК', 'APPLIED', 'ПРИЛОЖЕНО' } { 'Green' }
+        { $_ -in 'DIFF', 'РАЗЛИКА' }                  { 'Yellow' }
+        { $_ -in 'FAILED', 'НЕУСПЕШНО' }              { 'Red' }
+        default                                       { 'White' }
+    }
+}
+
+$tableLines = ($report | ForEach-Object {
     if ($Language -eq 'bg') {
         $st = switch ($_.State) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } default { $_.State } }
         [pscustomobject]@{
@@ -144,13 +153,39 @@ $report | ForEach-Object {
     } else {
         $_
     }
-} | Format-Table -AutoSize
-Write-Host (($report | Group-Object State | ForEach-Object {
+} | Format-Table -AutoSize | Out-String) -split "`r?`n"
+
+$stateCol = -1; $stateLen = 0
+foreach ($line in $tableLines) {
+    if ($stateCol -lt 0 -and $line -match '(State|Статус)\s+') {
+        $stateCol = $line.IndexOf($Matches[1])
+        $stateLen = $Matches[0].Length
+        Write-Host $line
+        continue
+    }
+    if ($stateCol -ge 0 -and $line.Length -ge ($stateCol + $stateLen)) {
+        $cell = $line.Substring($stateCol, $stateLen)
+        $trimmed = $cell.Trim()
+        if ($trimmed -in 'OK', 'ОК', 'DIFF', 'РАЗЛИКА', 'APPLIED', 'ПРИЛОЖЕНО', 'FAILED', 'НЕУСПЕШНО') {
+            Write-Host $line.Substring(0, $stateCol) -NoNewline
+            Write-Host $cell -NoNewline -ForegroundColor (Get-StateColor $trimmed)
+            Write-Host $line.Substring($stateCol + $stateLen)
+            continue
+        }
+    }
+    Write-Host $line
+}
+
+$groups = @($report | Group-Object State)
+for ($i = 0; $i -lt $groups.Count; $i++) {
+    $g = $groups[$i]
     $lbl = if ($Language -eq 'bg') {
-        switch ($_.Name) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } default { $_.Name } }
-    } else { $_.Name }
-    "${lbl}: $($_.Count)"
-}) -join ' | ') -ForegroundColor Cyan
+        switch ($g.Name) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } default { $g.Name } }
+    } else { $g.Name }
+    Write-Host "${lbl}: $($g.Count)" -NoNewline -ForegroundColor (Get-StateColor $g.Name)
+    if ($i -lt $groups.Count - 1) { Write-Host ' | ' -NoNewline -ForegroundColor Gray }
+}
+Write-Host ''
 
 if ($backup.Count) {
     Write-Host ($msg.BackupSaved -f $BackupFile) -ForegroundColor Yellow
