@@ -111,6 +111,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1 -Languag
 | `-Role` | `Member`, `DC` | `Member` | Само за Windows Server 2025: Member/Standalone сървър или Domain Controller. |
 | `-BackupDir` | път до папка | — | Архивна папка за `-Policy -Mode Rollback`. |
 | `-SkipRestorePoint` | switch | изключен | Пропуска създаването на Windows System Restore точка преди `Apply`. |
+| `-ExportGpo` | `Combined`, `PerRule` | — | Експортира GPO файлове (`lgpo-registry.txt`, `GptTmpl.inf`, `audit.csv`) като един пакет (`Combined`) или отделна папка за всяка политика (`PerRule`). |
+| `-ExportDir` | път до папка | автоматична | Целева папка за `-ExportGpo`. |
 | `-Language` | `en`, `bg` | `en` | Език на изхода в конзолата. |
 | `-WhatIf` | switch | изключен | Показва планираните промени без да ги прилага. |
 
@@ -232,6 +234,8 @@ More detail (including `Rollback` and `-Role DC`) is in `Microsoft/Windows 11/RE
 | `-Role` | `Member`, `DC` | `Member` | Windows Server 2025 only: Member/Standalone server or Domain Controller. |
 | `-BackupDir` | folder path | — | Policy backup directory used with `-Policy -Mode Rollback`. |
 | `-SkipRestorePoint` | switch | off | Skip creating a Windows System Restore point before `Apply`. |
+| `-ExportGpo` | `Combined`, `PerRule` | — | Export GPO artifacts (`lgpo-registry.txt`, `GptTmpl.inf`, `audit.csv`) as one package (`Combined`) or one folder per rule (`PerRule`). |
+| `-ExportDir` | folder path | auto | Output folder for `-ExportGpo`. |
 | `-Language` | `en`, `bg` | `en` | Console output language. |
 | `-WhatIf` | switch | off | Preview changes without modifying the system. |
 

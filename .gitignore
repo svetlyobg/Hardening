@@ -1,6 +1,7 @@
-# backups created by Apply (machine specific)
+# backups and GPO exports (machine/run specific)
 Microsoft/Common/backup-*.json
 Microsoft/Common/policy-backup-*/
+Microsoft/Common/gpo-export-*/
 
 # Visual Studio local workspace files
 .vs/

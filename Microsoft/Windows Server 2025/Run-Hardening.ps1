@@ -22,6 +22,8 @@ param(
     [ValidateSet('Member', 'DC')][string]$Role = 'Member',
     [string]$BackupDir,
     [switch]$SkipRestorePoint,
+    [ValidateSet('Combined', 'PerRule')][string]$ExportGpo,
+    [string]$ExportDir,
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 # Detect OS/edition/build/role and warn if this system does not match Windows Server 2025
@@ -44,6 +46,14 @@ if ($Profile) {
             'Maximum'     { @('Audit', 'Account', 'Right') }
         }
     }
+}
+if ($ExportGpo) {
+    $files = 'stig-settings.csv', 'custom-settings.csv' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    $splat = @{ SettingsFile = $files; PolicyFile = (Join-Path $PSScriptRoot 'policy-settings.csv'); ExportMode = $ExportGpo; TargetOS = 'Server2025'; Type = $PolicyType; Role = $Role; Language = $Language }
+    if ($Severity) { $splat.Severity = $Severity }
+    if ($ExportDir) { $splat.OutDir = $ExportDir }
+    & (Join-Path $PSScriptRoot '..\Common\Export-HardeningGpo.ps1') @splat
+    return
 }
 if ($Policy) {
     $splat = @{ PolicyFile = (Join-Path $PSScriptRoot 'policy-settings.csv'); Mode = $Mode; Type = $PolicyType; Role = $Role; Language = $Language }
