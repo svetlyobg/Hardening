@@ -175,7 +175,7 @@ Converter-ите да разпознават тези случаи в XCCDF и �
 1. Pester + CI (т. 8) — мрежа за безопасност преди големите промени.
 2. Модулен engine с нови типове правила (т. 2) и разширено откриване на средата (т. 1).
 3. Преглед преди Apply и профили в данни (т. 4а).
-4. Firewall, Defender + ASR, Edge/Chrome/Firefox, M365 Apps като data-driven набори (т. 4).
+4. Firewall, Defender + ASR, Edge/Chrome/Firefox, M365 Apps като data-driven набори (т. 4) — **направено** (стъпки 4а и 4б; M365 tenant остава за т. 9).
 5. IIS (т. 3).
 6. Отчети и `.cklb` (т. 7).
 7. Отдалечено изпълнение, Intune/GPO експорт (т. 5).

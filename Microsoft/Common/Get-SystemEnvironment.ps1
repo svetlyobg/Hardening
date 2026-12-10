@@ -166,6 +166,62 @@ function Test-BaselineApplicability {
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
+        'EdgeInstalled' {
+            if ($null -eq $Environment -or -not ($Environment.PSObject.Properties.Name -contains 'EdgeInstalled') -or $null -eq $Environment.EdgeInstalled) {
+                return [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+            if (-not [bool]$Environment.EdgeInstalled) {
+                $reason = if ($Language -eq 'bg') {
+                    'Microsoft Edge не е инсталиран на тази машина.'
+                } else {
+                    'Microsoft Edge is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
+        'ChromeInstalled' {
+            if ($null -eq $Environment -or -not ($Environment.PSObject.Properties.Name -contains 'ChromeInstalled') -or $null -eq $Environment.ChromeInstalled) {
+                return [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+            if (-not [bool]$Environment.ChromeInstalled) {
+                $reason = if ($Language -eq 'bg') {
+                    'Google Chrome не е инсталиран на тази машина.'
+                } else {
+                    'Google Chrome is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
+        'FirefoxInstalled' {
+            if ($null -eq $Environment -or -not ($Environment.PSObject.Properties.Name -contains 'FirefoxInstalled') -or $null -eq $Environment.FirefoxInstalled) {
+                return [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+            if (-not [bool]$Environment.FirefoxInstalled) {
+                $reason = if ($Language -eq 'bg') {
+                    'Mozilla Firefox не е инсталиран на тази машина.'
+                } else {
+                    'Mozilla Firefox is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
+        'OfficeInstalled' {
+            if ($null -eq $Environment -or -not ($Environment.PSObject.Properties.Name -contains 'OfficeInstalled') -or $null -eq $Environment.OfficeInstalled) {
+                return [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+            if (-not [bool]$Environment.OfficeInstalled) {
+                $reason = if ($Language -eq 'bg') {
+                    'Microsoft 365 Apps / Office не е инсталиран на тази машина.'
+                } else {
+                    'Microsoft 365 Apps / Office is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
         default {
             $reason = if ($Language -eq 'bg') {
                 "Непозната проверка за приложимост на набор: '$Detect'."
@@ -175,6 +231,154 @@ function Test-BaselineApplicability {
             return [pscustomobject]@{ Applicable = $false; Reason = $reason }
         }
     }
+}
+
+function Resolve-InstalledSoftwareFromRegistryData {
+    param(
+        [string[]]$AppPathKeys = @(),
+        [string[]]$UninstallDisplayNames = @(),
+        [bool]$ClickToRunPresent = $false,
+        [bool]$RegistryReadable = $true,
+        [string[]]$PerUserBrowserPaths = @(),
+        [bool]$PerUserScanComplete = $true
+    )
+    if (-not $RegistryReadable) {
+        return [pscustomobject]@{
+            EdgeInstalled    = $null
+            ChromeInstalled  = $null
+            FirefoxInstalled = $null
+            OfficeInstalled  = $null
+        }
+    }
+
+    $appSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($k in @($AppPathKeys)) {
+        if (-not [string]::IsNullOrWhiteSpace($k)) { [void]$appSet.Add($k.Trim()) }
+    }
+    $names = @($UninstallDisplayNames | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+    $perUserFiles = @($PerUserBrowserPaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { [IO.Path]::GetFileName($_.Trim()) })
+
+    $edgeFound = $appSet.Contains('msedge.exe') -or
+        (@($perUserFiles | Where-Object { $_ -ieq 'msedge.exe' }).Count -gt 0) -or
+        (@($names | Where-Object { $_ -match '(?i)^Microsoft Edge($|\s+(Beta|Dev|Canary|Enterprise|Stable)\b)' }).Count -gt 0)
+    $chromeFound = $appSet.Contains('chrome.exe') -or
+        (@($perUserFiles | Where-Object { $_ -ieq 'chrome.exe' }).Count -gt 0) -or
+        (@($names | Where-Object { $_ -match '(?i)^Google Chrome(\b|$)' }).Count -gt 0)
+    $firefoxFound = $appSet.Contains('firefox.exe') -or
+        (@($perUserFiles | Where-Object { $_ -ieq 'firefox.exe' }).Count -gt 0) -or
+        (@($names | Where-Object { $_ -match '(?i)^Mozilla Firefox(\b|$)' }).Count -gt 0)
+    $officeFound = $ClickToRunPresent -or
+        $appSet.Contains('winword.exe') -or $appSet.Contains('excel.exe') -or $appSet.Contains('powerpnt.exe') -or $appSet.Contains('outlook.exe') -or $appSet.Contains('msaccess.exe') -or
+        (@($names | Where-Object { $_ -match '(?i)^Microsoft (365|Office)\b' }).Count -gt 0)
+
+    # If a per-user browser was not found anywhere AND per-user profile inspection was incomplete, return $null (fail-open)
+    $chromeResult  = if ($chromeFound)  { $true } elseif (-not $PerUserScanComplete) { $null } else { $false }
+    $firefoxResult = if ($firefoxFound) { $true } elseif (-not $PerUserScanComplete) { $null } else { $false }
+
+    return [pscustomobject]@{
+        EdgeInstalled    = [bool]$edgeFound
+        ChromeInstalled  = $chromeResult
+        FirefoxInstalled = $firefoxResult
+        OfficeInstalled  = [bool]$officeFound
+    }
+}
+
+function Get-InstalledSoftwarePresence {
+    # Read-only registry (HKLM 64/32-bit + HKCU App Paths / Uninstall, Office ClickToRun)
+    # and per-user browser executable path inspection under C:\Users\*\AppData\Local.
+    # Never launches browsers/Office and never accesses the network.
+    $appKeys = [System.Collections.Generic.List[string]]::new()
+    $displayNames = [System.Collections.Generic.List[string]]::new()
+    $perUserPaths = [System.Collections.Generic.List[string]]::new()
+    $c2rPresent = $false
+    $anyReadable = $false
+    $perUserScanComplete = $true
+
+    try {
+        foreach ($ap in @(
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths'
+        )) {
+            if (Test-Path -LiteralPath $ap -ErrorAction SilentlyContinue) {
+                $anyReadable = $true
+                foreach ($sub in @(Get-ChildItem -LiteralPath $ap -ErrorAction SilentlyContinue)) {
+                    $appKeys.Add($sub.PSChildName)
+                }
+            }
+        }
+        foreach ($un in @(
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+        )) {
+            if (Test-Path -LiteralPath $un -ErrorAction SilentlyContinue) {
+                $anyReadable = $true
+                foreach ($sub in @(Get-ChildItem -LiteralPath $un -ErrorAction SilentlyContinue)) {
+                    $dn = $sub.GetValue('DisplayName')
+                    if (-not [string]::IsNullOrWhiteSpace([string]$dn)) {
+                        $displayNames.Add([string]$dn)
+                    }
+                }
+            }
+        }
+        $c2rPath = 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
+        if (Test-Path -LiteralPath $c2rPath -ErrorAction SilentlyContinue) {
+            $anyReadable = $true
+            $c2rProps = Get-ItemProperty -LiteralPath $c2rPath -ErrorAction SilentlyContinue
+            if ($null -ne $c2rProps -and (
+                -not [string]::IsNullOrWhiteSpace([string]$c2rProps.VersionToReport) -or
+                -not [string]::IsNullOrWhiteSpace([string]$c2rProps.ProductReleaseIds)
+            )) {
+                $c2rPresent = $true
+            }
+        }
+    } catch {
+        return Resolve-InstalledSoftwareFromRegistryData -RegistryReadable $false
+    }
+
+    # Per-user Chrome / Firefox installs under C:\Users\*\AppData\Local (non-fatal on inaccessible profiles)
+    $usersRoot = Join-Path $(if ($env:SystemDrive) { $env:SystemDrive } else { 'C:' }) 'Users'
+    $skipProfiles = @('Public', 'Default', 'Default User', 'All Users')
+    try {
+        $profileDirs = [IO.Directory]::GetDirectories($usersRoot)
+        foreach ($profDir in $profileDirs) {
+            $profName = [IO.Path]::GetFileName($profDir)
+            if ($profName -in $skipProfiles) { continue }
+            $localAppData = Join-Path $profDir 'AppData\Local'
+            try {
+                # Verify we actually have permission to inspect this profile's AppData\Local
+                if ([IO.Directory]::Exists($localAppData)) {
+                    [void][IO.Directory]::GetDirectories($localAppData)
+                } else {
+                    # Distinguish absent AppData\Local from access denied on the profile directory itself
+                    [void][IO.Directory]::GetDirectories($profDir)
+                    continue
+                }
+                foreach ($relExe in @(
+                    'Google\Chrome\Application\chrome.exe',
+                    'Mozilla Firefox\firefox.exe'
+                )) {
+                    $exePath = Join-Path $localAppData $relExe
+                    if ([IO.File]::Exists($exePath)) {
+                        $perUserPaths.Add($exePath)
+                    }
+                }
+            } catch {
+                $perUserScanComplete = $false
+            }
+        }
+    } catch {
+        $perUserScanComplete = $false
+    }
+
+    return Resolve-InstalledSoftwareFromRegistryData `
+        -AppPathKeys $appKeys.ToArray() `
+        -UninstallDisplayNames $displayNames.ToArray() `
+        -ClickToRunPresent $c2rPresent `
+        -RegistryReadable $anyReadable `
+        -PerUserBrowserPaths $perUserPaths.ToArray() `
+        -PerUserScanComplete $perUserScanComplete
 }
 
 # ---------- system detection ----------
@@ -262,6 +466,8 @@ function Get-HardeningEnvironment {
         }
     }
 
+    $software = Get-InstalledSoftwarePresence
+
     [pscustomobject]@{
         Caption                = $os.Caption.Trim()
         Edition                = $edition
@@ -284,6 +490,10 @@ function Get-HardeningEnvironment {
         DefenderInstalled      = $defenderInstalled
         DefenderRunningMode    = $defenderRunningMode
         DefenderStatusReadable = $defenderStatusReadable
+        EdgeInstalled          = $software.EdgeInstalled
+        ChromeInstalled        = $software.ChromeInstalled
+        FirefoxInstalled       = $software.FirefoxInstalled
+        OfficeInstalled        = $software.OfficeInstalled
     }
 }
 

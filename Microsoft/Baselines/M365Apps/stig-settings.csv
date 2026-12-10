@@ -1,0 +1,4 @@
+"Id","Severity","Path","Name","Type","Value","Description","StigId"
+"V-223309","CAT2","HKLM\SOFTWARE\Microsoft\Office\Common\COM Compatibility","COMMENT","String","Block all Flash activation","Flash player activation must be disabled in all Office programs.","O365-CO-000027"
+"V-223344","CAT2","HKLM\Software\Policies\Microsoft\office\16.0\lync","enablesiphighsecuritymode","DWord","1","The SIP security mode in Lync must be enabled.","O365-LY-000001"
+"V-223345","CAT2","HKLM\Software\Policies\Microsoft\office\16.0\lync","disablehttpconnect","DWord","1","The HTTP fallback for SIP connection in Lync must be disabled.","O365-LY-000002"

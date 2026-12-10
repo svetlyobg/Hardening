@@ -66,17 +66,30 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
             $script:avail = @(Get-AvailableBaseline)
         }
 
-        It 'discovers Firewall and Defender baselines from Microsoft/Baselines' {
-            @($script:avail | ForEach-Object { $_.Name }) | Should -Contain 'Firewall'
-            @($script:avail | ForEach-Object { $_.Name }) | Should -Contain 'Defender'
+        It 'discovers Firewall, Defender, Edge, Chrome, Firefox, and M365Apps baselines from Microsoft/Baselines' {
+            $names = @($script:avail | ForEach-Object { $_.Name })
+            $names | Should -Contain 'Firewall'
+            $names | Should -Contain 'Defender'
+            $names | Should -Contain 'Edge'
+            $names | Should -Contain 'Chrome'
+            $names | Should -Contain 'Firefox'
+            $names | Should -Contain 'M365Apps'
         }
 
         It 'handles Auto by separating applicable and inapplicable baselines alphabetically' {
-            $passiveEnv = [pscustomobject]@{ DefenderInstalled = $true; DefenderRunningMode = 'Passive'; DefenderStatusReadable = $true }
+            $passiveEnv = [pscustomobject]@{
+                DefenderInstalled      = $true
+                DefenderRunningMode    = 'Passive'
+                DefenderStatusReadable = $true
+                EdgeInstalled          = $true
+                ChromeInstalled        = $false
+                FirefoxInstalled       = $false
+                OfficeInstalled        = $false
+            }
             $res = Resolve-RequestedBaseline -Requested @('Auto') -Available $script:avail -Environment $passiveEnv -Language 'en'
-            @($res.Applicable.Name)   | Should -Be @('Firewall')
-            @($res.Inapplicable.Name) | Should -Be @('Defender')
-            $res.Inapplicable[0].Reason | Should -Match 'Passive'
+            @($res.Applicable.Name)   | Should -Be @('Edge', 'Firewall')
+            @($res.Inapplicable.Name) | Should -Be @('Chrome', 'Defender', 'Firefox', 'M365Apps')
+            ($res.Inapplicable | Where-Object Name -eq 'Defender').Reason | Should -Match 'Passive'
         }
 
         It 'handles None and rejects combining None with other baselines' {
@@ -98,14 +111,18 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
         It 'resolves Basic, Recommended, and Maximum with expected Baselines and AsrMode' {
             $basic = Resolve-HardeningProfile -Config $script:config -ProfileName 'Basic'
             @($basic.Baselines) | Should -Be @('Firewall')
+            @($basic.Baselines) | Should -Not -Contain 'Edge'
+            @($basic.Baselines) | Should -Not -Contain 'Chrome'
+            @($basic.Baselines) | Should -Not -Contain 'Firefox'
+            @($basic.Baselines) | Should -Not -Contain 'M365Apps'
             $basic.AsrMode      | Should -BeNullOrEmpty
 
             $rec = Resolve-HardeningProfile -Config $script:config -ProfileName 'Recommended'
-            @($rec.Baselines) | Should -Be @('Firewall', 'Defender')
+            @($rec.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps')
             $rec.AsrMode      | Should -Be 'Audit'
 
             $max = Resolve-HardeningProfile -Config $script:config -ProfileName 'Maximum'
-            @($max.Baselines) | Should -Be @('Firewall', 'Defender')
+            @($max.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps')
             $max.AsrMode      | Should -Be 'Block'
         }
 
@@ -413,6 +430,225 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
 
             $resBg = Test-ApplyPlanBaselineApplicability -PlanItems $planItems -AvailableBaselines $avail -Environment $passiveEnv -Language 'bg'
             $resBg.SkippedItems[0].Reason | Should -Match 'пасивен режим'
+        }
+    }
+
+    Context 'Browser and Office baseline applicability and pure software detection' {
+        It 'handles EdgeInstalled, ChromeInstalled, FirefoxInstalled, and OfficeInstalled for true, false, and null (bilingual)' {
+            $cases = @(
+                @{ Detect = 'EdgeInstalled';    Prop = 'EdgeInstalled';    EnMatch = 'Microsoft Edge'; BgMatch = 'Microsoft Edge' }
+                @{ Detect = 'ChromeInstalled';  Prop = 'ChromeInstalled';  EnMatch = 'Google Chrome';  BgMatch = 'Google Chrome' }
+                @{ Detect = 'FirefoxInstalled'; Prop = 'FirefoxInstalled'; EnMatch = 'Mozilla Firefox'; BgMatch = 'Mozilla Firefox' }
+                @{ Detect = 'OfficeInstalled';  Prop = 'OfficeInstalled';  EnMatch = 'Office';         BgMatch = 'Office' }
+            )
+            foreach ($c in $cases) {
+                $envTrue = [pscustomobject]@{ $c.Prop = $true }
+                (Test-BaselineApplicability -Detect $c.Detect -Environment $envTrue -Language 'en').Applicable | Should -BeTrue
+
+                $envNull = [pscustomobject]@{ $c.Prop = $null }
+                (Test-BaselineApplicability -Detect $c.Detect -Environment $envNull -Language 'en').Applicable | Should -BeTrue
+
+                $envFalse = [pscustomobject]@{ $c.Prop = $false }
+                $en = Test-BaselineApplicability -Detect $c.Detect -Environment $envFalse -Language 'en'
+                $en.Applicable | Should -BeFalse
+                $en.Reason     | Should -Match $c.EnMatch
+                $en.Reason     | Should -Match 'not installed'
+
+                $bg = Test-BaselineApplicability -Detect $c.Detect -Environment $envFalse -Language 'bg'
+                $bg.Applicable | Should -BeFalse
+                $bg.Reason     | Should -Match $c.BgMatch
+                $bg.Reason     | Should -Match 'не е инсталиран'
+            }
+        }
+
+        It 'detects installed software purely from App Paths, Uninstall DisplayNames, and ClickToRun without touching the registry' {
+            $none = Resolve-InstalledSoftwareFromRegistryData -AppPathKeys @() -UninstallDisplayNames @('Microsoft Edge WebView2 Runtime', '7-Zip 24.08') -ClickToRunPresent $false
+            $none.EdgeInstalled    | Should -BeFalse
+            $none.ChromeInstalled  | Should -BeFalse
+            $none.FirefoxInstalled | Should -BeFalse
+            $none.OfficeInstalled  | Should -BeFalse
+
+            $byApp = Resolve-InstalledSoftwareFromRegistryData -AppPathKeys @('msedge.exe', 'CHROME.EXE', 'firefox.exe', 'winword.exe') -UninstallDisplayNames @() -ClickToRunPresent $false
+            $byApp.EdgeInstalled    | Should -BeTrue
+            $byApp.ChromeInstalled  | Should -BeTrue
+            $byApp.FirefoxInstalled | Should -BeTrue
+            $byApp.OfficeInstalled  | Should -BeTrue
+
+            $byUn = Resolve-InstalledSoftwareFromRegistryData -AppPathKeys @() -UninstallDisplayNames @('Microsoft Edge', 'Google Chrome', 'Mozilla Firefox (x64 en-US)', 'Microsoft 365 Apps for enterprise - en-us') -ClickToRunPresent $false
+            $byUn.EdgeInstalled    | Should -BeTrue
+            $byUn.ChromeInstalled  | Should -BeTrue
+            $byUn.FirefoxInstalled | Should -BeTrue
+            $byUn.OfficeInstalled  | Should -BeTrue
+
+            $byC2r = Resolve-InstalledSoftwareFromRegistryData -AppPathKeys @() -UninstallDisplayNames @() -ClickToRunPresent $true
+            $byC2r.OfficeInstalled | Should -BeTrue
+            $byC2r.EdgeInstalled   | Should -BeFalse
+
+            $unreadable = Resolve-InstalledSoftwareFromRegistryData -RegistryReadable $false
+            $unreadable.EdgeInstalled    | Should -BeNullOrEmpty
+            $unreadable.ChromeInstalled  | Should -BeNullOrEmpty
+            $unreadable.FirefoxInstalled | Should -BeNullOrEmpty
+            $unreadable.OfficeInstalled  | Should -BeNullOrEmpty
+
+            # Per-user Chrome detected purely from passed exe path (no disk access)
+            $perUserChrome = Resolve-InstalledSoftwareFromRegistryData `
+                -PerUserBrowserPaths @('C:\Users\alice\AppData\Local\Google\Chrome\Application\chrome.exe') `
+                -PerUserScanComplete $true
+            $perUserChrome.ChromeInstalled  | Should -BeTrue
+            $perUserChrome.FirefoxInstalled | Should -BeFalse
+
+            # Nothing found, but per-user scan was incomplete -> $null (fail-open / applicable)
+            $incomplete = Resolve-InstalledSoftwareFromRegistryData -PerUserScanComplete $false
+            $incomplete.ChromeInstalled  | Should -BeNullOrEmpty
+            $incomplete.FirefoxInstalled | Should -BeNullOrEmpty
+
+            # Nothing found and per-user scan was complete -> explicit $false
+            $completeEmpty = Resolve-InstalledSoftwareFromRegistryData -PerUserScanComplete $true
+            $completeEmpty.ChromeInstalled  | Should -BeFalse
+            $completeEmpty.FirefoxInstalled | Should -BeFalse
+        }
+
+        It 're-checks applicability during ApplyPlan for browser/Office baselines too' {
+            $avail = @(Get-AvailableBaseline)
+            $envNoChrome = [pscustomobject]@{ EdgeInstalled = $true; ChromeInstalled = $false; FirefoxInstalled = $false; OfficeInstalled = $false }
+            $planItems = @(
+                [pscustomobject]@{ Engine = 'Registry'; Set = 'Edge';     Id = 'V-235723' }
+                [pscustomobject]@{ Engine = 'Registry'; Set = 'Chrome';   Id = 'V-221567' }
+                [pscustomobject]@{ Engine = 'Registry'; Set = 'M365Apps'; Id = 'V-223309' }
+            )
+            $res = Test-ApplyPlanBaselineApplicability -PlanItems $planItems -AvailableBaselines $avail -Environment $envNoChrome -Language 'en'
+            @($res.ActiveItems.Id) | Should -Be @('V-235723')
+            @($res.SkippedItems | ForEach-Object { $_.Item.Id }) | Should -Be @('V-221567', 'V-223309')
+        }
+    }
+
+    Context 'RiskRules for Edge, Chrome, Firefox, and M365Apps baselines' {
+        It 'classifies ExtensionInstallBlocklist=*, Office macros, browser password/sync/auth/revocation/cookies, and Set catch-alls' {
+            $extBlock   = [pscustomobject]@{ Id = 'T-1'; Set = 'Chrome';   Path = 'HKLM\Software\Policies\Google\Chrome'; Name = 'ExtensionInstallBlockList'; Value = '*' }
+            $officeMac1 = [pscustomobject]@{ Id = 'T-2'; Set = 'M365Apps'; Path = 'HKLM\Software\Policies\Microsoft\Office\16.0\Word\Security'; Name = 'VBAWarnings'; Value = '3' }
+            $officeMac2 = [pscustomobject]@{ Id = 'T-3'; Set = 'M365Apps'; Path = 'HKLM\Software\Policies\Microsoft\Office\16.0\Word\Security'; Name = 'blockcontentexecutionfrominternet'; Value = '1' }
+            $pwdMgr     = [pscustomobject]@{ Id = 'T-4'; Set = 'Edge';     Path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'; Name = 'PasswordManagerEnabled'; Value = '0' }
+            $syncDis    = [pscustomobject]@{ Id = 'T-5'; Set = 'Chrome';   Path = 'HKLM\Software\Policies\Google\Chrome'; Name = 'SyncDisabled'; Value = '1' }
+            $ffAcct     = [pscustomobject]@{ Id = 'T-6'; Set = 'Firefox';  Path = 'HKLM\SOFTWARE\Policies\Mozilla\Firefox'; Name = 'DisableFirefoxAccounts'; Value = '1' }
+            $authSch    = [pscustomobject]@{ Id = 'T-7'; Set = 'Edge';     Path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'; Name = 'AuthSchemes'; Value = 'ntlm,negotiate' }
+            $revCheck   = [pscustomobject]@{ Id = 'T-8'; Set = 'Chrome';   Path = 'HKLM\Software\Policies\Google\Chrome'; Name = 'EnableOnlineRevocationChecks'; Value = '1' }
+            $cookies    = [pscustomobject]@{ Id = 'T-9'; Set = 'Edge';     Path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'; Name = 'DefaultCookiesSetting'; Value = '4' }
+            $devEdge    = [pscustomobject]@{ Id = 'T-9a'; Set = 'Edge';    Path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'; Name = 'DeveloperToolsAvailability'; Value = '2' }
+            $devFf      = [pscustomobject]@{ Id = 'T-9b'; Set = 'Firefox'; Path = 'HKLM\SOFTWARE\Policies\Mozilla\Firefox'; Name = 'DisableDeveloperTools'; Value = '1' }
+
+            $edgeLow    = [pscustomobject]@{ Id = 'T-10'; Set = 'Edge';     Path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'; Name = 'AutoplayAllowed'; Value = '0' }
+            $chromeLow  = [pscustomobject]@{ Id = 'T-11'; Set = 'Chrome';   Path = 'HKLM\Software\Policies\Google\Chrome'; Name = 'AutoplayAllowed'; Value = '0' }
+            $ffLow      = [pscustomobject]@{ Id = 'T-12'; Set = 'Firefox';  Path = 'HKLM\SOFTWARE\Policies\Mozilla\Firefox'; Name = 'DisableTelemetry'; Value = '1' }
+            $m365Med    = [pscustomobject]@{ Id = 'T-13'; Set = 'M365Apps'; Path = 'HKLM\Software\Policies\Microsoft\office\16.0\lync'; Name = 'enablesiphighsecuritymode'; Value = '1' }
+
+            Get-RuleRiskLevel -Rule $extBlock   -Engine 'Registry' -Config $script:config | Should -Be 'High'
+            Get-RuleRiskLevel -Rule $officeMac1 -Engine 'Registry' -Config $script:config | Should -Be 'Medium'
+            Get-RuleRiskLevel -Rule $officeMac2 -Engine 'Registry' -Config $script:config | Should -Be 'Medium'
+            Get-RuleRiskLevel -Rule $pwdMgr     -Engine 'Registry' -Config $script:config | Should -Be 'Medium'
+            Get-RuleRiskLevel -Rule $syncDis    -Engine 'Registry' -Config $script:config | Should -Be 'Medium'
+            Get-RuleRiskLevel -Rule $ffAcct     -Engine 'Registry' -Config $script:config | Should -Be 'Medium'
+            Get-RuleRiskLevel -Rule $authSch    -Engine 'Registry' -Config $script:config | Should -Be 'Medium'
+            Get-RuleRiskLevel -Rule $revCheck   -Engine 'Registry' -Config $script:config | Should -Be 'Medium'
+            Get-RuleRiskLevel -Rule $cookies    -Engine 'Registry' -Config $script:config | Should -Be 'High'
+            Get-RuleRiskLevel -Rule $devEdge    -Engine 'Registry' -Config $script:config | Should -Be 'Medium'
+            Get-RuleRiskLevel -Rule $devFf      -Engine 'Registry' -Config $script:config | Should -Be 'Medium'
+            Get-RuleRiskLevel -Rule $edgeLow    -Engine 'Registry' -Config $script:config | Should -Be 'Low'
+            Get-RuleRiskLevel -Rule $chromeLow  -Engine 'Registry' -Config $script:config | Should -Be 'Low'
+            Get-RuleRiskLevel -Rule $ffLow      -Engine 'Registry' -Config $script:config | Should -Be 'Low'
+            Get-RuleRiskLevel -Rule $m365Med    -Engine 'Registry' -Config $script:config | Should -Be 'Medium'
+        }
+    }
+
+    Context 'Convert-StigToCsv browser/Office check-content formats and HKCU handling' {
+        It 'parses Edge prose, Chrome Windows method, and Firefox about:policies rules, and sends HKCU and list policies to needs-review' {
+            $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("conv-test-{0}" -f [guid]::NewGuid())
+            New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+            try {
+                $xmlPath = Join-Path $tmpDir 'sample-xccdf.xml'
+                $xccdf = @'
+<?xml version="1.0" encoding="utf-8"?>
+<Benchmark xmlns="http://checklists.nist.gov/xccdf/1.1" id="Sample">
+  <Group id="V-900001">
+    <Rule id="SV-900001" severity="medium">
+      <version>TEST-EDGE-01</version>
+      <title>Edge InPrivate disabled</title>
+      <fixtext>Configure policy.</fixtext>
+      <check><check-content>The policy value for "Computer Configuration/Administrative Templates/Microsoft Edge/Configure InPrivate mode availability" must be set to "enabled".
+Use the Windows Registry Editor to navigate to the following key:
+HKLM\SOFTWARE\Policies\Microsoft\Edge
+If the value for "InPrivateModeAvailability" is not set to "REG_DWORD = 1", this is a finding.</check-content></check>
+    </Rule>
+  </Group>
+  <Group id="V-900002">
+    <Rule id="SV-900002" severity="medium">
+      <version>TEST-CHR-01</version>
+      <title>Chrome password manager disabled</title>
+      <fixtext>Configure policy.</fixtext>
+      <check><check-content>Universal method:
+1. Type chrome://policy
+Windows method:
+1. Start regedit
+2. Navigate to HKLM\Software\Policies\Google\Chrome\
+3. If the PasswordManagerEnabled value name does not exist or its value data is not set to 0, then this is a finding.</check-content></check>
+    </Rule>
+  </Group>
+  <Group id="V-900003">
+    <Rule id="SV-900003" severity="medium">
+      <version>TEST-FF-01</version>
+      <title>Firefox telemetry disabled</title>
+      <fixtext>Windows group policy:
+1. Open gpedit.msc
+2. Navigate to Policy Path: Computer Configuration\Administrative Templates\Mozilla\Firefox
+Policy Name: Disable Telemetry
+Policy State: Enabled</fixtext>
+      <check><check-content>Type "about:policies" in the browser window.
+If "DisableTelemetry" is not displayed under Policy Name or the Policy Value is not "true", this is a finding.</check-content></check>
+    </Rule>
+  </Group>
+  <Group id="V-900004">
+    <Rule id="SV-900004" severity="medium">
+      <version>TEST-OFF-HKCU</version>
+      <title>Office HKCU macro setting</title>
+      <fixtext>Configure policy.</fixtext>
+      <check><check-content>Use the Windows Registry Editor to navigate to the following key:
+HKCU\Software\Policies\Microsoft\Office\16.0\access\security
+If the value blockcontentexecutionfrominternet is REG_DWORD = 1, this is not a finding.</check-content></check>
+    </Rule>
+  </Group>
+  <Group id="V-900005">
+    <Rule id="SV-900005" severity="medium">
+      <version>TEST-EDGE-LIST</version>
+      <title>Edge extension blocklist</title>
+      <fixtext>Configure policy.</fixtext>
+      <check><check-content>Use the Windows Registry Editor to navigate to the following key:
+HKLM\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallBlocklist\1
+If the value for "1" is not set to "REG_SZ = *", this is a finding.</check-content></check>
+    </Rule>
+  </Group>
+</Benchmark>
+'@
+                Set-Content -LiteralPath $xmlPath -Value $xccdf -Encoding UTF8
+                $convPath = Join-Path $script:repoRoot 'Microsoft\Common\Convert-StigToCsv.ps1'
+                & $convPath -XccdfFile $xmlPath -OutDir $tmpDir -Prefix stig 6>$null
+
+                $ready = @(Import-Csv (Join-Path $tmpDir 'stig-settings.csv'))
+                $nr    = @(Import-Csv (Join-Path $tmpDir 'stig-needs-review.csv'))
+
+                $ready.Count | Should -Be 3
+                ($ready | Where-Object Id -eq 'V-900001').Name  | Should -Be 'InPrivateModeAvailability'
+                ($ready | Where-Object Id -eq 'V-900001').Value | Should -Be '1'
+                ($ready | Where-Object Id -eq 'V-900002').Name  | Should -Be 'PasswordManagerEnabled'
+                ($ready | Where-Object Id -eq 'V-900002').Value | Should -Be '0'
+                ($ready | Where-Object Id -eq 'V-900003').Path  | Should -Be 'HKLM\SOFTWARE\Policies\Mozilla\Firefox'
+                ($ready | Where-Object Id -eq 'V-900003').Name  | Should -Be 'DisableTelemetry'
+                ($ready | Where-Object Id -eq 'V-900003').Value | Should -Be '1'
+
+                $nr.Count | Should -Be 2
+                ($nr | Where-Object Id -eq 'V-900004').Reason | Should -Be 'per-user / non-HKLM hive'
+                ($nr | Where-Object Id -eq 'V-900005').Reason | Should -Be 'list/indexed registry policy'
+            } finally {
+                Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 }

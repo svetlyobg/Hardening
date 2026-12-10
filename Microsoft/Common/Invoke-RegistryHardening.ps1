@@ -165,23 +165,25 @@ $msg = if ($Language -eq 'bg') {
         SetValue      = 'Задаване на {0}'
         BackupCreated = 'Архивен файл: {0}  (връщане с -Mode Rollback -BackupFile ...)'
         BackupSaved   = 'Архивът е запазен: {0}  (връщане с -Mode Rollback -BackupFile ...)'
-        RuleChanged   = 'Правилото е променено или премахнато след създаване на плана.'
-        CurrentDrift  = 'Текущата стойност се е променила след създаване на плана (план: {0}, сега: {1}).'
+        RuleChanged    = 'Правилото е променено или премахнато след създаване на плана.'
+        CurrentDrift   = 'Текущата стойност се е променила след създаване на плана (план: {0}, сега: {1}).'
+        AppRestartNote = 'Бележка: промените за браузърите / Office ({0}) влизат в сила след рестарт на съответното приложение.'
     }
 } else {
     @{
-        Header        = 'OS: {0} (build {1}) | Mode: {2}'
-        NeedAdmin     = 'Run as Administrator for Apply/Rollback.'
-        NeedBackup    = '-BackupFile is required for Rollback.'
-        Remove        = 'Remove'
-        Restore       = 'Restore {0}'
-        RollbackDone  = 'Rollback done.'
-        WrongType     = '{0} ({1}, not {2})'
-        SetValue      = 'Set {0}'
-        BackupCreated = 'Backup file: {0}  (undo with -Mode Rollback -BackupFile ...)'
-        BackupSaved   = 'Backup saved: {0}  (undo with -Mode Rollback -BackupFile ...)'
-        RuleChanged   = 'Rule changed or removed since plan was created.'
-        CurrentDrift  = 'Current value changed since plan was created (plan: {0}, now: {1}).'
+        Header         = 'OS: {0} (build {1}) | Mode: {2}'
+        NeedAdmin      = 'Run as Administrator for Apply/Rollback.'
+        NeedBackup     = '-BackupFile is required for Rollback.'
+        Remove         = 'Remove'
+        Restore        = 'Restore {0}'
+        RollbackDone   = 'Rollback done.'
+        WrongType      = '{0} ({1}, not {2})'
+        SetValue       = 'Set {0}'
+        BackupCreated  = 'Backup file: {0}  (undo with -Mode Rollback -BackupFile ...)'
+        BackupSaved    = 'Backup saved: {0}  (undo with -Mode Rollback -BackupFile ...)'
+        RuleChanged    = 'Rule changed or removed since plan was created.'
+        CurrentDrift   = 'Current value changed since plan was created (plan: {0}, now: {1}).'
+        AppRestartNote = 'Note: browser / Office baseline changes ({0}) take effect after restarting the browser/Office.'
     }
 }
 
@@ -488,6 +490,15 @@ if (-not $Quiet) {
 
     if ($backup.Count) {
         Write-Host ($msg.BackupSaved -f $BackupFile) -ForegroundColor Yellow
+    }
+
+    if ($Mode -eq 'Apply') {
+        $appSets = @($report | Where-Object {
+            $_.Set -in @('Edge', 'Chrome', 'Firefox', 'M365Apps') -and $_.State -in @('APPLIED', 'DIFF')
+        } | ForEach-Object { $_.Set } | Select-Object -Unique)
+        if ($appSets.Count -gt 0) {
+            Write-Host ($msg.AppRestartNote -f ($appSets -join ', ')) -ForegroundColor Cyan
+        }
     }
 }
 

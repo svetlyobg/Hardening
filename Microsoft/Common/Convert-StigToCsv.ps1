@@ -58,6 +58,7 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
     $sev = $sevMap[$rule.severity]
     $title = $rule.title
     $text = [string]$rule.check.'check-content'
+    $fixText = if ($rule.fixtext -and $rule.fixtext.'#text') { [string]$rule.fixtext.'#text' } else { [string]$rule.fixtext }
 
     function Add-Review($reason) {
         $review.Add([pscustomobject]@{ Id = $vid; Severity = $sev; StigId = $stigId; Title = $title; Reason = $reason })
@@ -86,25 +87,84 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
         }
         if (-not $tuples) { Add-Review 'registry path found but no Value Name/Type/Value block parsed'; continue }
     }
+    elseif ($text -match '(?is)Windows\s+(?:method|registry):') {
+        # Chrome-style "Windows method:" / "Windows registry:" check format
+        $winSection = if ($text -match '(?is)Windows\s+(?:method|registry):(.+)$') { $Matches[1] } else { '' }
+        $pathMatches = [regex]::Matches($winSection, '(?i)Navigate to\s+(?:the key\s+)?["' + [char]0x201C + ']?(HKLM|HKEY_LOCAL_MACHINE|HKCU|HKEY_CURRENT_USER)(\\[^\r\n"' + [char]0x201D + ']+)')
+        if ($pathMatches.Count -eq 0) { Add-Review 'not a registry rule (policy/audit/service/manual check)'; continue }
+        if ($pathMatches.Count -gt 1) { Add-Review 'multiple registry paths in prose check'; continue }
+        $rawHive = $pathMatches[0].Groups[1].Value.ToUpperInvariant()
+        $normHive = if ($rawHive -in @('HKLM', 'HKEY_LOCAL_MACHINE')) { 'HKEY_LOCAL_MACHINE' } else { 'HKEY_CURRENT_USER' }
+        $chromePath = $pathMatches[0].Groups[2].Value.Trim().TrimEnd('.').TrimEnd('\')
+        if ($normHive -ne 'HKEY_LOCAL_MACHINE') { Add-Review 'per-user / non-HKLM hive'; continue }
+        $chromeValRe = '(?i)If the\s+(?:(?:value name|key)\s+)?["' + [char]0x201C + ']?([A-Za-z][A-Za-z0-9_]+)["' + [char]0x201D + ']?(?:\s+value name)?\s+does not exist or\s+(?:its value data\s+)?is not set to\s+["' + [char]0x201C + ']?(\d+)[,"' + [char]0x201D + ']?\s*,?\s*(?:then\s+)?this is a finding'
+        $vm = [regex]::Match($winSection, $chromeValRe)
+        if (-not $vm.Success) {
+            if ($chromePath -match '(?i)Blocklist|Allowlist' -or $winSection -match '(?i)value name of 1|list of administrator') {
+                Add-Review 'list/indexed registry policy'; continue
+            }
+            Add-Review 'registry path found but no exact Value/Type criteria parsed'; continue
+        }
+        $tuples += [pscustomobject]@{
+            Hive      = $normHive
+            Path      = $chromePath
+            Name      = $vm.Groups[1].Value.Trim()
+            Type      = 'REG_DWORD'
+            Value     = $vm.Groups[2].Value.Trim()
+            FromProse = $true
+        }
+    }
+    elseif ($text -match '(?i)(?:Type|Enter)\s+"about:policies"' -and $fixText -match '(?i)Windows group policy:' -and $fixText -match '(?i)Administrative Templates\\Mozilla\\Firefox') {
+        # Firefox STIG: top-level boolean policies mapped to HKLM\SOFTWARE\Policies\Mozilla\Firefox (REG_DWORD 1/0)
+        $ffRe = '(?i)If\s+"([A-Za-z][A-Za-z0-9_]+)"\s+is not displayed under Policy Name or the Policy Value\s+(?:is not|does not have a value of)\s+"(true|false)",\s*this is a finding'
+        $ffMatch = [regex]::Match($text, $ffRe)
+        if (-not $ffMatch.Success) {
+            Add-Review 'nested/complex Firefox policy or non-registry check'; continue
+        }
+        $ffBool = $ffMatch.Groups[2].Value.ToLowerInvariant()
+        $tuples += [pscustomobject]@{
+            Hive      = 'HKEY_LOCAL_MACHINE'
+            Path      = '\SOFTWARE\Policies\Mozilla\Firefox'
+            Name      = $ffMatch.Groups[1].Value.Trim()
+            Type      = 'REG_DWORD'
+            Value     = if ($ffBool -eq 'true') { '1' } else { '0' }
+            FromProse = $true
+        }
+    }
     else {
-        # Prose HKLM registry format (e.g. Microsoft Defender Antivirus STIG)
+        # Prose registry format (e.g. Microsoft Defender Antivirus, Microsoft Edge, Office 365 ProPlus STIGs)
         $primaryText = ($text -split '(?i)\bAlternate Check\b')[0]
         if ($primaryText -notmatch '(?i)navigate to the following key') {
             Add-Review 'not a registry rule (policy/audit/service/manual check)'; continue
         }
-        $pathMatches = [regex]::Matches($primaryText, '(?m)^\s*"?(?:HKLM|HKEY_LOCAL_MACHINE)(\\[^\r\n"]+)"?\s*$')
+        $pathMatches = [regex]::Matches($primaryText, '(?m)^\s*"?(HKLM|HKEY_LOCAL_MACHINE|HKCU|HKEY_CURRENT_USER)(\\[^\r\n"]+)"?\s*$')
         if ($pathMatches.Count -eq 0) { Add-Review 'not a registry rule (policy/audit/service/manual check)'; continue }
         if ($pathMatches.Count -gt 1) { Add-Review 'multiple registry paths in prose check'; continue }
-        $prosePath = $pathMatches[0].Groups[1].Value.Trim()
+        $rawHive = $pathMatches[0].Groups[1].Value.ToUpperInvariant()
+        $proseHive = if ($rawHive -in @('HKLM', 'HKEY_LOCAL_MACHINE')) { 'HKEY_LOCAL_MACHINE' } else { 'HKEY_CURRENT_USER' }
+        $prosePath = $pathMatches[0].Groups[2].Value.Trim()
+        if ($proseHive -ne 'HKEY_LOCAL_MACHINE') { Add-Review 'per-user / non-HKLM hive'; continue }
+        $usedExtendedProse = $false
         $valMatches = [regex]::Matches($primaryText, '(?i)If the value\s+"([^"]+)"\s+is\s*"?(REG_DWORD|REG_QWORD|REG_SZ)\s*=\s*([^",\r\n]+)"?,?\s*this is not a finding')
+        if ($valMatches.Count -eq 0) {
+            $posRe = '(?i)If the value\s+(?:for\s+)?["' + [char]0x201C + ']?([A-Za-z0-9_.\-]+)["' + [char]0x201D + ']?\s+is\s+["' + [char]0x201C + ']?(REG_DWORD|REG_QWORD|REG_SZ)\s*=\s*["' + [char]0x201C + ']?([^"' + [char]0x201D + ',\r\n]+?)["' + [char]0x201D + ']?,?\s*this is not a finding'
+            $valMatches = [regex]::Matches($primaryText, $posRe)
+            $usedExtendedProse = ($valMatches.Count -gt 0)
+        }
+        if ($valMatches.Count -eq 0) {
+            $negRe = '(?i)If the value\s+(?:for\s+)?["' + [char]0x201C + ']?([A-Za-z0-9_.\-]+)["' + [char]0x201D + ']?\s+is not set to\s+["' + [char]0x201C + ']?(REG_DWORD|REG_QWORD|REG_SZ)\s*=\s*([^"' + [char]0x201D + '\r\n]+?)["' + [char]0x201D + ']?,?\s*(?:then\s+)?this is a finding'
+            $valMatches = [regex]::Matches($primaryText, $negRe)
+            $usedExtendedProse = ($valMatches.Count -gt 0)
+        }
         if ($valMatches.Count -eq 0) { Add-Review 'registry path found but no exact Value/Type criteria parsed'; continue }
         foreach ($vm in $valMatches) {
             $tuples += [pscustomobject]@{
-                Hive  = 'HKEY_LOCAL_MACHINE'
-                Path  = $prosePath
-                Name  = $vm.Groups[1].Value.Trim()
-                Type  = $vm.Groups[2].Value.ToUpperInvariant()
-                Value = $vm.Groups[3].Value.Trim()
+                Hive      = $proseHive
+                Path      = $prosePath
+                Name      = $vm.Groups[1].Value.Trim()
+                Type      = $vm.Groups[2].Value.ToUpperInvariant()
+                Value     = $vm.Groups[3].Value.Trim()
+                FromProse = $usedExtendedProse
             }
         }
     }
@@ -113,18 +173,20 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
     $naCheckText = $text -replace '(?i)This setting is applicable starting with v1709 of Windows 10[.,]\s*It is NA for prior versions\.?', ''
 
     $reason = $null
-    if ($naCheckText -match '\bNA\b|N/A|not applicable') { $reason = 'has an NA/conditional clause' }
+    if ($naCheckText -match '\bNA\b|\bN/A\b|not applicable') { $reason = 'has an NA/conditional clause' }
     elseif ($text -match 'one of the following|either|If the system is|If the device is|domain-joined|member of a domain') { $reason = 'conditional / alternative values' }
     elseif (($tuples.Name | Select-Object -Unique).Count -ne $tuples.Count) { $reason = 'same value name with several allowed values' }
     elseif ($tuples | Where-Object { $_.Hive -ne 'HKEY_LOCAL_MACHINE' }) { $reason = 'per-user / non-HKLM hive' }
     elseif ($tuples | Where-Object { -not $_.Path -or -not $_.Hive }) { $reason = 'registry path/hive not parsed' }
+    elseif ($tuples | Where-Object { ($_.Name -match '^\d+$' -and $_.Path -match '(?i)Blocklist|Allowlist') -or $_.Path -match '\\\d+$' }) { $reason = 'list/indexed registry policy' }
     elseif ($tuples | Where-Object { -not (Test-ValidStigRegistryPath $_.Path) -or -not (Test-ValidStigRegistryValueName $_.Name) }) { $reason = 'malformed registry path/name (contains note, parentheses, or extra spaces)' }
     elseif ($tuples | Where-Object { -not $_.Type -or -not $typeMap.ContainsKey($_.Type) }) { $reason = 'unsupported registry type' }
     if ($reason) { Add-Review $reason; continue }
 
     $rows = @()
     foreach ($t in $tuples) {
-        if ($t.Type -eq 'String') {
+        $isProseString = ($t.PSObject.Properties.Name -contains 'FromProse') -and $t.FromProse -and ($t.Type -eq 'REG_SZ')
+        if ($t.Type -eq 'String' -or $isProseString) {
             if ($t.Value -notmatch '^[^()]+$') { $reason = "complex string value: $($t.Value)"; break }
             $val = $t.Value
         }
