@@ -1,8 +1,106 @@
 ﻿<#
 .SYNOPSIS
-  Detects Windows version, edition, release, build, and domain role, and emits warnings
-  when the current system does not match the target OS rule set.
+  Detects Windows version, edition, release, build, domain/Entra join state,
+  virtualization platform, Server Core vs Desktop Experience, and installed roles,
+  and evaluates rule applicability and target OS compatibility.
 #>
+
+# ---------- pure helpers (no system access, unit-testable) ----------
+function ConvertFrom-DsregcmdOutput {
+    param([string[]]$Lines)
+    $azure = $false
+    $domain = $false
+    $enterprise = $false
+    foreach ($line in @($Lines)) {
+        if ($line -match '^\s*AzureAdJoined\s*:\s*YES\s*$') { $azure = $true }
+        elseif ($line -match '^\s*DomainJoined\s*:\s*YES\s*$') { $domain = $true }
+        elseif ($line -match '^\s*EnterpriseJoined\s*:\s*YES\s*$') { $enterprise = $true }
+    }
+    $joinType = if ($domain -and $azure) { 'HybridJoined' }
+                elseif ($azure) { 'EntraJoined' }
+                elseif ($domain) { 'DomainJoined' }
+                else { 'Workgroup' }
+    [pscustomobject]@{
+        AzureAdJoined    = $azure
+        DomainJoined     = $domain
+        EnterpriseJoined = $enterprise
+        JoinType         = $joinType
+    }
+}
+
+function Get-VirtualizationPlatform {
+    param(
+        [string]$Manufacturer,
+        [string]$Model
+    )
+    $combined = "$Manufacturer $Model".Trim()
+    $platform = if ($combined -match 'Azure') { 'Azure' }
+                elseif ($combined -match 'VMware') { 'VMware' }
+                elseif ($combined -match 'VirtualBox|innotek') { 'VirtualBox' }
+                elseif ($combined -match 'Hyper-V|Virtual Machine') { 'Hyper-V' }
+                elseif ($combined -match 'QEMU|KVM|Bochs|Red Hat') { 'KVM/QEMU' }
+                elseif ($combined -match 'Amazon EC2|\bXen\b') { 'AWS/Xen' }
+                elseif ($combined -match 'Parallels') { 'Parallels' }
+                else { 'Physical' }
+    [pscustomobject]@{
+        Platform  = $platform
+        IsVirtual = ($platform -ne 'Physical')
+    }
+}
+
+function Test-RuleApplicability {
+    param(
+        [Parameter(Mandatory)]$Rule,
+        [Parameter(Mandatory)]$Environment
+    )
+    $appliesTo = ''
+    if ($Rule.PSObject.Properties.Name -contains 'AppliesTo') {
+        $appliesTo = [string]$Rule.AppliesTo
+    }
+    if ([string]::IsNullOrWhiteSpace($appliesTo) -or $appliesTo.Trim() -eq 'All') {
+        return $true
+    }
+
+    $roles = @()
+    if ($Environment.PSObject.Properties.Name -contains 'InstalledRoles' -and $null -ne $Environment.InstalledRoles) {
+        $roles = @($Environment.InstalledRoles | ForEach-Object { "$_".ToUpperInvariant() })
+    }
+
+    # Comma/semicolon separates OR clauses; '+' inside a clause separates AND tags
+    $clauses = @($appliesTo -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    foreach ($clause in $clauses) {
+        $tags = @($clause -split '\+' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $allMatch = $true
+        foreach ($tag in $tags) {
+            $matched = switch ($tag.ToLowerInvariant()) {
+                'all'               { $true }
+                'workstation'       { -not [bool]$Environment.IsServer }
+                'server'            { [bool]$Environment.IsServer }
+                'home'              { [bool]$Environment.IsHome }
+                'servercore'        { $Environment.InstallationType -eq 'ServerCore' }
+                'desktopexperience' { $Environment.InstallationType -ne 'ServerCore' }
+                'dc'                { [bool]$Environment.IsDC }
+                'member'            { -not [bool]$Environment.IsDC }
+                'ms'                { -not [bool]$Environment.IsDC }
+                'workgroup'         { $Environment.JoinType -eq 'Workgroup' }
+                'domain'            { $Environment.JoinType -in 'DomainJoined', 'HybridJoined' }
+                'entra'             { $Environment.JoinType -in 'EntraJoined', 'HybridJoined' }
+                'hybrid'            { $Environment.JoinType -eq 'HybridJoined' }
+                'vm'                { [bool]$Environment.IsVirtual }
+                'physical'          { -not [bool]$Environment.IsVirtual }
+                default             { $roles -contains $tag.ToUpperInvariant() }
+            }
+            if (-not $matched) {
+                $allMatch = $false
+                break
+            }
+        }
+        if ($allMatch) { return $true }
+    }
+    return $false
+}
+
+# ---------- system detection ----------
 function Get-HardeningEnvironment {
     $os = Get-CimInstance Win32_OperatingSystem
     $cs = Get-CimInstance Win32_ComputerSystem
@@ -14,6 +112,8 @@ function Get-HardeningEnvironment {
     $edition = if ($cv.EditionID) { $cv.EditionID } else { 'unknown' }
     $isServer = ($os.ProductType -ne 1)
     $isHome = ($edition -like 'Core*')
+    $installType = if ($cv.InstallationType -eq 'Server Core') { 'ServerCore' } else { 'DesktopExperience' }
+
     $roleName = switch ([int]$cs.DomainRole) {
         0 { 'Workgroup (Workstation)' }
         1 { 'Domain Member (Workstation)' }
@@ -26,18 +126,61 @@ function Get-HardeningEnvironment {
     $isDomainMember = ([int]$cs.DomainRole -in 1, 3)
     $isDC = ([int]$cs.DomainRole -in 4, 5)
 
+    # Entra / Hybrid join detection via dsregcmd (read-only, no elevation needed)
+    $joinInfo = $null
+    if (Get-Command 'dsregcmd.exe' -ErrorAction SilentlyContinue) {
+        try {
+            $dsLines = & dsregcmd.exe /status 2>$null
+            $joinInfo = ConvertFrom-DsregcmdOutput -Lines $dsLines
+        } catch {
+            $joinInfo = $null
+        }
+    }
+    if ($null -eq $joinInfo) {
+        $domJoined = ($isDomainMember -or $isDC -or [bool]$cs.PartOfDomain)
+        $joinInfo = [pscustomobject]@{
+            AzureAdJoined    = $false
+            DomainJoined     = $domJoined
+            EnterpriseJoined = $false
+            JoinType         = if ($domJoined) { 'DomainJoined' } else { 'Workgroup' }
+        }
+    }
+
+    $virtInfo = Get-VirtualizationPlatform -Manufacturer $cs.Manufacturer -Model $cs.Model
+
+    # Installed roles via read-only service presence (works on both Client & Server without elevation)
+    $roleServiceMap = [ordered]@{
+        IIS    = 'W3SVC'
+        DNS    = 'DNS'
+        ADDS   = 'NTDS'
+        HyperV = 'vmms'
+    }
+    $installedRoles = @()
+    foreach ($rName in $roleServiceMap.Keys) {
+        if (Get-Service -Name $roleServiceMap[$rName] -ErrorAction SilentlyContinue) {
+            $installedRoles += $rName
+        }
+    }
+
     [pscustomobject]@{
-        Caption        = $os.Caption.Trim()
-        Edition        = $edition
-        Release        = $release
-        Build          = $build
-        FullBuild      = "$build.$ubr"
-        IsServer       = $isServer
-        IsHome         = $isHome
-        DomainRole     = [int]$cs.DomainRole
-        RoleName       = $roleName
-        IsDomainMember = $isDomainMember
-        IsDC           = $isDC
+        Caption          = $os.Caption.Trim()
+        Edition          = $edition
+        Release          = $release
+        Build            = $build
+        FullBuild        = "$build.$ubr"
+        IsServer         = $isServer
+        IsHome           = $isHome
+        InstallationType = $installType
+        DomainRole       = [int]$cs.DomainRole
+        RoleName         = $roleName
+        IsDomainMember   = $isDomainMember
+        IsDC             = $isDC
+        AzureAdJoined    = $joinInfo.AzureAdJoined
+        DomainJoined     = $joinInfo.DomainJoined
+        JoinType         = $joinInfo.JoinType
+        Platform         = $virtInfo.Platform
+        IsVirtual        = $virtInfo.IsVirtual
+        InstalledRoles   = $installedRoles
     }
 }
 
@@ -53,10 +196,11 @@ function Test-HardeningCompatibility {
     $supported = $true
     $warnings = @()
 
+    $rolesLabel = if ($envInfo.InstalledRoles.Count -gt 0) { $envInfo.InstalledRoles -join ',' } else { if ($Language -eq 'bg') { 'няма' } else { 'none' } }
     if ($Language -eq 'bg') {
-        Write-Host ("Среда: {0} | Редакция: {1} | Версия: {2} | Build: {3} | Роля: {4}" -f $envInfo.Caption, $envInfo.Edition, $envInfo.Release, $envInfo.FullBuild, $envInfo.RoleName) -ForegroundColor DarkCyan
+        Write-Host ("Среда: {0} | Редакция: {1} | Версия: {2} | Build: {3} | Роля: {4} | Присъединяване: {5} | Платформа: {6} | Роли: {7}" -f $envInfo.Caption, $envInfo.Edition, $envInfo.Release, $envInfo.FullBuild, $envInfo.RoleName, $envInfo.JoinType, $envInfo.Platform, $rolesLabel) -ForegroundColor DarkCyan
     } else {
-        Write-Host ("System: {0} | Edition: {1} | Release: {2} | Build: {3} | Role: {4}" -f $envInfo.Caption, $envInfo.Edition, $envInfo.Release, $envInfo.FullBuild, $envInfo.RoleName) -ForegroundColor DarkCyan
+        Write-Host ("System: {0} | Edition: {1} | Release: {2} | Build: {3} | Role: {4} | Join: {5} | Platform: {6} | Roles: {7}" -f $envInfo.Caption, $envInfo.Edition, $envInfo.Release, $envInfo.FullBuild, $envInfo.RoleName, $envInfo.JoinType, $envInfo.Platform, $rolesLabel) -ForegroundColor DarkCyan
     }
 
     if ($TargetOS -eq 'Windows11') {
@@ -99,7 +243,13 @@ function Test-HardeningCompatibility {
         }
     }
 
-    if ($envInfo.IsDomainMember -and $Mode -eq 'Apply') {
+    if ($envInfo.JoinType -eq 'HybridJoined') {
+        $warnings += if ($Language -eq 'bg') {
+            "Машината е Hybrid joined (AD + Entra ID): възможен е конфликт между домейнови GPO и Intune политики."
+        } else {
+            "Machine is Hybrid joined (AD + Entra ID): Group Policy (GPO) and Intune policies may conflict."
+        }
+    } elseif ($envInfo.IsDomainMember -and $Mode -eq 'Apply') {
         $warnings += if ($Language -eq 'bg') {
             "Машината е член на домейн ($($envInfo.RoleName)): локалните промени могат да бъдат презаписани от домейновите Group Policies при gpupdate."
         } else {

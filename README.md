@@ -30,6 +30,7 @@ PowerShell инструменти и скриптове за одит и втв�
 - **Автоматичен архив, System Restore и връщане (`Rollback`):** всяко прилагане (`Apply`) опитва да създаде Windows System Restore точка (освен с `-SkipRestorePoint`), записва резервно копие (JSON за регистъра или `audit.csv` + `secpol.inf` за политиките) и поддържа възстановяване с `-Mode Rollback`.
 - **Политики за одит, акаунти и права (`-Policy`):** промените в одит политиката (`auditpol`) само включват липсващото логване и никога не изключват съществуващо. Потребителските права (`Right`) са изключени по подразбиране и се прилагат само при изрично `-PolicyType Right`.
 - **Двуезичен изход (`-Language en|bg`):** английски по подразбиране, български с `-Language bg`.
+- **Разширено откриване на средата и модулен енджин:** `Get-SystemEnvironment.ps1` открива Workgroup / Domain / Entra / Hybrid join, виртуализация, Server Core и инсталирани роли (`IIS`, `DNS`, `ADDS`, `HyperV`). `Invoke-ModularHardening.ps1` + `Microsoft/Common/Providers/` добавят модулни доставчици за `Service`, `Feature`, `Firewall` (със защита за активна RDP/WinRM сесия), `Defender` (вкл. ASR правила), `SecurityState` (само одит: BitLocker, Secure Boot, TPM, VBS/Credential Guard), `LocalAccount` (изключен по подразбиране, никога не деактивира текущия потребител) и `Script` (само одит).
 - **Генериране от STIG XML:** конверторите в `Microsoft/Common/` превръщат официалния DISA `...Manual-xccdf.xml` в CSV файлове с правила.
 
 ### Изисквания
@@ -122,7 +123,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1 -Languag
 
 ### Тестове
 
-Папката `tests/` съдържа **Pester 5** тестове (само четене — не докосват регистъра, `auditpol` или `secedit`), които проверяват помощните функции в `Invoke-PolicyHardening.ps1` и валидират всички `*-settings.csv` файлове за Windows 11 и Windows Server 2025.
+Папката `tests/` съдържа **Pester 5** тестове (само четене — не докосват регистъра, `auditpol` или `secedit`), които проверяват помощните функции в `Invoke-PolicyHardening.ps1`, `Get-SystemEnvironment.ps1`, всички модулни доставчици в `Microsoft/Common/Providers/` и валидират всички `*-settings.csv` файлове за Windows 11 и Windows Server 2025.
 
 ```powershell
 # Еднократно инсталиране на Pester 5 (ако не е наличен):
@@ -167,6 +168,7 @@ The automated engines do not require `gpedit` or `LGPO`, so they also work on **
 - **Automatic backup, System Restore & `Rollback`:** every `Apply` attempts to create a Windows System Restore point (unless `-SkipRestorePoint` is set), saves a backup first (JSON for registry rules, `audit.csv` + `secpol.inf` for policies), and supports restoring it with `-Mode Rollback`.
 - **Audit, account & user-rights policies (`-Policy`):** audit policy changes only enable missing logging and never turn anything off. User rights (`Right`) are excluded by default and only run when explicitly requested with `-PolicyType Right`.
 - **Bilingual output (`-Language en|bg`):** English by default, Bulgarian with `-Language bg`.
+- **Extended environment detection & modular engine:** `Get-SystemEnvironment.ps1` detects Workgroup / Domain / Entra / Hybrid join, virtualization, Server Core, and installed roles (`IIS`, `DNS`, `ADDS`, `HyperV`). `Invoke-ModularHardening.ps1` + `Microsoft/Common/Providers/` provide modular rule providers for `Service`, `Feature`, `Firewall` (with active RDP/WinRM lockout protection), `Defender` (including ASR rules), `SecurityState` (audit-only: BitLocker, Secure Boot, TPM, VBS/Credential Guard), `LocalAccount` (opt-in only, never disables/renames the current user), and `Script` (audit-only).
 - **Data-driven STIG converters:** converters in `Microsoft/Common/` turn official DISA `...Manual-xccdf.xml` files into CSV rule sets.
 
 ### Requirements
@@ -259,7 +261,7 @@ Download the new STIG zip, extract the `...Manual-xccdf.xml`, and run the two co
 
 ### Tests
 
-The `tests/` folder contains read-only **Pester 5** tests (they never touch the registry, `auditpol`, or `secedit`) covering the pure helper functions in `Invoke-PolicyHardening.ps1` and validating every `*-settings.csv` file under Windows 11 and Windows Server 2025.
+The `tests/` folder contains read-only **Pester 5** tests (they never touch the registry, `auditpol`, or `secedit`) covering the pure helpers in `Invoke-PolicyHardening.ps1`, `Get-SystemEnvironment.ps1`, all modular providers under `Microsoft/Common/Providers/`, and validating every `*-settings.csv` file under Windows 11 and Windows Server 2025.
 
 ```powershell
 # One-time install of Pester 5 (if not already installed):
