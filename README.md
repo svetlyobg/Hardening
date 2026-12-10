@@ -120,6 +120,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1 -Languag
 
 Изтеглете новия STIG архив, разархивирайте `...Manual-xccdf.xml` и пуснете двата конвертора в `Microsoft/Common/`. След това `git diff` показва точно кои правила са се променили.
 
+### Тестове
+
+Папката `tests/` съдържа **Pester 5** тестове (само четене — не докосват регистъра, `auditpol` или `secedit`), които проверяват помощните функции в `Invoke-PolicyHardening.ps1` и валидират всички `*-settings.csv` файлове за Windows 11 и Windows Server 2025.
+
+```powershell
+# Еднократно инсталиране на Pester 5 (ако не е наличен):
+Install-Module Pester -MinimumVersion 5.0.0 -Scope CurrentUser -Force -SkipPublisherCheck
+
+# Стартиране на тестовете от корена на хранилището:
+Invoke-Pester -Path .\tests -Output Detailed
+```
+
+При всеки push и pull request GitHub Actions (`.github/workflows/test.yml`) автоматично стартира `PSScriptAnalyzer` и Pester тестовете на `windows-latest`.
+
 ### Полезни връзки (STIG & SCAP)
 
 **2026**
@@ -242,6 +256,20 @@ More detail (including `Rollback` and `-Role DC`) is in `Microsoft/Windows 11/RE
 ### Updating to a newer STIG
 
 Download the new STIG zip, extract the `...Manual-xccdf.xml`, and run the two converters in `Microsoft/Common/`. Then run `git diff` to see exactly which rules changed.
+
+### Tests
+
+The `tests/` folder contains read-only **Pester 5** tests (they never touch the registry, `auditpol`, or `secedit`) covering the pure helper functions in `Invoke-PolicyHardening.ps1` and validating every `*-settings.csv` file under Windows 11 and Windows Server 2025.
+
+```powershell
+# One-time install of Pester 5 (if not already installed):
+Install-Module Pester -MinimumVersion 5.0.0 -Scope CurrentUser -Force -SkipPublisherCheck
+
+# Run tests from the repository root:
+Invoke-Pester -Path .\tests -Output Detailed
+```
+
+On every push and pull request, GitHub Actions (`.github/workflows/test.yml`) automatically runs `PSScriptAnalyzer` and the Pester suite on `windows-latest`.
 
 ### Reference Links (STIG & SCAP)
 

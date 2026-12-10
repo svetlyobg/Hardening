@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-PowerShell tooling that audits and hardens Windows machines against the DISA STIG. There is no build step, package or CI test run (`.github/workflows/release.yml` only creates a GitHub Release when a `v*` tag is pushed).
+PowerShell tooling that audits and hardens Windows machines against the DISA STIG. There is no build step or package step; `.github/workflows/test.yml` runs PSScriptAnalyzer and Pester 5 tests on `windows-latest` on push and pull requests, and `.github/workflows/release.yml` creates a GitHub Release when a `v*` tag is pushed.
 
 Only `Microsoft/Common/`, `Microsoft/Windows 11/` and `Microsoft/Windows Server 2025/` hold the current, data-driven automation. `Microsoft/Windows 10/`, `Windows Defender Antivirus/`, `MS Office/` (one `V-xxxxx.ps1`/`.bat` script per finding) and `files/` (STIG zips, STIG Viewer, LGPO, CIS-CAT, SCC) are older material, kept unchanged.
 
@@ -32,7 +32,15 @@ Regenerate the rule CSVs from a new STIG (extract `...Manual-xccdf.xml` from the
 ```
 
 ### Tests
-The repo has no test files. The pure helpers in `Invoke-PolicyHardening.ps1` (`Test-Compliant`, `ConvertTo-SidSet`, `Test-AuditCompliant`, `Get-SecPolicyDifference`) can be unit-tested without touching the system: dot-source the script (`. .\Microsoft\Common\Invoke-PolicyHardening.ps1 -PolicyFile x`) and it returns right after defining them (the `$MyInvocation.InvocationName -eq '.'` guard). Keep new comparison logic above that guard so it stays testable.
+Pester 5 tests live under `tests/` and never modify the system (no registry, `auditpol`, or `secedit` calls):
+- `tests/Invoke-PolicyHardening.Tests.ps1` — unit tests for the pure helpers in `Invoke-PolicyHardening.ps1` (`Test-Compliant`, `ConvertTo-SidSet`, `Test-AuditCompliant`, `Get-SecPolicyDifference`), loaded by dot-sourcing the script (`. .\Microsoft\Common\Invoke-PolicyHardening.ps1 -PolicyFile x`, which returns right after the `$MyInvocation.InvocationName -eq '.'` guard). Keep new comparison logic above that guard so it stays testable.
+- `tests/SettingsCsv.Tests.ps1` — validates every `*-settings.csv` in `Microsoft/Windows 11` and `Microsoft/Windows Server 2025` (required columns, unique `Id`, allowed `Severity`, registry `Type` and `HKLM\` paths, policy `Type` and `Op`).
+
+Run locally from the repo root (requires Pester 5+):
+```powershell
+Invoke-Pester -Path .\tests -Output Detailed
+```
+GitHub Actions (`.github/workflows/test.yml`) runs PSScriptAnalyzer and Pester 5 on `windows-latest` on every push and pull request.
 
 ## Architecture
 
