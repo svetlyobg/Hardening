@@ -29,11 +29,17 @@ param(
     [ValidateSet('Audit', 'Account', 'Right')][string[]]$Type = @('Audit', 'Account'),
     [ValidateSet('Member', 'DC')][string]$Role = 'Member',
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
+    [string[]]$IncludeId,
+    [object[]]$PlanItems,
     [string]$BackupDir,
     [switch]$SkipRestorePoint,
+    [switch]$Quiet,
+    [switch]$PassThru,
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 $ErrorActionPreference = 'Stop'
+
+. (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
 
 # ---------- pure helpers (no system access, unit-testable) ----------
 function Test-Compliant {
@@ -80,6 +86,43 @@ function Get-SecPolicyDifference {
     }
 }
 
+function Select-PolicyRow {
+    param(
+        [object[]]$Rows,
+        [string[]]$Types,
+        [string]$TargetRole = 'Member',
+        [string[]]$Severities,
+        [string[]]$FilterIds
+    )
+    $out = @($Rows)
+    if ($Types -and $Types.Count -gt 0) {
+        $out = @($out | Where-Object { $Types -contains $_.Type })
+    }
+    $out = @($out | Where-Object { if ($TargetRole -eq 'DC') { $_.Role -in 'All', 'DC' } else { $_.Role -in 'All', 'MS', $null, '' } })
+    if ($Severities -and $Severities.Count -gt 0) {
+        $out = @($out | Where-Object { $Severities -contains $_.Severity })
+    }
+    return (Select-FilteredHardeningRow -Rows $out -IncludeId $FilterIds)
+}
+
+function ConvertTo-SecPolicyInfContent {
+    param(
+        [System.Collections.IDictionary]$AccountSet,
+        [System.Collections.IDictionary]$RightSet
+    )
+    $sb = [System.Text.StringBuilder]::new()
+    [void]$sb.AppendLine('[Unicode]').AppendLine('Unicode=yes').AppendLine('[Version]').AppendLine('signature="$CHICAGO$"').AppendLine('Revision=1')
+    if ($AccountSet -and $AccountSet.Count -gt 0) {
+        [void]$sb.AppendLine('[System Access]')
+        foreach ($k in $AccountSet.Keys) { [void]$sb.AppendLine("$k = $($AccountSet[$k])") }
+    }
+    if ($RightSet -and $RightSet.Count -gt 0) {
+        [void]$sb.AppendLine('[Privilege Rights]')
+        foreach ($k in $RightSet.Keys) { [void]$sb.AppendLine("$k = " + ($RightSet[$k] -replace ';', ',')) }
+    }
+    $sb.ToString()
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests: stop after defining helpers
 
 $msg = if ($Language -eq 'bg') {
@@ -109,9 +152,8 @@ $msg = if ($Language -eq 'bg') {
         SecConfigureDesc = 'secedit /configure ({0} акаунт, {1} права)'
         SecConfigureWarn = 'secedit /configure върна код {0} (вижте %windir%\security\logs\scesrv.log)'
         NotAppliedWarn   = '{0} настройки не бяха приложени — вижте редовете с НЕУСПЕШНО.'
-        RpAction         = 'Създаване на точка за възстановяване (System Restore)'
-        RpCreated        = 'Създадена е точка за възстановяване (System Restore): {0}'
-        RpFailed         = 'Неуспешно създаване на System Restore точка ({0}). Продължаваме с архива на политиките.'
+        RuleChanged      = 'Правилото е променено или премахнато след създаване на плана.'
+        CurrentDrift     = 'Текущата стойност се е променила след създаване на плана (план: {0}, сега: {1}).'
     }
 } else {
     @{
@@ -140,9 +182,8 @@ $msg = if ($Language -eq 'bg') {
         SecConfigureDesc = 'secedit /configure ({0} account, {1} rights)'
         SecConfigureWarn = 'secedit /configure returned {0} (see %windir%\security\logs\scesrv.log)'
         NotAppliedWarn   = '{0} setting(s) were not applied - see the FAILED rows.'
-        RpAction         = 'Create System Restore point'
-        RpCreated        = 'System Restore point created: {0}'
-        RpFailed         = 'Could not create System Restore point ({0}). Continuing with policy backup.'
+        RuleChanged      = 'Rule changed or removed since plan was created.'
+        CurrentDrift     = 'Current value changed since plan was created (plan: {0}, now: {1}).'
     }
 }
 
@@ -234,44 +275,103 @@ if ($Mode -eq 'Rollback') {
     return
 }
 
-$rows = Import-Csv $PolicyFile | Where-Object { $Type -contains $_.Type }
-$rows = $rows | Where-Object { if ($Role -eq 'DC') { $_.Role -in 'All', 'DC' } else { $_.Role -in 'All', 'MS', $null, '' } }
-if ($Severity) { $rows = $rows | Where-Object { $Severity -contains $_.Severity } }
-$rows = @($rows)
+$planById = @{}
+if ($PlanItems -and $PlanItems.Count -gt 0) {
+    foreach ($pi in $PlanItems) { $planById["$($pi.Id)"] = $pi }
+    if (-not $IncludeId -or $IncludeId.Count -eq 0) {
+        $IncludeId = @($PlanItems | ForEach-Object { "$($_.Id)" })
+    }
+}
+$rows = Select-PolicyRow -Rows @(Import-Csv $PolicyFile) -Types $Type -TargetRole $Role -Severities $Severity -FilterIds $IncludeId
 
 $os = Get-CimInstance Win32_OperatingSystem
-Write-Host ($msg.Header -f $os.Caption, $os.BuildNumber, $Mode, ($Type -join ','), $Role) -ForegroundColor Cyan
+if (-not $Quiet) {
+    Write-Host ($msg.Header -f $os.Caption, $os.BuildNumber, $Mode, ($Type -join ','), $Role) -ForegroundColor Cyan
+}
 
 $tmp = Join-Path $env:TEMP ("secpol-{0}.inf" -f [guid]::NewGuid())
 Export-SecPolicy $tmp
 $ini = Read-Ini $tmp
 
 # merge duplicate audit rows (Success + Failure for the same subcategory)
-$report = @(); $auditNeed = @{}; $accountSet = [ordered]@{}; $rightSet = [ordered]@{}
+$report = @(); $structured = @(); $auditNeed = @{}; $accountSet = [ordered]@{}; $rightSet = [ordered]@{}
+$seenPlanIds = @{}
+$actualBackupDir = $null
 foreach ($r in $rows) {
     $res = Get-RowResult $r $ini
-    if (-not $res.Ok) {
-        switch ($r.Type) {
-            'Audit' { $auditNeed["$($r.Key)"] = (@($auditNeed["$($r.Key)"], $r.Value) -join ' ') }
-            'Account' { $accountSet[$r.Key] = $r.Value }
-            'Right' { $rightSet[$r.Key] = $r.Value }
+    $canonCur = ConvertTo-CanonicalPolicyCurrent -Type $r.Type -Current $res.Current
+    $state = if ($res.Ok) { 'OK' } else { 'DIFF' }
+    $reason = ''
+    $planBlocked = $false
+
+    if ($Mode -eq 'Apply' -and $planById.ContainsKey("$($r.Id)")) {
+        $seenPlanIds["$($r.Id)"] = $true
+        $pi = $planById["$($r.Id)"]
+        if ("$($res.Wanted)" -ine "$($pi.Wanted)") {
+            $state = 'SKIPPED'
+            $reason = $msg.RuleChanged
+            Write-Warning ("{0}: {1}" -f $r.Id, $reason)
+            $planBlocked = $true
+        } elseif (-not (Test-PlanItemCurrentMatch -PlanItem $pi -LiveCurrent $canonCur)) {
+            $state = 'SKIPPED'
+            $reason = $msg.CurrentDrift -f "$($pi.ExpectedCurrent)", "$canonCur"
+            Write-Warning ("{0}: {1}" -f $r.Id, $reason)
+            $planBlocked = $true
         }
     }
-    $report += [pscustomobject]@{ Type = $r.Type; Id = $r.Id; Sev = $r.Severity; State = if ($res.Ok) { 'OK' } else { 'DIFF' }; Setting = $r.Key; Current = $res.Current; Wanted = $res.Wanted }
+
+    if (-not $res.Ok -and -not $planBlocked) {
+        switch ($r.Type) {
+            'Audit'   { $auditNeed["$($r.Key)"] = (@($auditNeed["$($r.Key)"], $r.Value) -join ' ') }
+            'Account' { $accountSet[$r.Key] = $r.Value }
+            'Right'   { $rightSet[$r.Key] = $r.Value }
+        }
+    }
+    $report += [pscustomobject]@{ Type = $r.Type; Id = $r.Id; Sev = $r.Severity; State = $state; Setting = $r.Key; Current = $res.Current; Wanted = $res.Wanted }
+    $structured += [pscustomobject]@{
+        Engine           = 'Policy'
+        Type             = $r.Type
+        Id               = $r.Id
+        Severity         = $r.Severity
+        State            = $state
+        Setting          = $r.Key
+        DisplayCurrent   = if ($null -eq $res.Current) { '' } else { "$($res.Current)" }
+        CanonicalCurrent = $canonCur
+        CanonicalKind    = $null
+        Wanted           = "$($res.Wanted)"
+        Reason           = $reason
+        Rule             = $r
+    }
+}
+
+# Report any plan items whose rules were removed from policy-settings.csv
+if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
+    foreach ($pi in $PlanItems) {
+        if (-not $seenPlanIds.ContainsKey("$($pi.Id)")) {
+            Write-Warning ("{0}: {1}" -f $pi.Id, $msg.RuleChanged)
+            $report += [pscustomobject]@{ Type = $pi.Type; Id = $pi.Id; Sev = $pi.Severity; State = 'SKIPPED'; Setting = $pi.Setting; Current = ''; Wanted = $pi.Wanted }
+            $structured += [pscustomobject]@{
+                Engine           = 'Policy'
+                Type             = $pi.Type
+                Id               = $pi.Id
+                Severity         = $pi.Severity
+                State            = 'SKIPPED'
+                Setting          = $pi.Setting
+                DisplayCurrent   = ''
+                CanonicalCurrent = $null
+                CanonicalKind    = $null
+                Wanted           = "$($pi.Wanted)"
+                Reason           = $msg.RuleChanged
+                Rule             = $null
+            }
+        }
+    }
 }
 
 if ($Mode -eq 'Apply' -and ($auditNeed.Count + $accountSet.Count + $rightSet.Count)) {
     if (-not $SkipRestorePoint) {
         $rpDesc = 'Hardening Policy Apply ({0:yyyy-MM-dd HH:mm})' -f (Get-Date)
-        if ($PSCmdlet.ShouldProcess($rpDesc, $msg.RpAction)) {
-            try {
-                $rpRes = Invoke-CimMethod -Namespace 'root\default' -ClassName 'SystemRestore' -MethodName 'CreateRestorePoint' -Arguments @{ Description = $rpDesc; RestorePointType = [uint32]12; EventType = [uint32]100 }
-                if ($rpRes.ReturnValue -eq 0) { Write-Host ($msg.RpCreated -f $rpDesc) -ForegroundColor Cyan }
-                else { Write-Warning ($msg.RpFailed -f "code $($rpRes.ReturnValue)") }
-            } catch {
-                Write-Warning ($msg.RpFailed -f $_.Exception.Message)
-            }
-        }
+        $null = Invoke-HardeningRestorePoint -Description $rpDesc -IsServer ($os.ProductType -ne 1) -SkipRestorePoint:$SkipRestorePoint -Language $Language -WhatIf:$WhatIfPreference
     }
     $BackupDir = Join-Path $PSScriptRoot ('policy-backup-{0:yyyyMMdd-HHmmss}' -f (Get-Date))
     # no complete backup = no changes
@@ -280,7 +380,8 @@ if ($Mode -eq 'Apply' -and ($auditNeed.Count + $accountSet.Count + $rightSet.Cou
         & auditpol.exe /backup /file:"$BackupDir\audit.csv" | Out-Null
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$BackupDir\audit.csv")) { throw ($msg.BackupFail -f $LASTEXITCODE) }
         Copy-Item -LiteralPath $tmp -Destination "$BackupDir\secpol.inf" -Confirm:$false
-        Write-Host ($msg.BackupSaved -f $BackupDir) -ForegroundColor Yellow
+        $actualBackupDir = $BackupDir
+        if (-not $Quiet) { Write-Host ($msg.BackupSaved -f $BackupDir) -ForegroundColor Yellow }
     }
     elseif (-not $WhatIfPreference) { throw $msg.BackupDeclined }
     $tried = @{}   # "Type|Setting" for which a change was actually attempted
@@ -295,11 +396,8 @@ if ($Mode -eq 'Apply' -and ($auditNeed.Count + $accountSet.Count + $rightSet.Cou
     # account policy + user rights via one INF
     if ($accountSet.Count + $rightSet.Count) {
         $inf = Join-Path $env:TEMP ("apply-{0}.inf" -f [guid]::NewGuid())
-        $sb = [System.Text.StringBuilder]::new()
-        [void]$sb.AppendLine('[Unicode]').AppendLine('Unicode=yes').AppendLine('[Version]').AppendLine('signature="$CHICAGO$"').AppendLine('Revision=1')
-        if ($accountSet.Count) { [void]$sb.AppendLine('[System Access]'); foreach ($k in $accountSet.Keys) { [void]$sb.AppendLine("$k = $($accountSet[$k])") } }
-        if ($rightSet.Count) { [void]$sb.AppendLine('[Privilege Rights]'); foreach ($k in $rightSet.Keys) { [void]$sb.AppendLine("$k = " + ($rightSet[$k] -replace ';', ',')) } }
-        Set-Content -LiteralPath $inf -Value $sb.ToString() -Encoding Unicode
+        $infText = ConvertTo-SecPolicyInfContent -AccountSet $accountSet -RightSet $rightSet
+        Set-Content -LiteralPath $inf -Value $infText -Encoding Unicode
         if ($PSCmdlet.ShouldProcess($msg.SecPolicyTarget, ($msg.SecConfigureDesc -f $accountSet.Count, $rightSet.Count))) {
             foreach ($k in $accountSet.Keys) { $tried["Account|$k"] = $true }
             foreach ($k in $rightSet.Keys) { $tried["Right|$k"] = $true }
@@ -316,7 +414,9 @@ if ($Mode -eq 'Apply' -and ($auditNeed.Count + $accountSet.Count + $rightSet.Cou
         for ($i = 0; $i -lt $rows.Count; $i++) {
             $line = $report[$i]
             if ($line.State -eq 'DIFF' -and $tried["$($line.Type)|$($line.Setting)"]) {
-                $line.State = if ((Get-RowResult $rows[$i] $after).Ok) { 'APPLIED' } else { 'FAILED' }
+                $newState = if ((Get-RowResult $rows[$i] $after).Ok) { 'APPLIED' } else { 'FAILED' }
+                $line.State = $newState
+                $structured[$i].State = $newState
             }
         }
     }
@@ -346,61 +446,71 @@ function Format-LocalizedValue([string]$Value, [string]$Lang) {
 
 function Get-StateColor([string]$State) {
     switch ($State) {
-        { $_ -in 'OK', 'ОК', 'APPLIED', 'ПРИЛОЖЕНО' } { 'Green' }
-        { $_ -in 'DIFF', 'РАЗЛИКА' }                  { 'Yellow' }
-        { $_ -in 'FAILED', 'НЕУСПЕШНО' }              { 'Red' }
-        default                                       { 'White' }
+        { $_ -in 'OK', 'ОК', 'APPLIED', 'ПРИЛОЖЕНО' }         { 'Green' }
+        { $_ -in 'DIFF', 'РАЗЛИКА', 'SKIPPED', 'ПРОПУСНАТО' } { 'Yellow' }
+        { $_ -in 'FAILED', 'НЕУСПЕШНО' }                      { 'Red' }
+        default                                               { 'White' }
     }
 }
 
-$tableLines = ($report | ForEach-Object {
-    if ($Language -eq 'bg') {
-        $tp = switch ($_.Type)  { 'Audit' { 'Одит' } 'Account' { 'Акаунт' } 'Right' { 'Права' } default { $_.Type } }
-        $st = switch ($_.State) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } default { $_.State } }
-        [pscustomobject]@{
-            'Тип'       = $tp
-            'ID'        = $_.Id
-            'Крит.'     = $_.Sev
-            'Статус'    = $st
-            'Настройка' = $_.Setting
-            'Текущо'    = Format-LocalizedValue "$($_.Current)" $Language
-            'Изисквано' = Format-LocalizedValue "$($_.Wanted)" $Language
+if (-not $Quiet) {
+    $tableLines = ($report | ForEach-Object {
+        if ($Language -eq 'bg') {
+            $tp = switch ($_.Type)  { 'Audit' { 'Одит' } 'Account' { 'Акаунт' } 'Right' { 'Права' } default { $_.Type } }
+            $st = switch ($_.State) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } 'SKIPPED' { 'ПРОПУСНАТО' } default { $_.State } }
+            [pscustomobject]@{
+                'Тип'       = $tp
+                'ID'        = $_.Id
+                'Крит.'     = $_.Sev
+                'Статус'    = $st
+                'Настройка' = $_.Setting
+                'Текущо'    = Format-LocalizedValue "$($_.Current)" $Language
+                'Изисквано' = Format-LocalizedValue "$($_.Wanted)" $Language
+            }
+        } else {
+            $_
         }
-    } else {
-        $_
-    }
-} | Format-Table -AutoSize | Out-String) -split "`r?`n"
+    } | Format-Table -AutoSize | Out-String) -split "`r?`n"
 
-$stateCol = -1; $stateLen = 0
-foreach ($line in $tableLines) {
-    if ($stateCol -lt 0 -and $line -match '(State|Статус)\s+') {
-        $stateCol = $line.IndexOf($Matches[1])
-        $stateLen = $Matches[0].Length
-        Write-Host $line
-        continue
-    }
-    if ($stateCol -ge 0 -and $line.Length -ge ($stateCol + $stateLen)) {
-        $cell = $line.Substring($stateCol, $stateLen)
-        $trimmed = $cell.Trim()
-        if ($trimmed -in 'OK', 'ОК', 'DIFF', 'РАЗЛИКА', 'APPLIED', 'ПРИЛОЖЕНО', 'FAILED', 'НЕУСПЕШНО') {
-            Write-Host $line.Substring(0, $stateCol) -NoNewline
-            Write-Host $cell -NoNewline -ForegroundColor (Get-StateColor $trimmed)
-            Write-Host $line.Substring($stateCol + $stateLen)
+    $stateCol = -1; $stateLen = 0
+    foreach ($line in $tableLines) {
+        if ($stateCol -lt 0 -and $line -match '(State|Статус)\s+') {
+            $stateCol = $line.IndexOf($Matches[1])
+            $stateLen = $Matches[0].Length
+            Write-Host $line
             continue
         }
+        if ($stateCol -ge 0 -and $line.Length -ge ($stateCol + $stateLen)) {
+            $cell = $line.Substring($stateCol, $stateLen)
+            $trimmed = $cell.Trim()
+            if ($trimmed -in 'OK', 'ОК', 'DIFF', 'РАЗЛИКА', 'APPLIED', 'ПРИЛОЖЕНО', 'FAILED', 'НЕУСПЕШНО', 'SKIPPED', 'ПРОПУСНАТО') {
+                Write-Host $line.Substring(0, $stateCol) -NoNewline
+                Write-Host $cell -NoNewline -ForegroundColor (Get-StateColor $trimmed)
+                Write-Host $line.Substring($stateCol + $stateLen)
+                continue
+            }
+        }
+        Write-Host $line
     }
-    Write-Host $line
+
+    $groups = @($report | Group-Object State)
+    for ($i = 0; $i -lt $groups.Count; $i++) {
+        $g = $groups[$i]
+        $lbl = if ($Language -eq 'bg') {
+            switch ($g.Name) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } 'SKIPPED' { 'ПРОПУСНАТО' } default { $g.Name } }
+        } else { $g.Name }
+        Write-Host "${lbl}: $($g.Count)" -NoNewline -ForegroundColor (Get-StateColor $g.Name)
+        if ($i -lt $groups.Count - 1) { Write-Host ' | ' -NoNewline -ForegroundColor Gray }
+    }
+    Write-Host ''
+    $notApplied = @($report | Where-Object State -eq 'FAILED').Count
+    if ($notApplied) { Write-Warning ($msg.NotAppliedWarn -f $notApplied) }
 }
 
-$groups = @($report | Group-Object State)
-for ($i = 0; $i -lt $groups.Count; $i++) {
-    $g = $groups[$i]
-    $lbl = if ($Language -eq 'bg') {
-        switch ($g.Name) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } default { $g.Name } }
-    } else { $g.Name }
-    Write-Host "${lbl}: $($g.Count)" -NoNewline -ForegroundColor (Get-StateColor $g.Name)
-    if ($i -lt $groups.Count - 1) { Write-Host ' | ' -NoNewline -ForegroundColor Gray }
+if ($PassThru) {
+    [pscustomobject]@{
+        Engine     = 'Policy'
+        Rows       = $structured
+        BackupPath = $actualBackupDir
+    }
 }
-Write-Host ''
-$notApplied = @($report | Where-Object State -eq 'FAILED').Count
-if ($notApplied) { Write-Warning ($msg.NotAppliedWarn -f $notApplied) }

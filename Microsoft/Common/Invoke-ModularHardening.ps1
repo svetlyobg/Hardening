@@ -34,16 +34,22 @@ param(
     [string[]]$RulesFile,
     [ValidateSet('Audit', 'Apply', 'Rollback')][string]$Mode = 'Audit',
     [string[]]$RuleType,
-    [Alias('Profile')][ValidateSet('Basic', 'Recommended', 'Maximum')][string]$HardeningProfile,
+    [Alias('Profile')][string]$HardeningProfile,
+    [string]$ProfileFile,
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
+    [string[]]$IncludeId,
+    [object[]]$PlanItems,
     [string]$BackupDir,
     [switch]$SkipRestorePoint,
+    [switch]$Quiet,
+    [switch]$PassThru,
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 $ErrorActionPreference = 'Stop'
 
-# Load environment detection + all modular providers
+# Load environment detection, profile/plan helpers, and all modular providers
 . (Join-Path $PSScriptRoot 'Get-SystemEnvironment.ps1')
+. (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
 
 $script:Providers = [ordered]@{}
 $providersDir = Join-Path $PSScriptRoot 'Providers'
@@ -224,6 +230,8 @@ $msg = if ($Language -eq 'bg') {
         NotAppliedWarn  = '{0} настройки не бяха приложени — вижте редовете с НЕУСПЕШНО.'
         AuditOnlyNote   = 'Само за одит'
         GpoOverride     = 'Локалната стойност е променена, но е презаписана от GPO (ефективна: {0})'
+        RuleChanged     = 'Правилото е променено или премахнато след създаване на плана.'
+        CurrentDrift    = 'Текущата стойност се е променила след създаване на плана (план: {0}, сега: {1}).'
     }
 } else {
     @{
@@ -231,9 +239,6 @@ $msg = if ($Language -eq 'bg') {
         NeedRulesFile   = '-RulesFile is required for Audit and Apply.'
         NeedBackupDir   = '-BackupDir containing manifest.json is required for Rollback.'
         Header          = 'OS: {0} (build {1}) | Env: {2} / {3} | Mode: {4} | Types: {5}'
-        RpAction        = 'Create System Restore point'
-        RpCreated       = 'System Restore point created: {0}'
-        RpFailed        = 'Could not create System Restore point ({0}). Continuing with JSON backup.'
         BackupCreated   = 'Backup manifest: {0}  (undo with -Mode Rollback -BackupDir ...)'
         BackupSaved     = 'Backup saved: {0}  (undo with -Mode Rollback -BackupDir ...)'
         RollbackDone    = 'Rollback completed successfully ({0} item(s)).'
@@ -241,6 +246,8 @@ $msg = if ($Language -eq 'bg') {
         NotAppliedWarn  = '{0} setting(s) were not applied - see the FAILED rows.'
         AuditOnlyNote   = 'Audit-only'
         GpoOverride     = 'Local value updated, but overridden by GPO (effective: {0})'
+        RuleChanged     = 'Rule changed or removed since plan was created.'
+        CurrentDrift    = 'Current value changed since plan was created (plan: {0}, now: {1}).'
     }
 }
 
@@ -313,23 +320,37 @@ if ($Mode -eq 'Rollback') {
 # ---------- Audit / Apply ----------
 if (-not $RulesFile -or $RulesFile.Count -eq 0) { throw $msg.NeedRulesFile }
 
-if ($HardeningProfile -and -not $PSBoundParameters.ContainsKey('Severity')) {
-    $Severity = switch ($HardeningProfile) {
-        'Basic'       { @('CAT1') }
-        'Recommended' { @('CAT1', 'CAT2') }
-        'Maximum'     { @('CAT1', 'CAT2', 'CAT3') }
-    }
+if ($HardeningProfile) {
+    $profPath = if ($ProfileFile) { $ProfileFile } else { Join-Path $PSScriptRoot 'profiles.psd1' }
+    $profCfg = Import-HardeningProfileConfig -Path $profPath -KnownRuleTypes @($script:Providers.Keys) -Language $Language
+    $resolvedProf = Resolve-HardeningProfile -Config $profCfg -ProfileName $HardeningProfile `
+        -ExplicitSeverity $(if ($PSBoundParameters.ContainsKey('Severity')) { $Severity } else { @() }) `
+        -ExplicitRuleType $(if ($PSBoundParameters.ContainsKey('RuleType')) { $RuleType } else { @() }) `
+        -Language $Language
+    $Severity = $resolvedProf.Severity
+    $RuleType = $resolvedProf.RuleType
 }
 $activeTypes = Resolve-ActiveRuleType -Providers $script:Providers -RequestedTypes $RuleType -PresetProfile $HardeningProfile
 
 $envInfo = Get-HardeningEnvironment
-Write-Host ($msg.Header -f $envInfo.Caption, $envInfo.FullBuild, $envInfo.JoinType, $envInfo.Platform, $Mode, ($activeTypes -join ',')) -ForegroundColor Cyan
+if (-not $Quiet) {
+    Write-Host ($msg.Header -f $envInfo.Caption, $envInfo.FullBuild, $envInfo.JoinType, $envInfo.Platform, $Mode, ($activeTypes -join ',')) -ForegroundColor Cyan
+}
+
+$planById = @{}
+if ($PlanItems -and $PlanItems.Count -gt 0) {
+    foreach ($pi in $PlanItems) { $planById["$($pi.Id)"] = $pi }
+    if (-not $IncludeId -or $IncludeId.Count -eq 0) {
+        $IncludeId = @($PlanItems | ForEach-Object { "$($_.Id)" })
+    }
+}
 
 $rows = @($RulesFile | ForEach-Object { Import-Csv -LiteralPath $_ })
 $rows = @($rows | Where-Object { $activeTypes -contains $_.Type })
 if ($Severity) {
     $rows = @($rows | Where-Object { $Severity -contains $_.Severity })
 }
+$rows = Select-FilteredHardeningRow -Rows $rows -IncludeId $IncludeId
 
 $backupEntries = [System.Collections.Generic.List[object]]::new()
 $manifestPath = $null
@@ -347,11 +368,14 @@ if ($Mode -eq 'Apply') {
 
 $isElevated = Test-Admin
 $report = @()
+$structured = @()
+$seenPlanIds = @{}
 foreach ($r in $rows) {
     $provName = $r.Type
     $provInfo = $script:Providers[$provName]
     $settingLabel = if ($r.Property) { "$($r.Target).$($r.Property)" } else { "$($r.Target)" }
     $cur = $null
+    $canonCur = $null
     $state = 'DIFF'
     $reason = ''
 
@@ -373,6 +397,7 @@ foreach ($r in $rows) {
         $getCmd = "Get-${provName}State"
         $testCmd = "Test-${provName}Compliant"
         $cur = & $getCmd -Rule $r
+        $canonCur = ConvertTo-CanonicalModularCurrent -ProviderName $provName -Rule $r -Current $cur
 
         if ($cur -and $cur.PSObject.Properties.Name -contains 'NeedsAdmin' -and [bool]$cur.NeedsAdmin) {
             $state = 'NEEDS_ADMIN'
@@ -382,26 +407,28 @@ foreach ($r in $rows) {
             $ok = & $testCmd -Rule $r -Current $cur
             $state = if ($ok) { 'OK' } else { 'DIFF' }
 
-            if (-not $ok -and $Mode -eq 'Apply' -and $provInfo.SupportsApply) {
+            $planBlocked = $false
+            if ($Mode -eq 'Apply' -and $planById.ContainsKey("$($r.Id)")) {
+                $seenPlanIds["$($r.Id)"] = $true
+                $pi = $planById["$($r.Id)"]
+                if ("$($r.Value)" -ine "$($pi.Wanted)") {
+                    $state = 'SKIPPED'
+                    $reason = $msg.RuleChanged
+                    Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
+                    $planBlocked = $true
+                } elseif (-not (Test-PlanItemCurrentMatch -PlanItem $pi -LiveCurrent $canonCur)) {
+                    $state = 'SKIPPED'
+                    $reason = $msg.CurrentDrift -f "$($pi.ExpectedCurrent)", "$canonCur"
+                    Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
+                    $planBlocked = $true
+                }
+            }
+
+            if (-not $ok -and -not $planBlocked -and $Mode -eq 'Apply' -and $provInfo.SupportsApply) {
                 if (-not $rpAttempted -and -not $SkipRestorePoint) {
                     $rpAttempted = $true
-                    if ($PSCmdlet.ShouldProcess('Windows System Restore', $msg.RpAction)) {
-                        try {
-                            $rpDesc = 'Hardening Modular Apply {0:yyyy-MM-dd HH:mm}' -f (Get-Date)
-                            $rpRes = Invoke-CimMethod -Namespace 'root\default' -ClassName 'SystemRestore' -MethodName 'CreateRestorePoint' -Arguments @{
-                                Description      = $rpDesc
-                                RestorePointType = [uint32]0
-                                EventType        = [uint32]100
-                            } -ErrorAction Stop
-                            if ($rpRes.ReturnValue -eq 0) {
-                                Write-Host ($msg.RpCreated -f $rpDesc) -ForegroundColor Green
-                            } else {
-                                Write-Warning ($msg.RpFailed -f ("code {0}" -f $rpRes.ReturnValue))
-                            }
-                        } catch {
-                            Write-Warning ($msg.RpFailed -f $_.Exception.Message)
-                        }
-                    }
+                    $rpDesc = 'Hardening Modular Apply ({0:yyyy-MM-dd HH:mm})' -f (Get-Date)
+                    $null = Invoke-HardeningRestorePoint -Description $rpDesc -IsServer $envInfo.IsServer -SkipRestorePoint:$SkipRestorePoint -Language $Language -WhatIf:$WhatIfPreference
                 }
 
                 $backupCmd = "ConvertTo-${provName}BackupEntry"
@@ -418,7 +445,7 @@ foreach ($r in $rows) {
                         Environment = $envInfo
                         Entries     = @($backupEntries)
                     })
-                    if ($backupEntries.Count -eq 1) {
+                    if ($backupEntries.Count -eq 1 -and -not $Quiet) {
                         Write-Host ($msg.BackupCreated -f $manifestPath) -ForegroundColor Yellow
                     }
                 }
@@ -439,6 +466,7 @@ foreach ($r in $rows) {
                     $curAfter = & $getCmd -Rule $r
                     $okAfter = & $testCmd -Rule $r -Current $curAfter
                     $cur = $curAfter
+                    $canonCur = ConvertTo-CanonicalModularCurrent -ProviderName $provName -Rule $r -Current $cur
                     $restartNeeded = ($setResult -and $setResult.ContainsKey('RestartNeeded') -and [bool]$setResult.RestartNeeded)
                     if ($provName -eq 'Feature' -and ($restartNeeded -or (Test-FeaturePendingReboot -Rule $r -Current $curAfter))) {
                         $state = 'PENDING_REBOOT'
@@ -465,15 +493,56 @@ foreach ($r in $rows) {
         }
     }
 
+    $dispCur = Format-ModularCurrentValue -ProviderName $provName -Current $cur
     $report += [pscustomobject]@{
         Type    = $provName
         Id      = $r.Id
         Sev     = $r.Severity
         State   = $state
         Setting = $settingLabel
-        Current = (Format-ModularCurrentValue -ProviderName $provName -Current $cur)
+        Current = $dispCur
         Wanted  = if (-not $provInfo.SupportsApply -and $Mode -eq 'Apply') { "$($r.Value) ($($msg.AuditOnlyNote))" } else { "$($r.Value)" }
         Reason  = $reason
+    }
+    $structured += [pscustomobject]@{
+        Engine           = 'Modular'
+        Type             = $provName
+        Id               = $r.Id
+        Severity         = $r.Severity
+        State            = $state
+        Setting          = $settingLabel
+        DisplayCurrent   = $dispCur
+        CanonicalCurrent = $canonCur
+        CanonicalKind    = $null
+        Wanted           = "$($r.Value)"
+        SupportsApply    = [bool]$provInfo.SupportsApply
+        Reason           = $reason
+        Rule             = $r
+    }
+}
+
+# Report any plan items whose rules were removed from modular-settings.csv
+if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
+    foreach ($pi in $PlanItems) {
+        if (-not $seenPlanIds.ContainsKey("$($pi.Id)")) {
+            Write-Warning ("{0} ({1}): {2}" -f $pi.Id, $pi.Setting, $msg.RuleChanged)
+            $report += [pscustomobject]@{ Type = $pi.Type; Id = $pi.Id; Sev = $pi.Severity; State = 'SKIPPED'; Setting = $pi.Setting; Current = ''; Wanted = $pi.Wanted; Reason = $msg.RuleChanged }
+            $structured += [pscustomobject]@{
+                Engine           = 'Modular'
+                Type             = $pi.Type
+                Id               = $pi.Id
+                Severity         = $pi.Severity
+                State            = 'SKIPPED'
+                Setting          = $pi.Setting
+                DisplayCurrent   = ''
+                CanonicalCurrent = $null
+                CanonicalKind    = $null
+                Wanted           = "$($pi.Wanted)"
+                SupportsApply    = $true
+                Reason           = $msg.RuleChanged
+                Rule             = $null
+            }
+        }
     }
 }
 
@@ -546,42 +615,52 @@ $wCur  = ($headers[5].Length, (($displayRows | ForEach-Object { $_.Current.Lengt
 $wWant = ($headers[6].Length, (($displayRows | ForEach-Object { $_.Wanted.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
 $wReas = ($headers[7].Length, (($displayRows | ForEach-Object { $_.Reason.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
 
-Write-Host ''
-if ($hasReason) {
-    Write-Host ("{0,-$wType} {1,-$wId} {2,-$wSev} {3,-$wSt} {4,-$wSet} {5,-$wCur} {6,-$wWant} {7,-$wReas}" -f $headers[0], $headers[1], $headers[2], $headers[3], $headers[4], $headers[5], $headers[6], $headers[7])
-    Write-Host ("{0} {1} {2} {3} {4} {5} {6} {7}" -f ('-' * $wType), ('-' * $wId), ('-' * $wSev), ('-' * $wSt), ('-' * $wSet), ('-' * $wCur), ('-' * $wWant), ('-' * $wReas))
-} else {
-    Write-Host ("{0,-$wType} {1,-$wId} {2,-$wSev} {3,-$wSt} {4,-$wSet} {5,-$wCur} {6,-$wWant}" -f $headers[0], $headers[1], $headers[2], $headers[3], $headers[4], $headers[5], $headers[6])
-    Write-Host ("{0} {1} {2} {3} {4} {5} {6}" -f ('-' * $wType), ('-' * $wId), ('-' * $wSev), ('-' * $wSt), ('-' * $wSet), ('-' * $wCur), ('-' * $wWant))
-}
-foreach ($d in $displayRows) {
-    $stColor = if ($stateColorMap.ContainsKey($d.RawState)) { $stateColorMap[$d.RawState] } else { 'White' }
-    Write-Host ("{0,-$wType} {1,-$wId} {2,-$wSev} " -f $d.Type, $d.Id, $d.Sev) -NoNewline
-    Write-Host ("{0,-$wSt}" -f $d.State) -ForegroundColor $stColor -NoNewline
+if (-not $Quiet) {
+    Write-Host ''
     if ($hasReason) {
-        Write-Host (" {0,-$wSet} {1,-$wCur} {2,-$wWant} {3,-$wReas}" -f $d.Setting, $d.Current, $d.Wanted, $d.Reason)
+        Write-Host ("{0,-$wType} {1,-$wId} {2,-$wSev} {3,-$wSt} {4,-$wSet} {5,-$wCur} {6,-$wWant} {7,-$wReas}" -f $headers[0], $headers[1], $headers[2], $headers[3], $headers[4], $headers[5], $headers[6], $headers[7])
+        Write-Host ("{0} {1} {2} {3} {4} {5} {6} {7}" -f ('-' * $wType), ('-' * $wId), ('-' * $wSev), ('-' * $wSt), ('-' * $wSet), ('-' * $wCur), ('-' * $wWant), ('-' * $wReas))
     } else {
-        Write-Host (" {0,-$wSet} {1,-$wCur} {2,-$wWant}" -f $d.Setting, $d.Current, $d.Wanted)
+        Write-Host ("{0,-$wType} {1,-$wId} {2,-$wSev} {3,-$wSt} {4,-$wSet} {5,-$wCur} {6,-$wWant}" -f $headers[0], $headers[1], $headers[2], $headers[3], $headers[4], $headers[5], $headers[6])
+        Write-Host ("{0} {1} {2} {3} {4} {5} {6}" -f ('-' * $wType), ('-' * $wId), ('-' * $wSev), ('-' * $wSt), ('-' * $wSet), ('-' * $wCur), ('-' * $wWant))
+    }
+    foreach ($d in $displayRows) {
+        $stColor = if ($stateColorMap.ContainsKey($d.RawState)) { $stateColorMap[$d.RawState] } else { 'White' }
+        Write-Host ("{0,-$wType} {1,-$wId} {2,-$wSev} " -f $d.Type, $d.Id, $d.Sev) -NoNewline
+        Write-Host ("{0,-$wSt}" -f $d.State) -ForegroundColor $stColor -NoNewline
+        if ($hasReason) {
+            Write-Host (" {0,-$wSet} {1,-$wCur} {2,-$wWant} {3,-$wReas}" -f $d.Setting, $d.Current, $d.Wanted, $d.Reason)
+        } else {
+            Write-Host (" {0,-$wSet} {1,-$wCur} {2,-$wWant}" -f $d.Setting, $d.Current, $d.Wanted)
+        }
+    }
+    Write-Host ''
+
+    $summaryOrder = @('OK', 'APPLIED', 'DIFF', 'SKIPPED', 'PENDING_REBOOT', 'FAILED', 'NEEDS_ADMIN', 'NOT_APPLICABLE')
+    $firstPart = $true
+    foreach ($st in $summaryOrder) {
+        $cnt = @($report | Where-Object { $_.State -eq $st }).Count
+        if ($cnt -gt 0 -or $st -in 'OK', 'DIFF') {
+            if (-not $firstPart) { Write-Host ' | ' -NoNewline }
+            $firstPart = $false
+            Write-Host ("{0}: {1}" -f $stateLabels[$st], $cnt) -ForegroundColor $stateColorMap[$st] -NoNewline
+        }
+    }
+    Write-Host ''
+
+    if ($Mode -eq 'Apply' -and $backupEntries.Count -gt 0) {
+        Write-Host ($msg.BackupSaved -f $manifestDir) -ForegroundColor Yellow
+    }
+    $failedCount = @($report | Where-Object { $_.State -eq 'FAILED' }).Count
+    if ($failedCount -gt 0) {
+        Write-Warning ($msg.NotAppliedWarn -f $failedCount)
     }
 }
-Write-Host ''
 
-$summaryOrder = @('OK', 'APPLIED', 'DIFF', 'SKIPPED', 'PENDING_REBOOT', 'FAILED', 'NEEDS_ADMIN', 'NOT_APPLICABLE')
-$firstPart = $true
-foreach ($st in $summaryOrder) {
-    $cnt = @($report | Where-Object { $_.State -eq $st }).Count
-    if ($cnt -gt 0 -or $st -in 'OK', 'DIFF') {
-        if (-not $firstPart) { Write-Host ' | ' -NoNewline }
-        $firstPart = $false
-        Write-Host ("{0}: {1}" -f $stateLabels[$st], $cnt) -ForegroundColor $stateColorMap[$st] -NoNewline
+if ($PassThru) {
+    [pscustomobject]@{
+        Engine     = 'Modular'
+        Rows       = $structured
+        BackupPath = if ($backupEntries.Count -gt 0) { $manifestDir } else { $null }
     }
-}
-Write-Host ''
-
-if ($Mode -eq 'Apply' -and $backupEntries.Count -gt 0) {
-    Write-Host ($msg.BackupSaved -f $manifestDir) -ForegroundColor Yellow
-}
-$failedCount = @($report | Where-Object { $_.State -eq 'FAILED' }).Count
-if ($failedCount -gt 0) {
-    Write-Warning ($msg.NotAppliedWarn -f $failedCount)
 }

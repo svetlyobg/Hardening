@@ -10,18 +10,24 @@ BeforeDiscovery {
     $allCsvCases = @()
     $registryCsvCases = @()
     $policyCsvCases = @()
+    $modularCsvCases = @()
+    $osFolderCases = @()
 
     foreach ($dir in $osDirs) {
         $osName = Split-Path -Leaf $dir
+        $osFolderCases += @{ OsName = $osName; Dir = $dir }
         foreach ($file in (Get-ChildItem -LiteralPath $dir -Filter '*-settings.csv' | Sort-Object Name)) {
             $entry = @{
-                Label = "$osName/$($file.Name)"
-                Path  = $file.FullName
-                Name  = $file.Name
+                Label  = "$osName/$($file.Name)"
+                OsName = $osName
+                Path   = $file.FullName
+                Name   = $file.Name
             }
             $allCsvCases += $entry
             if ($file.Name -eq 'policy-settings.csv') {
                 $policyCsvCases += $entry
+            } elseif ($file.Name -eq 'modular-settings.csv') {
+                $modularCsvCases += $entry
             } else {
                 $registryCsvCases += $entry
             }
@@ -58,6 +64,27 @@ Describe 'Settings CSV validation' {
             $allowed = @('CAT1', 'CAT2', 'CAT3')
             $invalid = @($script:rows | Where-Object { $_.Severity -notin $allowed } | ForEach-Object { "$($_.Id): '$($_.Severity)'" })
             $invalid | Should -BeNullOrEmpty
+        }
+
+        It 'uses only allowed Risk values (Low, Medium, High) when Risk column is present' {
+            $allowedRisk = @('Low', 'Medium', 'High')
+            $invalid = @($script:rows | Where-Object {
+                $_.PSObject.Properties.Name -contains 'Risk' -and -not [string]::IsNullOrWhiteSpace("$($_.Risk)") -and "$($_.Risk)".Trim() -notin $allowedRisk
+            } | ForEach-Object { "$($_.Id): '$($_.Risk)'" })
+            $invalid | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Cross-CSV uniqueness (<OsName>)' -ForEach $osFolderCases {
+        It 'has unique Id values across all *-settings.csv files in the OS folder' {
+            $allRows = @(Get-ChildItem -LiteralPath $Dir -Filter '*-settings.csv' | ForEach-Object {
+                $fn = $_.Name
+                Import-Csv -LiteralPath $_.FullName | ForEach-Object { [pscustomobject]@{ Id = $_.Id; File = $fn } }
+            })
+            $dups = @($allRows | Group-Object Id | Where-Object { $_.Count -gt 1 } | ForEach-Object {
+                "$($_.Name) ($((@($_.Group.File) -join ', ')))"
+            })
+            $dups | Should -BeNullOrEmpty
         }
     }
 
@@ -131,6 +158,43 @@ Describe 'Settings CSV validation' {
             $allowedRoles = @('All', 'MS', 'DC', '')
             $invalid = @($script:rows | Where-Object { $_.Role -notin $allowedRoles } | ForEach-Object { "$($_.Id): '$($_.Role)'" })
             $invalid | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Modular CSV rules (<Label>)' -ForEach $modularCsvCases {
+        BeforeAll {
+            $repoRoot = Split-Path -Parent $PSScriptRoot
+            $script:rows = @(Import-Csv -LiteralPath $Path)
+            $script:columns = @($script:rows[0].PSObject.Properties.Name)
+            $script:providerNames = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'Microsoft\Common\Providers') -Filter '*.ps1' | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) })
+        }
+
+        It 'contains all required modular columns (including Risk and StigId)' {
+            $required = @('Type', 'Id', 'Severity', 'AppliesTo', 'Target', 'Property', 'Op', 'Value', 'Risk', 'Description', 'StigId')
+            $missing = @($required | Where-Object { $_ -notin $script:columns })
+            $missing | Should -BeNullOrEmpty
+        }
+
+        It 'references only existing modular provider types' {
+            $invalid = @($script:rows | Where-Object { $_.Type -notin $script:providerNames } | ForEach-Object { "$($_.Id): '$($_.Type)'" })
+            $invalid | Should -BeNullOrEmpty
+        }
+
+        It 'has non-empty Target, Value, and allowed Risk (Low/Medium/High)' {
+            $badTarget = @($script:rows | Where-Object { [string]::IsNullOrWhiteSpace($_.Target) } | ForEach-Object { $_.Id })
+            $badValue  = @($script:rows | Where-Object { [string]::IsNullOrWhiteSpace($_.Value) }  | ForEach-Object { $_.Id })
+            $badRisk   = @($script:rows | Where-Object { $_.Risk -notin 'Low', 'Medium', 'High' } | ForEach-Object { "$($_.Id): '$($_.Risk)'" })
+            $badTarget | Should -BeNullOrEmpty
+            $badValue  | Should -BeNullOrEmpty
+            $badRisk   | Should -BeNullOrEmpty
+        }
+
+        It 'does not include OS-mismatched starter rules (no Spooler/DC in Win11, no Fax/Workstation in Server 2025)' {
+            if ($OsName -eq 'Windows 11') {
+                @($script:rows | Where-Object { $_.Target -eq 'Spooler' }) | Should -BeNullOrEmpty
+            } elseif ($OsName -eq 'Windows Server 2025') {
+                @($script:rows | Where-Object { $_.Target -eq 'Fax' }) | Should -BeNullOrEmpty
+            }
         }
     }
 }

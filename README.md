@@ -26,8 +26,9 @@ PowerShell инструменти и скриптове за одит и втв�
 
 - **Одит по подразбиране (`Audit`):** само чете текущите настройки и отчита разликите спрямо STIG — не прави промени.
 - **Преглед преди промяна (`-WhatIf`):** показва точно какво ще промени `Apply`, без да го прилага.
-- **Профили (`-Profile Basic|Recommended|Maximum`):** `Basic` (`CAT1` / само `Audit`), `Recommended` (`CAT1+CAT2` / `Audit+Account`), `Maximum` (всички `CAT1–CAT3` / `Audit+Account+Right`).
-- **Автоматичен архив, System Restore и връщане (`Rollback`):** всяко прилагане (`Apply`) опитва да създаде Windows System Restore точка (освен с `-SkipRestorePoint`), записва резервно копие (JSON за регистъра или `audit.csv` + `secpol.inf` за политиките) и поддържа възстановяване с `-Mode Rollback`.
+- **Профили в данни (`-Profile Basic|Recommended|Maximum` от `Microsoft/Common/profiles.psd1`):** `Basic` (`CAT1` / `Audit`), `Recommended` (`CAT1+CAT2` / `Audit+Account`), `Maximum` (всички `CAT1–CAT3` / `Audit+Account+Right` + `LocalAccount`/`Script`). Може да се подаде и собствен файл с `-ProfileFile`.
+- **Преглед преди прилагане и план (`-Review`, `-SavePlan`, `-ApplyPlan`):** `-Review` прави само одит през регистъра, политиките и модулните правила и показва една обща таблица на промените с колона `Риск` (`Нисък`/`Среден`/`Висок`, определена от данните в CSV/`profiles.psd1`), след което пита за потвърждение (`Y/N`, по подразбиране `N`) или излиза с `-NoPrompt`. `-SavePlan plan.json` записва плана, а `-ApplyPlan plan.json` прилага само планираните редове (вземайки стойностите от текущите CSV файлове и пропускайки редове, чиято текуща стойност или правило са се променили).
+- **Автоматичен архив, System Restore и връщане (`Rollback`):** при `Apply` на клиентски Windows се създава най-много една System Restore точка на стартиране (освен с `-SkipRestorePoint`); на Windows Server се показва препоръка за VM checkpoint/snapshot. Всеки engine записва резервно копие преди промяната, а комбинираният `Apply` отпечатва общ списък с всички архиви и точните `Rollback` команди.
 - **Политики за одит, акаунти и права (`-Policy`):** промените в одит политиката (`auditpol`) само включват липсващото логване и никога не изключват съществуващо. Потребителските права (`Right`) са изключени по подразбиране и се прилагат само при изрично `-PolicyType Right`.
 - **Двуезичен изход (`-Language en|bg`):** английски по подразбиране, български с `-Language bg`.
 - **Разширено откриване на средата и модулен енджин:** `Get-SystemEnvironment.ps1` открива Workgroup / Domain / Entra / Hybrid join, виртуализация, Server Core и инсталирани роли (`IIS`, `DNS`, `ADDS`, `HyperV`). `Invoke-ModularHardening.ps1` + `Microsoft/Common/Providers/` добавят модулни доставчици за `Service`, `Feature` (отчита `PENDING_REBOOT` / `ИЗИСКВА_РЕСТАРТ`), `Firewall` (чете ефективната стойност от `ActiveStore`, разпознава GPO презаписване и пази активните RDP/WinRM сесии на хоста), `Defender` (вкл. ASR правила), `SecurityState` (само одит: BitLocker, Secure Boot, TPM, VBS/Credential Guard; отчита `NEEDS_ADMIN` / `НУЖНИ_ПРАВА` без права на администратор), `LocalAccount` (изключен по подразбиране, никога не деактивира текущия потребител или последния активен локален администратор) и `Script` (само одит, изключен по подразбиране — изпълнява PowerShell код от CSV, затова проверките трябва да са само за четене и CSV файлът да е от доверен източник). `Rollback` препрочита и верифицира всяка възстановена настройка.
@@ -104,11 +105,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1 -Languag
 | Параметър | Стойности | По подразбиране | Описание |
 |---|---|---|---|
 | `-Mode` | `Audit`, `Apply`, `Rollback` | `Audit` | Режим на работа: само одит, прилагане или връщане от архив. |
-| `-Profile` | `Basic`, `Recommended`, `Maximum` | — | Готов профил (`Basic`: `CAT1`/`Audit`; `Recommended`: `CAT1,CAT2`/`Audit,Account`; `Maximum`: всички). |
+| `-Profile` | име от `profiles.psd1` | — | Готов или собствен профил (`Basic`, `Recommended`, `Maximum` и др.). |
+| `-ProfileFile` | път до `.psd1` | `..\Common\profiles.psd1` | Собствен файл с профили и правила за риск. |
 | `-Severity` | `CAT1`, `CAT2`, `CAT3` | всички | Филтрира правилата по критичност (има приоритет над `-Profile`). |
 | `-BackupFile` | път до `.json` | — | Архивен файл за `-Mode Rollback` (при правила за регистъра). |
 | `-Policy` | switch | изключен | Стартира `Invoke-PolicyHardening.ps1` вместо енджина за регистъра. |
 | `-PolicyType` | `Audit`, `Account`, `Right` | `Audit`, `Account` | Типове политики при `-Policy` (има приоритет над `-Profile`). `Right` се задава изрично или с `-Profile Maximum`. |
+| `-Modular` | switch | изключен | Стартира `Invoke-ModularHardening.ps1` върху `modular-settings.csv` (поддържа и `-Mode Rollback -BackupDir`). |
+| `-RuleType` | имена на доставчици | стандартните | Филтрира типовете модулни правила (`Service`, `Feature`, `Firewall`, `Defender`, `SecurityState`, `LocalAccount`, `Script`). |
+| `-Review` | switch | изключен | Обединен одит и таблица с риск за всички енджини, с потвърждение `Y/N` преди `Apply` (взаимно изключващ се с `-ApplyPlan`, `Rollback`, `-ExportGpo`). |
+| `-NoPrompt` | switch | изключен | Само с `-Review`: отпечатва таблицата (и записва `-SavePlan`) и излиза без потвърждение. |
+| `-SavePlan` | път до `.json` | — | Само с `-Review`: записва одобрения списък с промени в `plan.json`. |
+| `-ApplyPlan` | път до `.json` | — | Прилага само редовете от `plan.json` (отказва при несъвпадащ хост/ОС/версия и пропуска редове с променена текуща стойност или правило). |
 | `-Role` | `Member`, `DC` | `Member` | Само за Windows Server 2025: Member/Standalone сървър или Domain Controller. |
 | `-BackupDir` | път до папка | — | Архивна папка за `-Policy -Mode Rollback`. |
 | `-SkipRestorePoint` | switch | изключен | Пропуска създаването на Windows System Restore точка преди `Apply`. |
@@ -164,8 +172,9 @@ The automated engines do not require `gpedit` or `LGPO`, so they also work on **
 
 - **Audit by default (`Audit`):** reads your current settings and prints what differs from the STIG without making any changes.
 - **Dry-run preview (`-WhatIf`):** shows exactly what `Apply` would change without modifying the system.
-- **Preset profiles (`-Profile Basic|Recommended|Maximum`):** `Basic` (`CAT1` / `Audit` only), `Recommended` (`CAT1+CAT2` / `Audit+Account`), `Maximum` (all `CAT1–CAT3` / `Audit+Account+Right`).
-- **Automatic backup, System Restore & `Rollback`:** every `Apply` attempts to create a Windows System Restore point (unless `-SkipRestorePoint` is set), saves a backup first (JSON for registry rules, `audit.csv` + `secpol.inf` for policies), and supports restoring it with `-Mode Rollback`.
+- **Data-driven profiles (`-Profile Basic|Recommended|Maximum` from `Microsoft/Common/profiles.psd1`):** `Basic` (`CAT1` / `Audit`), `Recommended` (`CAT1+CAT2` / `Audit+Account`), `Maximum` (all `CAT1–CAT3` / `Audit+Account+Right` + `LocalAccount`/`Script`). Custom profile files are supported via `-ProfileFile`.
+- **Review before Apply & plans (`-Review`, `-SavePlan`, `-ApplyPlan`):** `-Review` runs read-only Audits across Registry, Policy, and Modular rules and prints one unified table of planned changes with a data-driven `Risk` column (`Low`/`Medium`/`High`), then prompts `Y/N` (default `N`) or exits with `-NoPrompt`. `-SavePlan plan.json` saves the plan and `-ApplyPlan plan.json` applies only planned rows (reading wanted values from current CSVs and skipping rows whose live value or rule changed).
+- **Automatic backup, System Restore & `Rollback`:** on client Windows, `Apply` creates at most one System Restore point per run (unless `-SkipRestorePoint` is set); on Windows Server, it prints a VM checkpoint/snapshot recommendation instead. Each engine writes a backup before changing anything, and combined `Apply` prints one summary with all backup paths and exact `Rollback` commands.
 - **Audit, account & user-rights policies (`-Policy`):** audit policy changes only enable missing logging and never turn anything off. User rights (`Right`) are excluded by default and only run when explicitly requested with `-PolicyType Right`.
 - **Bilingual output (`-Language en|bg`):** English by default, Bulgarian with `-Language bg`.
 - **Extended environment detection & modular engine:** `Get-SystemEnvironment.ps1` detects Workgroup / Domain / Entra / Hybrid join, virtualization, Server Core, and installed roles (`IIS`, `DNS`, `ADDS`, `HyperV`). `Invoke-ModularHardening.ps1` + `Microsoft/Common/Providers/` provide modular rule providers for `Service`, `Feature` (reports `PENDING_REBOOT` / `ИЗИСКВА_РЕСТАРТ`), `Firewall` (reads effective state from `ActiveStore`, detects GPO overrides, and protects active host RDP/WinRM sessions), `Defender` (including ASR rules), `SecurityState` (audit-only: BitLocker, Secure Boot, TPM, VBS/Credential Guard; reports `NEEDS_ADMIN` / `НУЖНИ_ПРАВА` when not elevated), `LocalAccount` (opt-in only, never disables/renames the current user or the last enabled local administrator), and `Script` (audit-only and opt-in only — executes PowerShell expressions from the CSV, so checks must be read-only and the CSV must come from a trusted source). `Rollback` re-reads and verifies every restored entry.
@@ -242,11 +251,18 @@ More detail (including `Rollback` and `-Role DC`) is in `Microsoft/Windows 11/RE
 | Parameter | Values | Default | Description |
 |---|---|---|---|
 | `-Mode` | `Audit`, `Apply`, `Rollback` | `Audit` | Execution mode: read-only audit, apply changes, or restore from backup. |
-| `-Profile` | `Basic`, `Recommended`, `Maximum` | — | Preset profile (`Basic`: `CAT1`/`Audit`; `Recommended`: `CAT1,CAT2`/`Audit,Account`; `Maximum`: all). |
+| `-Profile` | name from `profiles.psd1` | — | Preset or custom profile (`Basic`, `Recommended`, `Maximum`, etc.). |
+| `-ProfileFile` | path to `.psd1` | `..\Common\profiles.psd1` | Custom profiles and risk rules data file. |
 | `-Severity` | `CAT1`, `CAT2`, `CAT3` | all | Filter rules by STIG severity category (overrides `-Profile`). |
 | `-BackupFile` | path to `.json` | — | Registry backup file used with `-Mode Rollback`. |
 | `-Policy` | switch | off | Runs `Invoke-PolicyHardening.ps1` instead of the registry engine. |
 | `-PolicyType` | `Audit`, `Account`, `Right` | `Audit`, `Account` | Policy types when `-Policy` is set (overrides `-Profile`). `Right` requires explicit selection or `-Profile Maximum`. |
+| `-Modular` | switch | off | Runs `Invoke-ModularHardening.ps1` on `modular-settings.csv` (also supports `-Mode Rollback -BackupDir`). |
+| `-RuleType` | provider names | standard | Filter modular rule types (`Service`, `Feature`, `Firewall`, `Defender`, `SecurityState`, `LocalAccount`, `Script`). |
+| `-Review` | switch | off | Unified Audit + Risk table across all engines, with `Y/N` confirmation before `Apply` (mutually exclusive with `-ApplyPlan`, `Rollback`, `-ExportGpo`). |
+| `-NoPrompt` | switch | off | With `-Review`, print the table (and write `-SavePlan`) and exit without prompting. |
+| `-SavePlan` | path to `.json` | — | With `-Review`, save the reviewed change list to `plan.json`. |
+| `-ApplyPlan` | path to `.json` | — | Apply only the rows in `plan.json` (refuses mismatched host/OS/schema and skips rows whose live value or rule changed). |
 | `-Role` | `Member`, `DC` | `Member` | Windows Server 2025 only: Member/Standalone server or Domain Controller. |
 | `-BackupDir` | folder path | — | Policy backup directory used with `-Policy -Mode Rollback`. |
 | `-SkipRestorePoint` | switch | off | Skip creating a Windows System Restore point before `Apply`. |
