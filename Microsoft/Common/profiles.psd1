@@ -5,12 +5,14 @@
 #   Profiles.<Name>.PolicyType : allowed values Audit, Account, Right
 #   Profiles.<Name>.RuleType   : allowed modular provider names (e.g. Service, Feature, Firewall,
 #                                Defender, SecurityState, LocalAccount, Script)
+#   Profiles.<Name>.Baselines  : optional array of baseline names under Microsoft/Baselines/
+#   Profiles.<Name>.AsrMode    : optional ASR mode override: Block (1), Audit (2), Warn (6)
 #
 # RiskRules matching semantics:
 #   - A per-row 'Risk' column in a CSV (Low / Medium / High) ALWAYS overrides RiskRules.
 #   - Rules in RiskRules are evaluated top-to-bottom; the FIRST matching rule wins.
 #   - All keys inside a rule (except 'Risk') must match (logical AND).
-#   - Exact keys (Engine, Type, Target, Property, Value, Severity, Name, Path) use
+#   - Exact keys (Engine, Type, Set, Target, Property, Value, Severity, Name, Path) use
 #     case-insensitive equality (-ieq).
 #   - *Match keys (PathMatch, NameMatch, ValueMatch, TargetMatch, PropertyMatch) use
 #     case-insensitive regular expressions (-imatch).
@@ -20,30 +22,35 @@
     Profiles = @{
         Basic = @{
             Description = @{
-                en = 'CAT1 registry rules, Audit policy, and standard modular checks'
-                bg = 'CAT1 регистрови правила, политика за одит и стандартни модулни проверки'
+                en = 'CAT1 registry rules, Audit policy, Firewall baseline, and standard modular checks'
+                bg = 'CAT1 регистрови правила, политика за одит, набор Firewall и стандартни модулни проверки'
             }
             Severity   = @('CAT1')
             PolicyType = @('Audit')
             RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState')
+            Baselines  = @('Firewall')
         }
         Recommended = @{
             Description = @{
-                en = 'CAT1+CAT2 registry rules, Audit+Account policy, and standard modular checks'
-                bg = 'CAT1+CAT2 регистрови правила, Audit+Account политики и стандартни модулни проверки'
+                en = 'CAT1+CAT2 registry rules, Audit+Account policy, Firewall+Defender baselines (ASR Audit), and standard modular checks'
+                bg = 'CAT1+CAT2 регистрови правила, Audit+Account политики, набори Firewall+Defender (ASR Audit) и стандартни модулни проверки'
             }
             Severity   = @('CAT1', 'CAT2')
             PolicyType = @('Audit', 'Account')
             RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState')
+            Baselines  = @('Firewall', 'Defender')
+            AsrMode    = 'Audit'
         }
         Maximum = @{
             Description = @{
-                en = 'All CAT1-CAT3 rules, including opt-in types (Right, LocalAccount, Script)'
-                bg = 'Всички CAT1-CAT3 правила, вкл. opt-in типовете (Right, LocalAccount, Script)'
+                en = 'All CAT1-CAT3 rules, Firewall+Defender baselines (ASR Block), including opt-in types (Right, LocalAccount, Script)'
+                bg = 'Всички CAT1-CAT3 правила, набори Firewall+Defender (ASR Block), вкл. opt-in типовете (Right, LocalAccount, Script)'
             }
             Severity   = @('CAT1', 'CAT2', 'CAT3')
             PolicyType = @('Audit', 'Account', 'Right')
             RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'LocalAccount', 'Script')
+            Baselines  = @('Firewall', 'Defender')
+            AsrMode    = 'Block'
         }
     }
 
@@ -61,6 +68,18 @@
         @{ Engine = 'Modular'; Type = 'Feature';  Value = 'Disabled';                Risk = 'Medium' }
         @{ Engine = 'Modular'; Type = 'Defender'; Target = 'ASR'; Value = 'Block';   Risk = 'High' }
         @{ Engine = 'Modular'; Type = 'Defender'; Target = 'ASR'; Value = 'Audit';   Risk = 'Low' }
+
+        # Registry rules: Baseline High-risk rules (must precede Medium catch-alls)
+        @{ Engine = 'Registry'; PathMatch = '\\ASR\\Rules$'; Value = '1'; Risk = 'High' }
+        @{ Engine = 'Registry'; PathMatch = 'WindowsFirewall'; Name = 'EnableFirewall'; Value = '1'; Risk = 'High' }
+        @{ Engine = 'Registry'; PathMatch = 'WindowsFirewall'; Name = 'DefaultInboundAction'; Value = '1'; Risk = 'High' }
+        @{ Engine = 'Registry'; PathMatch = 'WindowsFirewall'; NameMatch = '^AllowLocal(IPsec)?PolicyMerge$'; Value = '0'; Risk = 'High' }
+
+        # Registry rules: Baseline Medium-risk defaults (other Firewall / Defender policies)
+        @{ Engine = 'Registry'; Set = 'Firewall'; Risk = 'Medium' }
+        @{ Engine = 'Registry'; Set = 'Defender'; Risk = 'Medium' }
+        @{ Engine = 'Registry'; PathMatch = 'WindowsFirewall';  Risk = 'Medium' }
+        @{ Engine = 'Registry'; PathMatch = 'Windows Defender'; Risk = 'Medium' }
 
         # Registry rules matched by Path / Name (Severity is NOT risk)
         @{ Engine = 'Registry'; NameMatch = '^LmCompatibilityLevel$';                 Risk = 'High' }

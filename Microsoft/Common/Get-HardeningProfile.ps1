@@ -7,13 +7,132 @@
 $script:AllowedSeverities  = @('CAT1', 'CAT2', 'CAT3')
 $script:AllowedPolicyTypes = @('Audit', 'Account', 'Right')
 $script:AllowedRisks       = @('Low', 'Medium', 'High')
+$script:AllowedAsrModes    = @('Block', 'Audit', 'Warn')
+$script:AsrModeValueMap    = @{ Block = '1'; Audit = '2'; Warn = '6' }
 $script:DefaultKnownRuleTypes = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'LocalAccount', 'Script')
 $script:AuditOnlyRuleTypes = @('SecurityState', 'Script')
+
+function Get-AvailableBaseline {
+    param(
+        [string]$BaselinesRoot = (Join-Path (Split-Path $PSScriptRoot -Parent) 'Baselines'),
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $list = [System.Collections.Generic.List[object]]::new()
+    if (-not (Test-Path -LiteralPath $BaselinesRoot)) { return @() }
+    foreach ($dir in (Get-ChildItem -LiteralPath $BaselinesRoot -Directory | Sort-Object Name)) {
+        $manifestPath = Join-Path $dir.FullName 'baseline.psd1'
+        if (-not (Test-Path -LiteralPath $manifestPath)) { continue }
+        $meta = Import-PowerShellDataFile -LiteralPath $manifestPath
+        foreach ($reqKey in @('Name', 'DisplayName', 'StigFile', 'Detect')) {
+            if (-not $meta.ContainsKey($reqKey) -or $null -eq $meta[$reqKey] -or [string]::IsNullOrWhiteSpace("$($meta[$reqKey])")) {
+                $errMsg = if ($Language -eq 'bg') {
+                    "Невалиден baseline.psd1 в '$($dir.FullName)': липсва задължителният ключ '$reqKey'."
+                } else {
+                    "Invalid baseline.psd1 in '$($dir.FullName)': missing required key '$reqKey'."
+                }
+                throw $errMsg
+            }
+        }
+        $csvs = @()
+        $stigCsv = Join-Path $dir.FullName 'stig-settings.csv'
+        if (Test-Path -LiteralPath $stigCsv) { $csvs += $stigCsv }
+        $customCsv = Join-Path $dir.FullName 'custom-settings.csv'
+        if (Test-Path -LiteralPath $customCsv) { $csvs += $customCsv }
+
+        $list.Add([pscustomobject]@{
+            Name        = [string]$meta.Name
+            FolderName  = $dir.Name
+            DisplayName = $meta.DisplayName
+            StigFile    = [string]$meta.StigFile
+            Detect      = [string]$meta.Detect
+            Folder      = $dir.FullName
+            CsvFiles    = $csvs
+        })
+    }
+    return @($list | Sort-Object Name)
+}
+
+function Resolve-RequestedBaseline {
+    param(
+        [string[]]$Requested,
+        [object[]]$Available,
+        $Environment,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $reqList = @($Requested | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+    if ($reqList.Count -eq 0) {
+        return [pscustomobject]@{ Applicable = @(); Inapplicable = @() }
+    }
+
+    $availList = @($Available | Sort-Object Name)
+    $validNames = (@($availList | ForEach-Object { $_.Name }) + @('Auto', 'None')) -join ', '
+
+    $hasNone = @($reqList | Where-Object { $_ -ieq 'None' }).Count -gt 0
+    if ($hasNone) {
+        if ($reqList.Count -gt 1) {
+            $errMsg = if ($Language -eq 'bg') {
+                "Не може да комбинирате -Baseline None с други набори ($($reqList -join ', '))."
+            } else {
+                "Cannot combine -Baseline None with other baselines ($($reqList -join ', '))."
+            }
+            throw $errMsg
+        }
+        return [pscustomobject]@{ Applicable = @(); Inapplicable = @() }
+    }
+
+    $selected = [System.Collections.Generic.List[object]]::new()
+    $seenNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    $hasAuto = @($reqList | Where-Object { $_ -ieq 'Auto' }).Count -gt 0
+    if ($hasAuto) {
+        foreach ($b in $availList) {
+            if ($seenNames.Add($b.Name)) { $selected.Add($b) }
+        }
+    }
+
+    foreach ($req in $reqList) {
+        if ($req -ieq 'Auto') { continue }
+        $match = $availList | Where-Object { $_.Name -ieq $req -or $_.FolderName -ieq $req } | Select-Object -First 1
+        if ($null -eq $match) {
+            $errMsg = if ($Language -eq 'bg') {
+                "Непознат набор (baseline) '$req'. Валидни стойности: $validNames"
+            } else {
+                "Unknown baseline '$req'. Valid values: $validNames"
+            }
+            throw $errMsg
+        }
+        if ($seenNames.Add($match.Name)) { $selected.Add($match) }
+    }
+
+    $applicable = [System.Collections.Generic.List[object]]::new()
+    $inapplicable = [System.Collections.Generic.List[object]]::new()
+    foreach ($b in ($selected | Sort-Object Name)) {
+        if ($null -ne $Environment -and (Get-Command 'Test-BaselineApplicability' -ErrorAction SilentlyContinue)) {
+            $appRes = Test-BaselineApplicability -Detect $b.Detect -Environment $Environment -Language $Language
+            if (-not $appRes.Applicable) {
+                $inapplicable.Add([pscustomobject]@{
+                    Name        = $b.Name
+                    DisplayName = $b.DisplayName
+                    Detect      = $b.Detect
+                    Reason      = $appRes.Reason
+                })
+                continue
+            }
+        }
+        $applicable.Add($b)
+    }
+
+    return [pscustomobject]@{
+        Applicable   = @($applicable)
+        Inapplicable = @($inapplicable)
+    }
+}
 
 function Import-HardeningProfileConfig {
     param(
         [string]$Path = (Join-Path $PSScriptRoot 'profiles.psd1'),
         [string[]]$KnownRuleTypes,
+        [string[]]$KnownBaselines,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
     if (-not (Test-Path -LiteralPath $Path)) {
@@ -28,6 +147,11 @@ function Import-HardeningProfileConfig {
     }
 
     $validRuleTypes = if ($KnownRuleTypes -and $KnownRuleTypes.Count -gt 0) { $KnownRuleTypes } else { $script:DefaultKnownRuleTypes }
+    $validBaselines = if ($KnownBaselines -and $KnownBaselines.Count -gt 0) {
+        $KnownBaselines
+    } else {
+        @(Get-AvailableBaseline -Language $Language | ForEach-Object { $_.Name })
+    }
 
     foreach ($pName in $data.Profiles.Keys) {
         $p = $data.Profiles[$pName]
@@ -60,6 +184,30 @@ function Import-HardeningProfileConfig {
                     "Невалиден RuleType '$rt' в профил '$pName' ($Path). Позволени: $($validRuleTypes -join ', ')"
                 } else {
                     "Unknown RuleType '$rt' in profile '$pName' ($Path). Allowed: $($validRuleTypes -join ', ')"
+                }
+                throw $errMsg
+            }
+        }
+        if ($p.ContainsKey('Baselines') -and $null -ne $p.Baselines) {
+            foreach ($bl in @($p.Baselines)) {
+                if ([string]::IsNullOrWhiteSpace("$bl")) { continue }
+                if ($validBaselines.Count -gt 0 -and "$bl" -notin $validBaselines) {
+                    $errMsg = if ($Language -eq 'bg') {
+                        "Невалиден набор Baselines '$bl' в профил '$pName' ($Path). Позволени: $($validBaselines -join ', ')"
+                    } else {
+                        "Unknown baseline '$bl' in profile '$pName' ($Path). Allowed: $($validBaselines -join ', ')"
+                    }
+                    throw $errMsg
+                }
+            }
+        }
+        if ($p.ContainsKey('AsrMode') -and -not [string]::IsNullOrWhiteSpace("$($p.AsrMode)")) {
+            $am = "$($p.AsrMode)".Trim()
+            if ($am -notin $script:AllowedAsrModes) {
+                $errMsg = if ($Language -eq 'bg') {
+                    "Невалиден AsrMode '$am' в профил '$pName' ($Path). Позволени: $($script:AllowedAsrModes -join ', ')"
+                } else {
+                    "Unknown AsrMode '$am' in profile '$pName' ($Path). Allowed: $($script:AllowedAsrModes -join ', ')"
                 }
                 throw $errMsg
             }
@@ -101,6 +249,9 @@ function Resolve-HardeningProfile {
         [string[]]$ExplicitSeverity,
         [string[]]$ExplicitPolicyType,
         [string[]]$ExplicitRuleType,
+        [string[]]$ExplicitBaseline,
+        [string]$ExplicitAsrMode,
+        [string[]]$KnownBaselines,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
     $matchedKey = $null
@@ -118,11 +269,293 @@ function Resolve-HardeningProfile {
     }
 
     $p = $Config.Profiles[$matchedKey]
+    $profBaselines = if ($p.ContainsKey('Baselines') -and $null -ne $p.Baselines) { @($p.Baselines | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") }) } else { @() }
+    if ($KnownBaselines -and $KnownBaselines.Count -gt 0) {
+        foreach ($bl in $profBaselines) {
+            if ("$bl" -notin $KnownBaselines) {
+                $errMsg = if ($Language -eq 'bg') {
+                    "Невалиден набор Baselines '$bl' в профил '$matchedKey'. Позволени: $($KnownBaselines -join ', ')"
+                } else {
+                    "Unknown baseline '$bl' in profile '$matchedKey'. Allowed: $($KnownBaselines -join ', ')"
+                }
+                throw $errMsg
+            }
+        }
+    }
+    $profAsrMode = if ($p.ContainsKey('AsrMode') -and -not [string]::IsNullOrWhiteSpace("$($p.AsrMode)")) { "$($p.AsrMode)".Trim() } else { '' }
+    if ($profAsrMode -and $profAsrMode -notin $script:AllowedAsrModes) {
+        $errMsg = if ($Language -eq 'bg') {
+            "Невалиден AsrMode '$profAsrMode' в профил '$matchedKey'. Позволени: $($script:AllowedAsrModes -join ', ')"
+        } else {
+            "Unknown AsrMode '$profAsrMode' in profile '$matchedKey'. Allowed: $($script:AllowedAsrModes -join ', ')"
+        }
+        throw $errMsg
+    }
+    $resolvedAsrMode = if (-not [string]::IsNullOrWhiteSpace($ExplicitAsrMode)) { $ExplicitAsrMode.Trim() } else { $profAsrMode }
+    if ($resolvedAsrMode -and $resolvedAsrMode -notin $script:AllowedAsrModes) {
+        $errMsg = if ($Language -eq 'bg') {
+            "Невалиден AsrMode '$resolvedAsrMode'. Позволени: $($script:AllowedAsrModes -join ', ')"
+        } else {
+            "Unknown AsrMode '$resolvedAsrMode'. Allowed: $($script:AllowedAsrModes -join ', ')"
+        }
+        throw $errMsg
+    }
+
+    $resolvedBaselines = if ($ExplicitBaseline -and $ExplicitBaseline.Count -gt 0) {
+        if (@($ExplicitBaseline | Where-Object { $_ -ieq 'None' }).Count -gt 0 -and $ExplicitBaseline.Count -eq 1) {
+            @()
+        } else {
+            @($ExplicitBaseline)
+        }
+    } else {
+        @($profBaselines)
+    }
+
     [pscustomobject]@{
         Name       = $matchedKey
         Severity   = if ($ExplicitSeverity -and $ExplicitSeverity.Count -gt 0)     { @($ExplicitSeverity) }   else { @($p.Severity) }
         PolicyType = if ($ExplicitPolicyType -and $ExplicitPolicyType.Count -gt 0) { @($ExplicitPolicyType) } else { @($p.PolicyType) }
         RuleType   = if ($ExplicitRuleType -and $ExplicitRuleType.Count -gt 0)     { @($ExplicitRuleType) }   else { @($p.RuleType) }
+        Baselines  = $resolvedBaselines
+        AsrMode    = $resolvedAsrMode
+    }
+}
+
+function Test-IsAsrRegistryRule {
+    param(
+        [Parameter(Mandatory)]$Rule
+    )
+    $path = if ($Rule.PSObject.Properties.Name -contains 'Path') { "$($Rule.Path)".Trim().TrimEnd('\') } else { '' }
+    $name = if ($Rule.PSObject.Properties.Name -contains 'Name') { "$($Rule.Name)".Trim() } else { '' }
+    if ($path -notmatch '(?i)\\Windows Defender Exploit Guard\\ASR\\Rules$') { return $false }
+    return ($name -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+}
+
+function Resolve-AsrRuleWantedValue {
+    param(
+        [Parameter(Mandatory)]$Rule,
+        [string]$AsrMode,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $stigVal = "$($Rule.Value)".Trim()
+    if ([string]::IsNullOrWhiteSpace($AsrMode) -or -not (Test-IsAsrRegistryRule -Rule $Rule)) {
+        return [pscustomobject]@{
+            WantedValue     = $stigVal
+            StigValue       = $stigVal
+            IsAsrOverridden = $false
+            Note            = ''
+        }
+    }
+    $modeKey = $AsrMode.Trim()
+    if (-not $script:AsrModeValueMap.ContainsKey($modeKey)) {
+        $errMsg = if ($Language -eq 'bg') {
+            "Невалиден AsrMode '$modeKey'. Позволени: $($script:AllowedAsrModes -join ', ')"
+        } else {
+            "Unknown AsrMode '$modeKey'. Allowed: $($script:AllowedAsrModes -join ', ')"
+        }
+        throw $errMsg
+    }
+    $targetVal = $script:AsrModeValueMap[$modeKey]
+    $note = ''
+    if ($stigVal -eq '1' -and $targetVal -ne '1') {
+        $note = if ($Language -eq 'bg') {
+            "$modeKey (STIG изисква Block)"
+        } else {
+            "$modeKey (STIG requires Block)"
+        }
+    }
+    return [pscustomobject]@{
+        WantedValue     = $targetVal
+        StigValue       = $stigVal
+        IsAsrOverridden = ($targetVal -ne $stigVal)
+        Note            = $note
+    }
+}
+
+function Get-AsrStrictnessRank {
+    param($Value)
+    if ($null -eq $Value) { return -1 }
+    switch ("$Value".Trim()) {
+        '1' { return 3 }   # Block (strictest)
+        '6' { return 2 }   # Warn
+        '2' { return 1 }   # Audit
+        '0' { return 0 }   # Off
+        default { return -1 }  # Not configured (5) or unknown -> weakest
+    }
+}
+
+function Test-AsrStricterCompliant {
+    param(
+        $CurrentValue,
+        [string]$WantedValue,
+        [string]$CurrentKind,
+        [string]$ExpectedType
+    )
+    if ($null -eq $CurrentValue) { return $false }
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedType) -and $CurrentKind -ine $ExpectedType) { return $false }
+    # Strictness order: Block(1) > Warn(6) > Audit(2) > Off(0) > NotConfigured(5)/unknown.
+    # Never downgrade a current state that is equal to or stricter than the wanted state.
+    $curRank  = Get-AsrStrictnessRank -Value $CurrentValue
+    $wantRank = Get-AsrStrictnessRank -Value $WantedValue
+    if ($curRank -lt 0 -or $wantRank -lt 0) { return $false }
+    return ($curRank -ge $wantRank)
+}
+
+function Get-BaselineManagedAsrGuid {
+    param([object[]]$Baselines)
+    $guids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($b in @($Baselines)) {
+        if ($null -eq $b) { continue }
+        $rows = @()
+        if ($b.PSObject.Properties.Name -contains 'Rows' -and $null -ne $b.Rows) {
+            $rows = @($b.Rows)
+        } elseif ($b.PSObject.Properties.Name -contains 'CsvFiles' -and $null -ne $b.CsvFiles) {
+            foreach ($f in @($b.CsvFiles)) {
+                if ($f -and (Test-Path -LiteralPath $f)) {
+                    $rows += @(Import-Csv -LiteralPath $f)
+                }
+            }
+        }
+        foreach ($r in $rows) {
+            if ($null -ne $r -and (Test-IsAsrRegistryRule -Rule $r)) {
+                [void]$guids.Add("$($r.Name)".Trim())
+            }
+        }
+    }
+    return ,$guids
+}
+
+function Test-ModularAsrManagedByBaseline {
+    param(
+        [Parameter(Mandatory)]$Item,
+        $ManagedAsrGuids,
+        [string]$AsrMode = '',
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if ($null -eq $ManagedAsrGuids -or $ManagedAsrGuids.Count -eq 0) {
+        return [pscustomobject]@{ IsManaged = $false; Reason = '' }
+    }
+    if ($Item -is [System.Collections.IDictionary]) {
+        $Item = [pscustomobject]$Item
+    }
+    $type = if ($Item.PSObject.Properties.Name -contains 'Type') { "$($Item.Type)".Trim() } else { '' }
+    if ($type -ine 'Defender') {
+        return [pscustomobject]@{ IsManaged = $false; Reason = '' }
+    }
+
+    $guid = ''
+    $isAsrTarget = $false
+    if ($Item.PSObject.Properties.Name -contains 'Target' -and "$($Item.Target)".Trim() -ieq 'ASR') {
+        $isAsrTarget = $true
+        if ($Item.PSObject.Properties.Name -contains 'Property') {
+            $guid = "$($Item.Property)".Trim()
+        }
+    } elseif ($Item.PSObject.Properties.Name -contains 'Setting' -and "$($Item.Setting)" -match '(?i)^(?:Defender:)?ASR[\\/.]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$') {
+        $isAsrTarget = $true
+        $guid = $Matches[1].Trim()
+    }
+
+    if (-not $isAsrTarget -or [string]::IsNullOrWhiteSpace($guid)) {
+        return [pscustomobject]@{ IsManaged = $false; Reason = '' }
+    }
+
+    $matched = $false
+    if ($ManagedAsrGuids -is [System.Collections.Generic.HashSet[string]]) {
+        $matched = $ManagedAsrGuids.Contains($guid)
+    } else {
+        $matched = (@($ManagedAsrGuids | Where-Object { "$_" -ieq $guid }).Count -gt 0)
+    }
+
+    if (-not $matched) {
+        return [pscustomobject]@{ IsManaged = $false; Reason = '' }
+    }
+
+    $modeLabel = if (-not [string]::IsNullOrWhiteSpace($AsrMode)) { $AsrMode.Trim() } else { 'STIG' }
+    $reason = if ($Language -eq 'bg') {
+        "управлява се от набор Defender (AsrMode=$modeLabel)"
+    } else {
+        "managed by the Defender baseline (AsrMode=$modeLabel)"
+    }
+    return [pscustomobject]@{ IsManaged = $true; Reason = $reason }
+}
+
+function Test-ApplyPlanElevationRequirement {
+    param(
+        [object[]]$Items,
+        [bool]$IsAdmin,
+        [bool]$WhatIfMode,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if ($IsAdmin) { return $true }
+    if (-not $WhatIfMode) {
+        $errMsg = if ($Language -eq 'bg') {
+            'Стартирайте PowerShell като администратор, за да приложите плана.'
+        } else {
+            'Run from an elevated (Administrator) PowerShell to apply the plan.'
+        }
+        throw $errMsg
+    }
+    $elevEngines = @($Items | Where-Object { $_.Engine -in 'Policy', 'Modular' } | ForEach-Object { "$($_.Engine)" } | Select-Object -Unique)
+    if ($elevEngines.Count -gt 0) {
+        $list = $elevEngines -join '/'
+        $errMsg = if ($Language -eq 'bg') {
+            "Планът съдържа $list елементи, които изискват администраторски права дори при -WhatIf. Стартирайте PowerShell като администратор."
+        } else {
+            "This plan includes $list items, which require Administrator privileges even with -WhatIf. Run from an elevated PowerShell."
+        }
+        throw $errMsg
+    }
+    return $true
+}
+
+function Test-ApplyPlanBaselineApplicability {
+    param(
+        [object[]]$PlanItems,
+        [object[]]$AvailableBaselines,
+        [Parameter(Mandatory)]$Environment,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $active = [System.Collections.Generic.List[object]]::new()
+    $skipped = [System.Collections.Generic.List[object]]::new()
+    $cache = @{}
+
+    foreach ($it in @($PlanItems)) {
+        if ($null -eq $it) { continue }
+        $setName = if ($it.PSObject.Properties.Name -contains 'Set' -and -not [string]::IsNullOrWhiteSpace("$($it.Set)")) {
+            "$($it.Set)".Trim()
+        } else { 'OS' }
+
+        if ($setName -ieq 'OS') {
+            $active.Add($it)
+            continue
+        }
+
+        $key = $setName.ToLowerInvariant()
+        if (-not $cache.ContainsKey($key)) {
+            $bMatch = @($AvailableBaselines | Where-Object { $_.Name -ieq $setName } | Select-Object -First 1)
+            if ($bMatch.Count -gt 0) {
+                $cache[$key] = Test-BaselineApplicability -Detect $bMatch[0].Detect -Environment $Environment -Language $Language
+            } else {
+                # Missing baseline will be handled by the stale-plan rule-removed check in the registry engine
+                $cache[$key] = [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+        }
+
+        $appRes = $cache[$key]
+        if (-not $appRes.Applicable) {
+            $skipped.Add([pscustomobject]@{
+                Item   = $it
+                Set    = $setName
+                Reason = $appRes.Reason
+            })
+        } else {
+            $active.Add($it)
+        }
+    }
+
+    return [pscustomobject]@{
+        ActiveItems  = @($active)
+        SkippedItems = @($skipped)
     }
 }
 
@@ -145,6 +578,7 @@ function Get-RuleRiskLevel {
     $fields = @{
         Engine   = $Engine
         Type     = if ($Engine -eq 'Registry') { 'Registry' } elseif ($Rule.PSObject.Properties.Name -contains 'Type') { "$($Rule.Type)" } else { '' }
+        Set      = if ($Rule.PSObject.Properties.Name -contains 'Set')      { "$($Rule.Set)" }      else { '' }
         Severity = if ($Rule.PSObject.Properties.Name -contains 'Severity') { "$($Rule.Severity)" } else { '' }
         Path     = if ($Rule.PSObject.Properties.Name -contains 'Path')     { "$($Rule.Path)" }     else { '' }
         Name     = if ($Rule.PSObject.Properties.Name -contains 'Name')     { "$($Rule.Name)" }     else { '' }

@@ -63,22 +63,57 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
         $review.Add([pscustomobject]@{ Id = $vid; Severity = $sev; StigId = $stigId; Title = $title; Reason = $reason })
     }
 
-    if ($text -notmatch 'Registry Path') { Add-Review 'not a registry rule (policy/audit/service/manual check)'; continue }
-
     # collect (hive, path, name, type, value) tuples
     $tuples = @(); $hive = $null; $path = $null; $cur = $null
-    foreach ($line in ($text -split "`r?`n")) {
-        $l = $line.Trim()
-        if ($l -match '^Registry Hive:\s*(\S+)') { $hive = $Matches[1] }
-        elseif ($l -match '^Registry Path:\s*(.+)$') { $path = $Matches[1].Trim() }
-        elseif ($l -match '^Value Name:\s*(.+)$') { $cur = @{ Hive = $hive; Path = $path; Name = $Matches[1].Trim() } }
-        elseif ($l -match '^(?:Value )?Type:\s*(\S+)' -and $cur) { $cur.Type = $Matches[1] }
-        elseif ($l -match '^Value:\s*(.*)$' -and $cur) { $cur.Value = $Matches[1].Trim(); $tuples += [pscustomobject]$cur; $cur = $null }
+    if ($text -match 'Registry Path') {
+        foreach ($line in ($text -split "`r?`n")) {
+            $l = $line.Trim()
+            if ($l -match '^Registry Hive:\s*(\S+)') { $hive = $Matches[1] }
+            elseif ($l -match '^Registry Path:\s*(.+)$') { $path = $Matches[1].Trim() }
+            elseif ($l -match '^Value Name:\s*(.+)$') { $cur = @{ Hive = $hive; Path = $path; Name = $Matches[1].Trim() } }
+            elseif ($l -match '^(?:Value )?Type:\s*(\S+)' -and $cur) { $cur.Type = $Matches[1] }
+            elseif ($l -match '^Value:\s*(.*)$' -and $cur) { $cur.Value = $Matches[1].Trim(); $tuples += [pscustomobject]$cur; $cur = $null }
+        }
+        # Policy-based key + non-policy fallback with identical Name/Type/Value: keep the authoritative policy-based key
+        if ($tuples.Count -eq 2 -and
+            $text -match 'If the policy-based registry value does not exist,\s*verify the following registry value' -and
+            $tuples[0].Hive -eq $tuples[1].Hive -and
+            $tuples[0].Name -eq $tuples[1].Name -and
+            $tuples[0].Type -eq $tuples[1].Type -and
+            $tuples[0].Value -eq $tuples[1].Value -and
+            $tuples[0].Path -match '^\\?SOFTWARE\\Policies\\') {
+            $tuples = @($tuples[0])
+        }
+        if (-not $tuples) { Add-Review 'registry path found but no Value Name/Type/Value block parsed'; continue }
     }
-    if (-not $tuples) { Add-Review 'registry path found but no Value Name/Type/Value block parsed'; continue }
+    else {
+        # Prose HKLM registry format (e.g. Microsoft Defender Antivirus STIG)
+        $primaryText = ($text -split '(?i)\bAlternate Check\b')[0]
+        if ($primaryText -notmatch '(?i)navigate to the following key') {
+            Add-Review 'not a registry rule (policy/audit/service/manual check)'; continue
+        }
+        $pathMatches = [regex]::Matches($primaryText, '(?m)^\s*"?(?:HKLM|HKEY_LOCAL_MACHINE)(\\[^\r\n"]+)"?\s*$')
+        if ($pathMatches.Count -eq 0) { Add-Review 'not a registry rule (policy/audit/service/manual check)'; continue }
+        if ($pathMatches.Count -gt 1) { Add-Review 'multiple registry paths in prose check'; continue }
+        $prosePath = $pathMatches[0].Groups[1].Value.Trim()
+        $valMatches = [regex]::Matches($primaryText, '(?i)If the value\s+"([^"]+)"\s+is\s*"?(REG_DWORD|REG_QWORD|REG_SZ)\s*=\s*([^",\r\n]+)"?,?\s*this is not a finding')
+        if ($valMatches.Count -eq 0) { Add-Review 'registry path found but no exact Value/Type criteria parsed'; continue }
+        foreach ($vm in $valMatches) {
+            $tuples += [pscustomobject]@{
+                Hive  = 'HKEY_LOCAL_MACHINE'
+                Path  = $prosePath
+                Name  = $vm.Groups[1].Value.Trim()
+                Type  = $vm.Groups[2].Value.ToUpperInvariant()
+                Value = $vm.Groups[3].Value.Trim()
+            }
+        }
+    }
+
+    # Ignore obsolete Windows 10 v1709 version-floor notice when checking for NA clauses
+    $naCheckText = $text -replace '(?i)This setting is applicable starting with v1709 of Windows 10[.,]\s*It is NA for prior versions\.?', ''
 
     $reason = $null
-    if ($text -match '\bNA\b|N/A|not applicable') { $reason = 'has an NA/conditional clause' }
+    if ($naCheckText -match '\bNA\b|N/A|not applicable') { $reason = 'has an NA/conditional clause' }
     elseif ($text -match 'one of the following|either|If the system is|If the device is|domain-joined|member of a domain') { $reason = 'conditional / alternative values' }
     elseif (($tuples.Name | Select-Object -Unique).Count -ne $tuples.Count) { $reason = 'same value name with several allowed values' }
     elseif ($tuples | Where-Object { $_.Hive -ne 'HKEY_LOCAL_MACHINE' }) { $reason = 'per-user / non-HKLM hive' }

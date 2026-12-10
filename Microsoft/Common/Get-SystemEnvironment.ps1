@@ -124,6 +124,59 @@ function Get-JoinCompatibilityWarning {
     return $warnings
 }
 
+function Test-BaselineApplicability {
+    param(
+        [Parameter(Mandatory)][string]$Detect,
+        [Parameter(Mandatory)]$Environment,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    switch ($Detect.Trim().ToLowerInvariant()) {
+        'always' {
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
+        'defenderactive' {
+            $hasInstalled = ($Environment.PSObject.Properties.Name -contains 'DefenderInstalled')
+            if ($hasInstalled -and $null -ne $Environment.DefenderInstalled -and (-not [bool]$Environment.DefenderInstalled)) {
+                $reason = if ($Language -eq 'bg') {
+                    'Microsoft Defender Antivirus не е инсталиран на тази система.'
+                } else {
+                    'Microsoft Defender Antivirus is not installed on this system.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            $hasReadable = ($Environment.PSObject.Properties.Name -contains 'DefenderStatusReadable')
+            if ($hasReadable -and $null -ne $Environment.DefenderStatusReadable -and (-not [bool]$Environment.DefenderStatusReadable)) {
+                # Cannot read status (e.g. without elevation): treat as applicable, do not guess
+                return [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+            $mode = ''
+            if ($Environment.PSObject.Properties.Name -contains 'DefenderRunningMode' -and $null -ne $Environment.DefenderRunningMode) {
+                $mode = [string]$Environment.DefenderRunningMode
+            }
+            if ([string]::IsNullOrWhiteSpace($mode)) {
+                return [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+            if ($mode -ine 'Normal') {
+                $reason = if ($Language -eq 'bg') {
+                    "Microsoft Defender Antivirus не е в активен режим (AMRunningMode = '$mode'; пасивен режим или друг антивирус е активен)."
+                } else {
+                    "Microsoft Defender Antivirus is not in active mode (AMRunningMode = '$mode'; passive mode or another antivirus is active)."
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
+        default {
+            $reason = if ($Language -eq 'bg') {
+                "Непозната проверка за приложимост на набор: '$Detect'."
+            } else {
+                "Unknown baseline applicability check: '$Detect'."
+            }
+            return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+        }
+    }
+}
+
 # ---------- system detection ----------
 function Get-HardeningEnvironment {
     $os = Get-CimInstance Win32_OperatingSystem
@@ -186,25 +239,51 @@ function Get-HardeningEnvironment {
         }
     }
 
+    # Microsoft Defender Antivirus presence and running mode (read-only; fail-open on unreadable status)
+    $defenderSvc = Get-Service -Name 'WinDefend' -ErrorAction SilentlyContinue
+    $mpCmd = Get-Command 'Get-MpComputerStatus' -ErrorAction SilentlyContinue
+    $defenderInstalled = ($null -ne $defenderSvc -or $null -ne $mpCmd)
+    $defenderStatusReadable = $true
+    $defenderRunningMode = $null
+    if ($defenderInstalled) {
+        if ($null -ne $mpCmd) {
+            try {
+                $mpStatus = Get-MpComputerStatus -ErrorAction Stop
+                if ($null -ne $mpStatus -and $mpStatus.PSObject.Properties.Name -contains 'AMRunningMode' -and -not [string]::IsNullOrWhiteSpace([string]$mpStatus.AMRunningMode)) {
+                    $defenderRunningMode = [string]$mpStatus.AMRunningMode
+                } else {
+                    $defenderStatusReadable = $false
+                }
+            } catch {
+                $defenderStatusReadable = $false
+            }
+        } else {
+            $defenderStatusReadable = $false
+        }
+    }
+
     [pscustomobject]@{
-        Caption          = $os.Caption.Trim()
-        Edition          = $edition
-        Release          = $release
-        Build            = $build
-        FullBuild        = "$build.$ubr"
-        IsServer         = $isServer
-        IsHome           = $isHome
-        InstallationType = $installType
-        DomainRole       = [int]$cs.DomainRole
-        RoleName         = $roleName
-        IsDomainMember   = $isDomainMember
-        IsDC             = $isDC
-        AzureAdJoined    = $joinInfo.AzureAdJoined
-        DomainJoined     = $joinInfo.DomainJoined
-        JoinType         = $joinInfo.JoinType
-        Platform         = $virtInfo.Platform
-        IsVirtual        = $virtInfo.IsVirtual
-        InstalledRoles   = $installedRoles
+        Caption                = $os.Caption.Trim()
+        Edition                = $edition
+        Release                = $release
+        Build                  = $build
+        FullBuild              = "$build.$ubr"
+        IsServer               = $isServer
+        IsHome                 = $isHome
+        InstallationType       = $installType
+        DomainRole             = [int]$cs.DomainRole
+        RoleName               = $roleName
+        IsDomainMember         = $isDomainMember
+        IsDC                   = $isDC
+        AzureAdJoined          = $joinInfo.AzureAdJoined
+        DomainJoined           = $joinInfo.DomainJoined
+        JoinType               = $joinInfo.JoinType
+        Platform               = $virtInfo.Platform
+        IsVirtual              = $virtInfo.IsVirtual
+        InstalledRoles         = $installedRoles
+        DefenderInstalled      = $defenderInstalled
+        DefenderRunningMode    = $defenderRunningMode
+        DefenderStatusReadable = $defenderStatusReadable
     }
 }
 

@@ -14,6 +14,8 @@ param(
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
     [ValidateSet('Audit', 'Account', 'Right')][string[]]$PolicyType = @('Audit', 'Account'),
     [string[]]$RuleType,
+    [string[]]$Baseline,
+    [ValidateSet('', 'Block', 'Audit', 'Warn')][string]$AsrMode = '',
     [ValidateSet('Member', 'DC')][string]$Role = 'Member',
     [switch]$Review,
     [switch]$NoPrompt,
@@ -100,40 +102,56 @@ function Write-ReviewTable {
     } else {
         @{ High = 'High'; Medium = 'Medium'; Low = 'Low' }
     }
-    $riskColors = @{ High = 'Red'; Medium = 'Yellow'; Low = 'Green' }
-    $headers = if ($Lang -eq 'bg') {
-        @('ID', 'Тип', 'Ниво', 'Настройка', 'Текуща', 'Желана', 'Риск')
+    $stateLabels = if ($Lang -eq 'bg') {
+        @{ DIFF = 'РАЗЛИКА'; SKIPPED = 'ПРОПУСНАТО' }
     } else {
-        @('Id', 'Type', 'Sev', 'Setting', 'Current', 'Wanted', 'Risk')
+        @{ DIFF = 'DIFF'; SKIPPED = 'SKIPPED' }
+    }
+    $riskColors = @{ High = 'Red'; Medium = 'Yellow'; Low = 'Green'; '-' = 'DarkGray' }
+    $headers = if ($Lang -eq 'bg') {
+        @('Набор', 'ID', 'Тип', 'Ниво', 'Статус', 'Настройка', 'Текуща', 'Желана', 'Риск')
+    } else {
+        @('Set', 'Id', 'Type', 'Sev', 'State', 'Setting', 'Current', 'Wanted', 'Risk')
     }
 
     $rows = @(foreach ($it in $Items) {
+        $setColVal = if ($it.PSObject.Properties.Name -contains 'Set' -and -not [string]::IsNullOrWhiteSpace("$($it.Set)")) { "$($it.Set)" } else { 'OS' }
+        $rawState = if ($it.PSObject.Properties.Name -contains 'State' -and -not [string]::IsNullOrWhiteSpace("$($it.State)")) { "$($it.State)" } else { 'DIFF' }
+        $dispState = if ($stateLabels.ContainsKey($rawState)) { $stateLabels[$rawState] } else { $rawState }
         [pscustomobject]@{
-            Id      = "$($it.Id)"
-            Type    = "$($it.Type)"
-            Sev     = "$($it.Severity)"
-            Setting = "$($it.Setting)"
-            Current = if ($null -eq $it.DisplayCurrent -or "$($it.DisplayCurrent)" -eq '') { if ($it.ExpectedCurrentKind -eq 'Absent') { '<Absent>' } else { '' } } else { "$($it.DisplayCurrent)" }
-            Wanted  = "$($it.Wanted)"
-            Risk    = if ($riskLabels.ContainsKey("$($it.Risk)")) { $riskLabels["$($it.Risk)"] } else { "$($it.Risk)" }
-            RawRisk = "$($it.Risk)"
+            Set      = $setColVal
+            Id       = "$($it.Id)"
+            Type     = "$($it.Type)"
+            Sev      = "$($it.Severity)"
+            State    = $dispState
+            RawState = $rawState
+            Setting  = "$($it.Setting)"
+            Current  = if ($null -eq $it.DisplayCurrent -or "$($it.DisplayCurrent)" -eq '') { if ($it.ExpectedCurrentKind -eq 'Absent') { '<Absent>' } else { '' } } else { "$($it.DisplayCurrent)" }
+            Wanted   = "$($it.Wanted)"
+            Risk     = if ($riskLabels.ContainsKey("$($it.Risk)")) { $riskLabels["$($it.Risk)"] } else { "$($it.Risk)" }
+            RawRisk  = "$($it.Risk)"
         }
     })
 
-    $wId   = ($headers[0].Length, (($rows | ForEach-Object { $_.Id.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
-    $wType = ($headers[1].Length, (($rows | ForEach-Object { $_.Type.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
-    $wSev  = ($headers[2].Length, (($rows | ForEach-Object { $_.Sev.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
-    $wSet  = ($headers[3].Length, (($rows | ForEach-Object { $_.Setting.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
-    $wCur  = ($headers[4].Length, (($rows | ForEach-Object { $_.Current.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
-    $wWant = ($headers[5].Length, (($rows | ForEach-Object { $_.Wanted.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
-    $wRisk = ($headers[6].Length, (($rows | ForEach-Object { $_.Risk.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
+    $wSetLbl = ($headers[0].Length, (($rows | ForEach-Object { $_.Set.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
+    $wId     = ($headers[1].Length, (($rows | ForEach-Object { $_.Id.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
+    $wType   = ($headers[2].Length, (($rows | ForEach-Object { $_.Type.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
+    $wSev    = ($headers[3].Length, (($rows | ForEach-Object { $_.Sev.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
+    $wState  = ($headers[4].Length, (($rows | ForEach-Object { $_.State.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
+    $wSet    = ($headers[5].Length, (($rows | ForEach-Object { $_.Setting.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
+    $wCur    = ($headers[6].Length, (($rows | ForEach-Object { $_.Current.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
+    $wWant   = ($headers[7].Length, (($rows | ForEach-Object { $_.Wanted.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
+    $wRisk   = ($headers[8].Length, (($rows | ForEach-Object { $_.Risk.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
 
     Write-Host ''
-    Write-Host ("{0,-$wId} {1,-$wType} {2,-$wSev} {3,-$wSet} {4,-$wCur} {5,-$wWant} {6,-$wRisk}" -f $headers[0], $headers[1], $headers[2], $headers[3], $headers[4], $headers[5], $headers[6])
-    Write-Host ("{0} {1} {2} {3} {4} {5} {6}" -f ('-' * $wId), ('-' * $wType), ('-' * $wSev), ('-' * $wSet), ('-' * $wCur), ('-' * $wWant), ('-' * $wRisk))
+    Write-Host ("{0,-$wSetLbl} {1,-$wId} {2,-$wType} {3,-$wSev} {4,-$wState} {5,-$wSet} {6,-$wCur} {7,-$wWant} {8,-$wRisk}" -f $headers[0], $headers[1], $headers[2], $headers[3], $headers[4], $headers[5], $headers[6], $headers[7], $headers[8])
+    Write-Host ("{0} {1} {2} {3} {4} {5} {6} {7} {8}" -f ('-' * $wSetLbl), ('-' * $wId), ('-' * $wType), ('-' * $wSev), ('-' * $wState), ('-' * $wSet), ('-' * $wCur), ('-' * $wWant), ('-' * $wRisk))
     foreach ($r in $rows) {
         $rColor = if ($riskColors.ContainsKey($r.RawRisk)) { $riskColors[$r.RawRisk] } else { 'White' }
-        Write-Host ("{0,-$wId} {1,-$wType} {2,-$wSev} {3,-$wSet} {4,-$wCur} {5,-$wWant} " -f $r.Id, $r.Type, $r.Sev, $r.Setting, $r.Current, $r.Wanted) -NoNewline
+        $stColor = if ($r.RawState -eq 'SKIPPED') { 'Yellow' } else { 'Cyan' }
+        Write-Host ("{0,-$wSetLbl} {1,-$wId} {2,-$wType} {3,-$wSev} " -f $r.Set, $r.Id, $r.Type, $r.Sev) -NoNewline
+        Write-Host ("{0,-$wState}" -f $r.State) -NoNewline -ForegroundColor $stColor
+        Write-Host (" {0,-$wSet} {1,-$wCur} {2,-$wWant} " -f $r.Setting, $r.Current, $r.Wanted) -NoNewline
         Write-Host ("{0,-$wRisk}" -f $r.Risk) -ForegroundColor $rColor
     }
     Write-Host ''
@@ -151,11 +169,45 @@ function Invoke-PlanExecution {
     )
     $null = Test-HardeningPlanDocument -Plan $Plan -TargetOS $TargetOSName -TargetHostName $env:COMPUTERNAME -Language $Lang
 
-    if (-not $WhatIfMode -and -not (Test-IsAdmin)) {
-        throw $msg.NeedAdminApply
+    $availBaselines = @(Get-AvailableBaseline -Language $Lang)
+    $skipLbl = if ($Lang -eq 'bg') { 'ПРОПУСНАТО' } else { 'SKIPPED' }
+
+    # 1. Re-check baseline applicability against current environment (Fix #5)
+    $appCheck = Test-ApplyPlanBaselineApplicability -PlanItems @($Plan.Items) -AvailableBaselines $availBaselines -Environment $EnvInfo -Language $Lang
+    foreach ($sk in @($appCheck.SkippedItems)) {
+        Write-Host ("[{0}] {1} ({2}): {3}" -f $skipLbl, $sk.Item.Id, $sk.Set, $sk.Reason) -ForegroundColor Yellow
+    }
+    $items = @($appCheck.ActiveItems)
+
+    # 2. Skip old-plan modular ASR items if the plan also manages them via an applicable Defender baseline (Fix #1)
+    $planAsrMode = if ($Plan.PSObject.Properties.Name -contains 'AsrMode' -and -not [string]::IsNullOrWhiteSpace("$($Plan.AsrMode)")) { "$($Plan.AsrMode)" } else { '' }
+    $hasDefenderInPlan = (@($items | Where-Object { $_.Engine -eq 'Registry' -and "$($_.Set)" -ieq 'Defender' }).Count -gt 0) -or
+                         ($Plan.PSObject.Properties.Name -contains 'Baselines' -and @($Plan.Baselines | Where-Object { "$_" -ieq 'Defender' }).Count -gt 0)
+    if ($hasDefenderInPlan) {
+        $defBaseline = @($availBaselines | Where-Object { $_.Name -ieq 'Defender' } | Select-Object -First 1)
+        if ($defBaseline.Count -gt 0) {
+            $defApp = Test-BaselineApplicability -Detect $defBaseline[0].Detect -Environment $EnvInfo -Language $Lang
+            if ($defApp.Applicable) {
+                $managedGuids = Get-BaselineManagedAsrGuid -Baselines $defBaseline
+                $filteredItems = [System.Collections.Generic.List[object]]::new()
+                foreach ($it in $items) {
+                    if ($it.Engine -eq 'Modular') {
+                        $asrDup = Test-ModularAsrManagedByBaseline -Item $it -ManagedAsrGuids $managedGuids -AsrMode $planAsrMode -Language $Lang
+                        if ($asrDup.IsManaged) {
+                            Write-Host ("[{0}] {1}: {2}" -f $skipLbl, $it.Id, $asrDup.Reason) -ForegroundColor Yellow
+                            continue
+                        }
+                    }
+                    $filteredItems.Add($it)
+                }
+                $items = @($filteredItems)
+            }
+        }
     }
 
-    $items = @($Plan.Items)
+    # 3. Single upfront elevation check before running ANY engine or WhatIf (Fix #4)
+    $null = Test-ApplyPlanElevationRequirement -Items $items -IsAdmin (Test-IsAdmin) -WhatIfMode:$WhatIfMode -Language $Lang
+
     if ($items.Count -eq 0) {
         Write-Host $msg.NothingToChange -ForegroundColor Green
         return
@@ -175,10 +227,25 @@ function Invoke-PlanExecution {
     $modItems = @($items | Where-Object { $_.Engine -eq 'Modular' })
 
     if ($regItems.Count -gt 0) {
-        $regFiles = @('stig-settings.csv', 'custom-settings.csv' | ForEach-Object { Join-Path $TargetOsDir $_ } | Where-Object { Test-Path -LiteralPath $_ })
+        $osRegFiles = @('stig-settings.csv', 'custom-settings.csv' | ForEach-Object { Join-Path $TargetOsDir $_ } | Where-Object { Test-Path -LiteralPath $_ })
+        $regSets = @(@{ Set = 'OS'; Files = $osRegFiles })
+
+        $availBaselines = @(Get-AvailableBaseline -Language $Lang)
+        $neededSets = @($regItems | ForEach-Object {
+            if ($_.PSObject.Properties.Name -contains 'Set' -and -not [string]::IsNullOrWhiteSpace("$($_.Set)")) { "$($_.Set)" } else { 'OS' }
+        } | Where-Object { $_ -ine 'OS' } | Select-Object -Unique | Sort-Object)
+        foreach ($setName in $neededSets) {
+            $bMatch = $availBaselines | Where-Object { $_.Name -ieq $setName } | Select-Object -First 1
+            if ($null -ne $bMatch -and $bMatch.CsvFiles.Count -gt 0) {
+                $regSets += @{ Set = $bMatch.Name; Files = $bMatch.CsvFiles }
+            }
+        }
+
+        $planAsrMode = if ($Plan.PSObject.Properties.Name -contains 'AsrMode' -and -not [string]::IsNullOrWhiteSpace("$($Plan.AsrMode)")) { "$($Plan.AsrMode)" } else { '' }
         $regSplat = @{
-            SettingsFile     = $regFiles
+            SettingsSets     = $regSets
             Mode             = 'Apply'
+            AsrMode          = $planAsrMode
             IncludeId        = @($regItems | ForEach-Object { "$($_.Id)" })
             PlanItems        = $regItems
             SkipRestorePoint = $true
@@ -281,17 +348,44 @@ $profCfg = Import-HardeningProfileConfig -Path $profPath -Language $Language
 $planItems = [System.Collections.Generic.List[object]]::new()
 $displayItems = [System.Collections.Generic.List[object]]::new()
 
-# 1. Registry Audit
-$regFiles = @('stig-settings.csv', 'custom-settings.csv' | ForEach-Object { Join-Path $OsDir $_ } | Where-Object { Test-Path -LiteralPath $_ })
-if ($regFiles.Count -gt 0) {
-    $regSplat = @{ SettingsFile = $regFiles; Mode = 'Audit'; Quiet = $true; PassThru = $true; Language = $Language }
+# 1. Registry Audit (OS + requested applicable baselines)
+$osRegFiles = @('stig-settings.csv', 'custom-settings.csv' | ForEach-Object { Join-Path $OsDir $_ } | Where-Object { Test-Path -LiteralPath $_ })
+$regSets = @()
+if ($osRegFiles.Count -gt 0) {
+    $regSets += @{ Set = 'OS'; Files = $osRegFiles }
+}
+
+$resolvedBaselines = [pscustomobject]@{ Applicable = @(); Inapplicable = @() }
+if ($Baseline -and $Baseline.Count -gt 0) {
+    $availBaselines = @(Get-AvailableBaseline -Language $Language)
+    $resolvedBaselines = Resolve-RequestedBaseline -Requested $Baseline -Available $availBaselines -Environment $envInfo -Language $Language
+    foreach ($ib in @($resolvedBaselines.Inapplicable)) {
+        $naLbl = if ($Language -eq 'bg') { 'НЕПРИЛОЖИМО' } else { 'NOT_APPLICABLE' }
+        Write-Host ("[{0}] {1}: {2}" -f $naLbl, $ib.Name, $ib.Reason) -ForegroundColor DarkGray
+    }
+    foreach ($ab in @($resolvedBaselines.Applicable)) {
+        if ($ab.CsvFiles.Count -gt 0) {
+            $regSets += @{ Set = $ab.Name; Files = $ab.CsvFiles }
+        }
+    }
+}
+
+if ($regSets.Count -gt 0) {
+    $regSplat = @{ SettingsSets = $regSets; Mode = 'Audit'; AsrMode = $AsrMode; Quiet = $true; PassThru = $true; Language = $Language }
     if ($Severity) { $regSplat.Severity = $Severity }
     $regAudit = & (Join-Path $PSScriptRoot 'Invoke-RegistryHardening.ps1') @regSplat
     foreach ($row in @($regAudit.Rows | Where-Object { $_.State -eq 'DIFF' })) {
         $risk = Get-RuleRiskLevel -Rule $row.Rule -Engine 'Registry' -Config $profCfg
+        $rowSet = if ($row.PSObject.Properties.Name -contains 'Set' -and $row.Set) { "$($row.Set)" } else { 'OS' }
+        $displayWanted = if ($row.PSObject.Properties.Name -contains 'AsrNote' -and -not [string]::IsNullOrWhiteSpace("$($row.AsrNote)")) {
+            "$($row.Wanted) - $($row.AsrNote)"
+        } else {
+            "$($row.Wanted)"
+        }
         $planItems.Add([ordered]@{
             Engine              = 'Registry'
             Type                = 'Registry'
+            Set                 = $rowSet
             Id                  = $row.Id
             Severity            = $row.Severity
             Setting             = $row.Setting
@@ -301,13 +395,14 @@ if ($regFiles.Count -gt 0) {
             Risk                = $risk
         })
         $displayItems.Add([pscustomobject]@{
+            Set                 = $rowSet
             Id                  = $row.Id
             Type                = 'Registry'
             Severity            = $row.Severity
             Setting             = $row.Setting
             DisplayCurrent      = $row.DisplayCurrent
             ExpectedCurrentKind = $row.CanonicalKind
-            Wanted              = $row.Wanted
+            Wanted              = $displayWanted
             Risk                = $risk
         })
     }
@@ -325,6 +420,7 @@ if (Test-Path -LiteralPath $polCsv) {
             $planItems.Add([ordered]@{
                 Engine          = 'Policy'
                 Type            = $row.Type
+                Set             = 'OS'
                 Id              = $row.Id
                 Severity        = $row.Severity
                 Setting         = $row.Setting
@@ -333,6 +429,7 @@ if (Test-Path -LiteralPath $polCsv) {
                 Risk            = $risk
             })
             $displayItems.Add([pscustomobject]@{
+                Set                 = 'OS'
                 Id                  = $row.Id
                 Type                = $row.Type
                 Severity            = $row.Severity
@@ -356,32 +453,58 @@ if (Test-Path -LiteralPath $modCsv) {
     if ($RuleType) { $modSplat.RuleType = $RuleType }
     if ($ProfileName -and -not $RuleType) { $modSplat.Profile = $ProfileName; if ($ProfileFile) { $modSplat.ProfileFile = $ProfileFile } }
     $modAudit = & (Join-Path $PSScriptRoot 'Invoke-ModularHardening.ps1') @modSplat
-    $needsAdminIds = @($modAudit.Rows | Where-Object { $_.State -eq 'NEEDS_ADMIN' } | ForEach-Object { "$($_.Id)" } | Select-Object -Unique)
+    $managedAsrGuids = Get-BaselineManagedAsrGuid -Baselines @($resolvedBaselines.Applicable)
+    $needsAdminIds = @($modAudit.Rows | Where-Object {
+        $_.State -eq 'NEEDS_ADMIN' -and ($null -eq $_.Rule -or -not (Test-ModularAsrManagedByBaseline -Item $_.Rule -ManagedAsrGuids $managedAsrGuids -AsrMode $AsrMode -Language $Language).IsManaged)
+    } | ForEach-Object { "$($_.Id)" } | Select-Object -Unique)
     if ($needsAdminIds.Count -gt 0) {
         Write-Warning (Format-ModularNeedsAdminWarning -Ids $needsAdminIds -Language $Language)
     }
-    foreach ($row in @($modAudit.Rows | Where-Object { $_.State -eq 'DIFF' -and $_.SupportsApply })) {
-        $risk = Get-RuleRiskLevel -Rule $row.Rule -Engine 'Modular' -Config $profCfg
-        $planItems.Add([ordered]@{
-            Engine          = 'Modular'
-            Type            = $row.Type
-            Id              = $row.Id
-            Severity        = $row.Severity
-            Setting         = $row.Setting
-            ExpectedCurrent = $row.CanonicalCurrent
-            Wanted          = $row.Wanted
-            Risk            = $risk
-        })
-        $displayItems.Add([pscustomobject]@{
-            Id                  = $row.Id
-            Type                = $row.Type
-            Severity            = $row.Severity
-            Setting             = $row.Setting
-            DisplayCurrent      = $row.DisplayCurrent
-            ExpectedCurrentKind = $null
-            Wanted              = $row.Wanted
-            Risk                = $risk
-        })
+    foreach ($row in @($modAudit.Rows)) {
+        if ($null -ne $row.Rule -and $managedAsrGuids.Count -gt 0) {
+            $asrDup = Test-ModularAsrManagedByBaseline -Item $row.Rule -ManagedAsrGuids $managedAsrGuids -AsrMode $AsrMode -Language $Language
+            if ($asrDup.IsManaged) {
+                $displayItems.Add([pscustomobject]@{
+                    Set                 = 'OS'
+                    Id                  = $row.Id
+                    Type                = $row.Type
+                    Severity            = $row.Severity
+                    State               = 'SKIPPED'
+                    Setting             = $row.Setting
+                    DisplayCurrent      = $row.DisplayCurrent
+                    ExpectedCurrentKind = $null
+                    Wanted              = $asrDup.Reason
+                    Risk                = '-'
+                })
+                continue
+            }
+        }
+        if ($row.State -eq 'DIFF' -and $row.SupportsApply) {
+            $risk = Get-RuleRiskLevel -Rule $row.Rule -Engine 'Modular' -Config $profCfg
+            $planItems.Add([ordered]@{
+                Engine          = 'Modular'
+                Type            = $row.Type
+                Set             = 'OS'
+                Id              = $row.Id
+                Severity        = $row.Severity
+                Setting         = $row.Setting
+                ExpectedCurrent = $row.CanonicalCurrent
+                Wanted          = $row.Wanted
+                Risk            = $risk
+            })
+            $displayItems.Add([pscustomobject]@{
+                Set                 = 'OS'
+                Id                  = $row.Id
+                Type                = $row.Type
+                Severity            = $row.Severity
+                State               = 'DIFF'
+                Setting             = $row.Setting
+                DisplayCurrent      = $row.DisplayCurrent
+                ExpectedCurrentKind = $null
+                Wanted              = $row.Wanted
+                Risk                = $risk
+            })
+        }
     }
 }
 
@@ -390,6 +513,8 @@ $planDoc = [pscustomobject]@{
     CreatedAt     = (Get-Date).ToString('o')
     TargetOS      = $TargetOS
     Profile       = $ProfileName
+    Baselines     = @($resolvedBaselines.Applicable | ForEach-Object { $_.Name })
+    AsrMode       = $AsrMode
     Role          = $Role
     Host          = [pscustomobject]@{
         ComputerName = $env:COMPUTERNAME
@@ -400,7 +525,7 @@ $planDoc = [pscustomobject]@{
     Items         = @($planItems)
 }
 
-if ($displayItems.Count -eq 0) {
+if ($planItems.Count -eq 0 -and $displayItems.Count -eq 0) {
     Write-Host $msg.NothingToChange -ForegroundColor Green
     if ($SavePlan) {
         Save-PlanAtomic -Path $SavePlan -PlanObject $planDoc
@@ -409,12 +534,12 @@ if ($displayItems.Count -eq 0) {
     return
 }
 
-Write-Host ($msg.ReviewTitle -f $displayItems.Count) -ForegroundColor Cyan
+Write-Host ($msg.ReviewTitle -f $planItems.Count) -ForegroundColor Cyan
 Write-ReviewTable -Items @($displayItems) -Lang $Language
 
-$highCnt = @($displayItems | Where-Object { $_.Risk -eq 'High' }).Count
-$medCnt  = @($displayItems | Where-Object { $_.Risk -eq 'Medium' }).Count
-$lowCnt  = @($displayItems | Where-Object { $_.Risk -eq 'Low' }).Count
+$highCnt = @($planItems | Where-Object { $_.Risk -eq 'High' }).Count
+$medCnt  = @($planItems | Where-Object { $_.Risk -eq 'Medium' }).Count
+$lowCnt  = @($planItems | Where-Object { $_.Risk -eq 'Low' }).Count
 Write-Host ($msg.RiskSummary -f $highCnt, $medCnt, $lowCnt) -ForegroundColor Cyan
 
 if ($SavePlan) {
@@ -422,6 +547,7 @@ if ($SavePlan) {
     Write-Host ($msg.PlanSaved -f $SavePlan) -ForegroundColor Cyan
 }
 
+if ($planItems.Count -eq 0) { return }
 if ($NoPrompt) { return }
 if ($WhatIfPreference) {
     Write-Host $msg.WhatIfReviewNote -ForegroundColor Yellow
@@ -432,7 +558,7 @@ if (-not (Test-InteractivePrompt)) {
     return
 }
 
-$answer = Read-Host ($msg.PromptConfirm -f $displayItems.Count)
+$answer = Read-Host ($msg.PromptConfirm -f $planItems.Count)
 if ([string]::IsNullOrWhiteSpace($answer) -or $answer.Trim() -notin 'y', 'Y', 'yes', 'YES', 'Yes', 'д', 'Д', 'да', 'ДА', 'Да') {
     Write-Host $msg.Cancelled -ForegroundColor Yellow
     return

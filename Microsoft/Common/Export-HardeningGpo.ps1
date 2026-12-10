@@ -24,6 +24,7 @@
 [CmdletBinding()]
 param(
     [string[]]$SettingsFile,
+    [object[]]$SettingsSets,
     [string]$PolicyFile,
     [ValidateSet('Combined', 'PerRule')][string]$ExportMode = 'Combined',
     [string]$OutDir,
@@ -31,9 +32,12 @@ param(
     [ValidateSet('Audit', 'Account', 'Right')][string[]]$Type = @('Audit', 'Account'),
     [ValidateSet('Member', 'DC')][string]$Role = 'Member',
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
+    [ValidateSet('', 'Block', 'Audit', 'Warn')][string]$AsrMode = '',
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 $ErrorActionPreference = 'Stop'
+
+. (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
 
 $now = Get-Date
 $stamp = $now.ToString('yyyy-MM-dd')
@@ -123,12 +127,41 @@ function Write-AuditCsv([string]$Path, $AuditRows) {
     Set-Content -LiteralPath $Path -Value ($lines -join "`r`n") -Encoding UTF8
 }
 
-# Load registry rules
+# Load registry rules (OS + optional baseline sets)
 $regRows = @()
-if ($SettingsFile) {
-    $regRows = @($SettingsFile | Where-Object { Test-Path $_ } | ForEach-Object { Import-Csv $_ })
+$loadedReg = [System.Collections.Generic.List[object]]::new()
+if ($SettingsSets -and $SettingsSets.Count -gt 0) {
+    foreach ($setEntry in $SettingsSets) {
+        $setName = if ($setEntry.Set) { "$($setEntry.Set)" } else { 'OS' }
+        foreach ($f in @($setEntry.Files)) {
+            if (-not $f -or -not (Test-Path -LiteralPath $f)) { continue }
+            foreach ($csvRow in (Import-Csv -LiteralPath $f)) {
+                $csvRow | Add-Member -NotePropertyName 'Set' -NotePropertyValue $setName -Force
+                $loadedReg.Add($csvRow)
+            }
+        }
+    }
+} elseif ($SettingsFile) {
+    foreach ($f in @($SettingsFile | Where-Object { Test-Path -LiteralPath $_ })) {
+        foreach ($csvRow in (Import-Csv -LiteralPath $f)) {
+            $csvRow | Add-Member -NotePropertyName 'Set' -NotePropertyValue 'OS' -Force
+            $loadedReg.Add($csvRow)
+        }
+    }
+}
+if ($loadedReg.Count -gt 0) {
+    $dedup = [ordered]@{}
+    foreach ($r in $loadedReg) {
+        $key = "$($r.Path)|$($r.Name)".ToLowerInvariant()
+        if (-not $dedup.Contains($key)) {
+            $asrInfo = Resolve-AsrRuleWantedValue -Rule $r -AsrMode $AsrMode -Language $Language
+            $copy = $r.PSObject.Copy()
+            $copy.Value = $asrInfo.WantedValue
+            $dedup[$key] = $copy
+        }
+    }
+    $regRows = @($dedup.Values)
     if ($Severity) { $regRows = @($regRows | Where-Object { $Severity -contains $_.Severity }) }
-    $regRows = @($regRows | Group-Object { "$($_.Path)|$($_.Name)".ToLower() } | ForEach-Object { $_.Group[0] })
 }
 
 # Load policy rules

@@ -19,9 +19,12 @@
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory)][string[]]$SettingsFile,
+    [string[]]$SettingsFile,
+    [object[]]$SettingsSets,
+    [object[]]$InapplicableBaselines,
     [ValidateSet('Audit', 'Apply', 'Rollback')][string]$Mode = 'Audit',
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
+    [ValidateSet('', 'Block', 'Audit', 'Warn')][string]$AsrMode = '',
     [string[]]$IncludeId,
     [object[]]$PlanItems,
     [string]$BackupFile,
@@ -33,6 +36,122 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
+$fwProviderPath = Join-Path $PSScriptRoot 'Providers\Firewall.ps1'
+if (Test-Path -LiteralPath $fwProviderPath) {
+    . $fwProviderPath
+}
+
+# ---------- pure helpers (unit-testable; dot-source guard below) ----------
+function Get-RegistrySetLabelFromPath {
+    param([string]$FilePath)
+    if ($FilePath -match '(?i)[\\/]Baselines[\\/]([^\\/]+)[\\/]') {
+        return $Matches[1]
+    }
+    return 'OS'
+}
+
+function Merge-RegistryRuleSet {
+    [CmdletBinding()]
+    param(
+        [object[]]$InputRows,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $byKey = [ordered]@{}
+    foreach ($r in @($InputRows)) {
+        if ($null -eq $r) { continue }
+        $key = "$($r.Path)|$($r.Name)".ToLowerInvariant()
+        if (-not $byKey.Contains($key)) {
+            $byKey[$key] = $r
+        } else {
+            $first = $byKey[$key]
+            $firstSet = if ($first.PSObject.Properties.Name -contains 'Set' -and $first.Set) { "$($first.Set)" } else { 'OS' }
+            $curSet   = if ($r.PSObject.Properties.Name -contains 'Set' -and $r.Set)         { "$($r.Set)" }     else { 'OS' }
+            if ("$($first.Value)" -ine "$($r.Value)" -or "$($first.Type)" -ine "$($r.Type)") {
+                $warnMsg = if ($Language -eq 'bg') {
+                    "Конфликт за '$($r.Path)\$($r.Name)': запазва се $($first.Id) [$firstSet] (стойност '$($first.Value)'), пропуска се $($r.Id) [$curSet] (стойност '$($r.Value)')."
+                } else {
+                    "Conflict on '$($r.Path)\$($r.Name)': keeping $($first.Id) [$firstSet] (value '$($first.Value)'), skipping $($r.Id) [$curSet] (value '$($r.Value)')."
+                }
+                Write-Warning $warnMsg
+            }
+        }
+    }
+    return @($byKey.Values)
+}
+
+function Test-FirewallHighRiskRegistryRule {
+    param([Parameter(Mandatory)]$Rule)
+    $setLabel = if ($Rule.PSObject.Properties.Name -contains 'Set') { "$($Rule.Set)" } else { '' }
+    $path = if ($Rule.PSObject.Properties.Name -contains 'Path') { "$($Rule.Path)" } else { '' }
+    $name = if ($Rule.PSObject.Properties.Name -contains 'Name') { "$($Rule.Name)".Trim() } else { '' }
+    $val  = if ($Rule.PSObject.Properties.Name -contains 'Value') { "$($Rule.Value)".Trim() } else { '' }
+
+    if ($setLabel -ine 'Firewall' -and $path -notmatch '(?i)WindowsFirewall') { return $false }
+    if ($name -ieq 'EnableFirewall' -and $val -eq '1') { return $true }
+    if ($name -ieq 'DefaultInboundAction' -and $val -eq '1') { return $true }
+    if ($name -imatch '^AllowLocal(IPsec)?PolicyMerge$' -and $val -eq '0') { return $true }
+    return $false
+}
+
+function Test-RegistryRemoteLockoutSkip {
+    param(
+        [Parameter(Mandatory)]$Rule,
+        [string]$Mode = 'Audit',
+        [bool]$IsAlreadyCompliant = $false,
+        [scriptblock]$RemoteSessionCheck,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if ($Mode -ne 'Apply' -or $IsAlreadyCompliant) {
+        return [pscustomobject]@{ Skip = $false; Reason = '' }
+    }
+    if (-not (Test-FirewallHighRiskRegistryRule -Rule $Rule)) {
+        return [pscustomobject]@{ Skip = $false; Reason = '' }
+    }
+    $remoteActive = $true
+    try {
+        if ($null -ne $RemoteSessionCheck) {
+            $remoteActive = [bool](& $RemoteSessionCheck)
+        } elseif (Get-Command 'Test-RemoteSessionActive' -ErrorAction SilentlyContinue) {
+            $remoteActive = [bool](Test-RemoteSessionActive)
+        } else {
+            # Fail-safe when detection helper is unavailable
+            $remoteActive = $true
+        }
+    } catch {
+        # Fail-safe when unable to determine remote session state
+        $remoteActive = $true
+    }
+    if ($remoteActive) {
+        $reason = if ($Language -eq 'bg') {
+            'Пропуснато (защита срещу заключване): активна отдалечена сесия (RDP/WinRM) или не може да се провери безопасно.'
+        } else {
+            'Skipped (lockout protection): active remote session (RDP/WinRM) detected or cannot be determined safely.'
+        }
+        return [pscustomobject]@{ Skip = $true; Reason = $reason }
+    }
+    return [pscustomobject]@{ Skip = $false; Reason = '' }
+}
+
+function Test-RegistryPlanItemSetAndWanted {
+    param(
+        [Parameter(Mandatory)]$PlanItem,
+        [Parameter(Mandatory)][string]$ActualSet,
+        [Parameter(Mandatory)][string]$ActualWanted
+    )
+    $piSet = if ($PlanItem.PSObject.Properties.Name -contains 'Set' -and -not [string]::IsNullOrWhiteSpace("$($PlanItem.Set)")) {
+        "$($PlanItem.Set)".Trim()
+    } else { '' }
+    if ($piSet -and $piSet -ine $ActualSet) { return $false }
+    if ($ActualWanted -ine "$($PlanItem.Wanted)") { return $false }
+    return $true
+}
+
+if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests
+
+if ((-not $SettingsFile -or $SettingsFile.Count -eq 0) -and (-not $SettingsSets -or $SettingsSets.Count -eq 0) -and $Mode -ne 'Rollback') {
+    $errMsg = if ($Language -eq 'bg') { 'Необходим е -SettingsFile или -SettingsSets.' } else { 'Either -SettingsFile or -SettingsSets is required.' }
+    throw $errMsg
+}
 
 $msg = if ($Language -eq 'bg') {
     @{
@@ -81,7 +200,7 @@ $os = Get-CimInstance Win32_OperatingSystem
 if (-not $Quiet) {
     Write-Host ($msg.Header -f $os.Caption, $os.BuildNumber, $Mode) -ForegroundColor Cyan
 }
-if ($Mode -ne 'Audit' -and -not (Test-Admin)) { throw $msg.NeedAdmin }
+if ($Mode -ne 'Audit' -and -not $WhatIfPreference -and -not (Test-Admin)) { throw $msg.NeedAdmin }
 
 if ($Mode -eq 'Rollback') {
     if (-not $BackupFile) { throw $msg.NeedBackup }
@@ -105,10 +224,31 @@ if ($Mode -eq 'Rollback') {
     return
 }
 
-$rows = @($SettingsFile | ForEach-Object { Import-Csv $_ })
-if ($Severity) { $rows = @($rows | Where-Object { $Severity -contains $_.Severity }) }
-# same key listed twice (e.g. in STIG and custom file): first one wins, so the backup stays correct
-$rows = @($rows | Group-Object { "$($_.Path)|$($_.Name)".ToLower() } | ForEach-Object { $_.Group[0] })
+$rows = [System.Collections.Generic.List[object]]::new()
+if ($SettingsSets -and $SettingsSets.Count -gt 0) {
+    foreach ($setEntry in $SettingsSets) {
+        $setName = if ($setEntry.Set) { "$($setEntry.Set)" } else { 'OS' }
+        foreach ($f in @($setEntry.Files)) {
+            if (-not $f -or -not (Test-Path -LiteralPath $f)) { continue }
+            foreach ($csvRow in (Import-Csv -LiteralPath $f)) {
+                $csvRow | Add-Member -NotePropertyName 'Set' -NotePropertyValue $setName -Force
+                $rows.Add($csvRow)
+            }
+        }
+    }
+} else {
+    foreach ($f in @($SettingsFile)) {
+        if (-not $f -or -not (Test-Path -LiteralPath $f)) { continue }
+        $setName = Get-RegistrySetLabelFromPath -FilePath $f
+        foreach ($csvRow in (Import-Csv -LiteralPath $f)) {
+            $csvRow | Add-Member -NotePropertyName 'Set' -NotePropertyValue $setName -Force
+            $rows.Add($csvRow)
+        }
+    }
+}
+
+$mergedRows = Merge-RegistryRuleSet -InputRows @($rows) -Language $Language
+if ($Severity) { $mergedRows = @($mergedRows | Where-Object { $Severity -contains $_.Severity }) }
 
 $planById = @{}
 if ($PlanItems -and $PlanItems.Count -gt 0) {
@@ -117,7 +257,7 @@ if ($PlanItems -and $PlanItems.Count -gt 0) {
         $IncludeId = @($PlanItems | ForEach-Object { "$($_.Id)" })
     }
 }
-$rows = Select-FilteredHardeningRow -Rows $rows -IncludeId $IncludeId
+$rows = Select-FilteredHardeningRow -Rows $mergedRows -IncludeId $IncludeId
 
 $backup = @()
 $report = @()
@@ -126,21 +266,30 @@ $seenPlanIds = @{}
 $rpAttempted = $false
 if ($Mode -eq 'Apply') { $BackupFile = Join-Path $PSScriptRoot ('backup-{0:yyyyMMdd-HHmmss}.json' -f (Get-Date)) }
 foreach ($r in $rows) {
-    $want = if ($r.Type -eq 'DWord') { [int]$r.Value } else { $r.Value }
+    $asrInfo = Resolve-AsrRuleWantedValue -Rule $r -AsrMode $AsrMode -Language $Language
+    $effectiveValStr = $asrInfo.WantedValue
+    $want = if ($r.Type -eq 'DWord') { [int]$effectiveValStr } else { $effectiveValStr }
     $cur = Get-Current $r.Path $r.Name
     # the type must match too: the text "1" is not the DWord 1
     $kind = if ($null -ne $cur) { "$((Get-Item -LiteralPath "Registry::$($r.Path)").GetValueKind($r.Name))" } else { 'Absent' }
     $canon = ConvertTo-CanonicalRegistryValue -Value $cur -Kind $kind
-    $ok = ($null -ne $cur) -and ($kind -eq $r.Type) -and ("$cur" -eq "$want")
+    $isAsr = Test-IsAsrRegistryRule -Rule $r
+    $stricterAsr = $isAsr -and (Test-AsrStricterCompliant -CurrentValue $cur -WantedValue "$want" -CurrentKind $kind -ExpectedType $r.Type)
+    $ok = ($null -ne $cur) -and ($kind -eq $r.Type) -and (("$cur" -eq "$want") -or $stricterAsr)
     $shown = if ($null -ne $cur -and $kind -ne $r.Type) { $msg.WrongType -f $cur, $kind, $r.Type } else { $cur }
     $state = if ($ok) { 'OK' } else { 'DIFF' }
     $reason = ''
+    $setLabel = if ($r.PSObject.Properties.Name -contains 'Set' -and $r.Set) { "$($r.Set)" } else { 'OS' }
+
+    # Clone effective rule with resolved Value for RiskRules evaluation
+    $effectiveRule = $r.PSObject.Copy()
+    $effectiveRule.Value = "$want"
 
     $planBlocked = $false
     if ($Mode -eq 'Apply' -and $planById.ContainsKey("$($r.Id)")) {
         $seenPlanIds["$($r.Id)"] = $true
         $pi = $planById["$($r.Id)"]
-        if ("$want" -ine "$($pi.Wanted)") {
+        if (-not (Test-RegistryPlanItemSetAndWanted -PlanItem $pi -ActualSet $setLabel -ActualWanted "$want")) {
             $state = 'SKIPPED'
             $reason = $msg.RuleChanged
             Write-Warning ("{0}: {1}" -f $r.Id, $reason)
@@ -150,6 +299,16 @@ foreach ($r in $rows) {
             $planCurTxt = if ($null -eq $pi.ExpectedCurrent) { '<Absent>' } else { "$($pi.ExpectedCurrent)" }
             $liveCurTxt = if ($null -eq $canon.Value) { '<Absent>' } else { "$($canon.Value)" }
             $reason = $msg.CurrentDrift -f $planCurTxt, $liveCurTxt
+            Write-Warning ("{0}: {1}" -f $r.Id, $reason)
+            $planBlocked = $true
+        }
+    }
+
+    if (-not $ok -and -not $planBlocked -and $Mode -eq 'Apply') {
+        $lockout = Test-RegistryRemoteLockoutSkip -Rule $effectiveRule -Mode $Mode -Language $Language
+        if ($lockout.Skip) {
+            $state = 'SKIPPED'
+            $reason = $lockout.Reason
             Write-Warning ("{0}: {1}" -f $r.Id, $reason)
             $planBlocked = $true
         }
@@ -181,10 +340,12 @@ foreach ($r in $rows) {
         New-ItemProperty -LiteralPath $key -Name $r.Name -Value $want -PropertyType $r.Type -Force | Out-Null
         $state = 'APPLIED'
     }
-    $report += [pscustomobject]@{ Id = $r.Id; Sev = $r.Severity; State = $state; Current = $shown; Wanted = $want; Setting = $r.Name; Description = $r.Description }
+    $wantedDisplay = if ($asrInfo.Note) { "$want - $($asrInfo.Note)" } else { "$want" }
+    $report += [pscustomobject]@{ Set = $setLabel; Id = $r.Id; Sev = $r.Severity; State = $state; Current = $shown; Wanted = $wantedDisplay; Setting = $r.Name; Description = $r.Description }
     $structured += [pscustomobject]@{
         Engine              = 'Registry'
         Type                = 'Registry'
+        Set                 = $setLabel
         Id                  = $r.Id
         Severity            = $r.Severity
         State               = $state
@@ -193,8 +354,31 @@ foreach ($r in $rows) {
         CanonicalCurrent    = $canon.Value
         CanonicalKind       = $canon.Kind
         Wanted              = "$want"
+        AsrNote             = $asrInfo.Note
         Reason              = $reason
-        Rule                = $r
+        Rule                = $effectiveRule
+    }
+}
+
+# Report each inapplicable baseline as ONE summary row instead of hundreds of rows
+foreach ($ib in @($InapplicableBaselines)) {
+    if ($null -eq $ib) { continue }
+    $report += [pscustomobject]@{ Set = $ib.Name; Id = "BASELINE-$($ib.Name)"; Sev = '-'; State = 'NOT_APPLICABLE'; Current = ''; Wanted = ''; Setting = $ib.Name; Description = $ib.Reason }
+    $structured += [pscustomobject]@{
+        Engine              = 'Registry'
+        Type                = 'Registry'
+        Set                 = $ib.Name
+        Id                  = "BASELINE-$($ib.Name)"
+        Severity            = ''
+        State               = 'NOT_APPLICABLE'
+        Setting             = $ib.Name
+        DisplayCurrent      = ''
+        CanonicalCurrent    = $null
+        CanonicalKind       = 'Absent'
+        Wanted              = ''
+        AsrNote             = ''
+        Reason              = $ib.Reason
+        Rule                = $null
     }
 }
 
@@ -202,11 +386,13 @@ foreach ($r in $rows) {
 if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
     foreach ($pi in $PlanItems) {
         if (-not $seenPlanIds.ContainsKey("$($pi.Id)")) {
+            $piSet = if ($pi.PSObject.Properties.Name -contains 'Set' -and $pi.Set) { "$($pi.Set)" } else { 'OS' }
             Write-Warning ("{0}: {1}" -f $pi.Id, $msg.RuleChanged)
-            $report += [pscustomobject]@{ Id = $pi.Id; Sev = $pi.Severity; State = 'SKIPPED'; Current = ''; Wanted = $pi.Wanted; Setting = $pi.Setting; Description = $msg.RuleChanged }
+            $report += [pscustomobject]@{ Set = $piSet; Id = $pi.Id; Sev = $pi.Severity; State = 'SKIPPED'; Current = ''; Wanted = $pi.Wanted; Setting = $pi.Setting; Description = $msg.RuleChanged }
             $structured += [pscustomobject]@{
                 Engine           = 'Registry'
                 Type             = 'Registry'
+                Set              = $piSet
                 Id               = $pi.Id
                 Severity         = $pi.Severity
                 State            = 'SKIPPED'
@@ -215,6 +401,7 @@ if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
                 CanonicalCurrent = $null
                 CanonicalKind    = 'Absent'
                 Wanted           = "$($pi.Wanted)"
+                AsrNote          = ''
                 Reason           = $msg.RuleChanged
                 Rule             = $null
             }
@@ -224,18 +411,28 @@ if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
 
 function Get-StateColor([string]$State) {
     switch ($State) {
-        { $_ -in 'OK', 'ОК', 'APPLIED', 'ПРИЛОЖЕНО' } { 'Green' }
-        { $_ -in 'DIFF', 'РАЗЛИКА', 'SKIPPED', 'ПРОПУСНАТО' } { 'Yellow' }
-        { $_ -in 'FAILED', 'НЕУСПЕШНО' }              { 'Red' }
-        default                                       { 'White' }
+        { $_ -in 'OK', 'ОК', 'APPLIED', 'ПРИЛОЖЕНО' }           { 'Green' }
+        { $_ -in 'DIFF', 'РАЗЛИКА', 'SKIPPED', 'ПРОПУСНАТО' }   { 'Yellow' }
+        { $_ -in 'FAILED', 'НЕУСПЕШНО' }                        { 'Red' }
+        { $_ -in 'NOT_APPLICABLE', 'НЕПРИЛОЖИМО' }              { 'DarkGray' }
+        default                                                 { 'White' }
     }
 }
 
 if (-not $Quiet) {
     $tableLines = ($report | ForEach-Object {
         if ($Language -eq 'bg') {
-            $st = switch ($_.State) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } 'SKIPPED' { 'ПРОПУСНАТО' } default { $_.State } }
+            $st = switch ($_.State) {
+                'OK'             { 'ОК' }
+                'DIFF'           { 'РАЗЛИКА' }
+                'APPLIED'        { 'ПРИЛОЖЕНО' }
+                'FAILED'         { 'НЕУСПЕШНО' }
+                'SKIPPED'        { 'ПРОПУСНАТО' }
+                'NOT_APPLICABLE' { 'НЕПРИЛОЖИМО' }
+                default          { $_.State }
+            }
             [pscustomobject]@{
+                'Набор'     = $_.Set
                 'ID'        = $_.Id
                 'Крит.'     = $_.Sev
                 'Статус'    = $st
@@ -260,7 +457,7 @@ if (-not $Quiet) {
         if ($stateCol -ge 0 -and $line.Length -ge ($stateCol + $stateLen)) {
             $cell = $line.Substring($stateCol, $stateLen)
             $trimmed = $cell.Trim()
-            if ($trimmed -in 'OK', 'ОК', 'DIFF', 'РАЗЛИКА', 'APPLIED', 'ПРИЛОЖЕНО', 'FAILED', 'НЕУСПЕШНО', 'SKIPPED', 'ПРОПУСНАТО') {
+            if ($trimmed -in 'OK', 'ОК', 'DIFF', 'РАЗЛИКА', 'APPLIED', 'ПРИЛОЖЕНО', 'FAILED', 'НЕУСПЕШНО', 'SKIPPED', 'ПРОПУСНАТО', 'NOT_APPLICABLE', 'НЕПРИЛОЖИМО') {
                 Write-Host $line.Substring(0, $stateCol) -NoNewline
                 Write-Host $cell -NoNewline -ForegroundColor (Get-StateColor $trimmed)
                 Write-Host $line.Substring($stateCol + $stateLen)
@@ -274,7 +471,15 @@ if (-not $Quiet) {
     for ($i = 0; $i -lt $groups.Count; $i++) {
         $g = $groups[$i]
         $lbl = if ($Language -eq 'bg') {
-            switch ($g.Name) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } 'SKIPPED' { 'ПРОПУСНАТО' } default { $g.Name } }
+            switch ($g.Name) {
+                'OK'             { 'ОК' }
+                'DIFF'           { 'РАЗЛИКА' }
+                'APPLIED'        { 'ПРИЛОЖЕНО' }
+                'FAILED'         { 'НЕУСПЕШНО' }
+                'SKIPPED'        { 'ПРОПУСНАТО' }
+                'NOT_APPLICABLE' { 'НЕПРИЛОЖИМО' }
+                default          { $g.Name }
+            }
         } else { $g.Name }
         Write-Host "${lbl}: $($g.Count)" -NoNewline -ForegroundColor (Get-StateColor $g.Name)
         if ($i -lt $groups.Count - 1) { Write-Host ' | ' -NoNewline -ForegroundColor Gray }

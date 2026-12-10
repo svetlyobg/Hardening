@@ -4,7 +4,9 @@ Same engine as Windows 11 (`..\Common\Invoke-RegistryHardening.ps1`).
 
 ```powershell
 .\Run-Hardening.ps1                                           # Audit only
-.\Run-Hardening.ps1 -Profile Recommended                      # Basic | Recommended | Maximum
+.\Run-Hardening.ps1 -Baseline Firewall,Defender               # OS STIG + Firewall & Defender baselines (or Auto / None)
+.\Run-Hardening.ps1 -Profile Recommended                      # Basic | Recommended (Firewall+Defender, ASR Audit) | Maximum (ASR Block)
+.\Run-Hardening.ps1 -Profile Recommended -Review -NoPrompt    # Unified diff + Risk table across OS + baselines + modular
 .\Run-Hardening.ps1 -Language bg                              # Bulgarian console output (default: en)
 .\Run-Hardening.ps1 -Mode Apply -Severity CAT1,CAT2 -WhatIf   # preview
 .\Run-Hardening.ps1 -Mode Apply -Severity CAT1,CAT2           # as Administrator
@@ -32,3 +34,7 @@ Elevated PowerShell required, even for Audit. `policy-settings.csv` has 72 rules
 - Other Domain Controller specifics (LDAP server signing, Kerberos policy) are in the needs-review lists.
 - Works on Server 2022 for the shared rules, but its STIG has different V-IDs; generate its own CSV with the converter.
 - Test on a non-production server first.
+
+## Overlay Baselines (`-Baseline`) / Наслагващи се набори
+- Use `-Baseline Firewall,Defender` (or `Auto` / `None`) to include OS-independent STIG sets from `..\Baselines\`. On Servers where Defender is absent or in passive mode, `Defender` reports a single `NOT_APPLICABLE` row (and is re-checked during `-ApplyPlan`). Explicit `-Baseline` overrides `-Profile` (`Basic` = `Firewall`, `Recommended` = `Firewall,Defender` with ASR `Audit`, `Maximum` = `Firewall,Defender` with ASR `Block`). Stricter current ASR states are never downgraded (`Block(1) > Warn(6) > Audit(2) > Off(0)`). When the `Defender` baseline is active, overlapping modular ASR rows (`MOD-ASR-*`) are skipped in `-Review`/`-ApplyPlan`. High-risk Firewall rules (`EnableFirewall=1`, `DefaultInboundAction=1`, `*LocalPolicyMerge=0`) are skipped during `Apply` when an active RDP/WinRM session is detected. `-ApplyPlan -WhatIf` without Administrator is allowed only for Registry-only plans.
+- Използвайте `-Baseline Firewall,Defender` (или `Auto` / `None`) за включване на общите STIG набори от `..\Baselines\`. На сървъри без Defender или в пасивен режим `Defender` се отчита с един ред `НЕПРИЛОЖИМО` (и се проверява отново при `-ApplyPlan`). Изричен `-Baseline` има предимство пред `-Profile`. По-строгото текущо ASR състояние никога не се понижава (`Block(1) > Warn(6) > Audit(2) > Off(0)`). При активен набор `Defender` припокриващите се модулни ASR редове (`MOD-ASR-*`) се пропускат в `-Review`/`-ApplyPlan`. High-risk правилата на Firewall (`EnableFirewall=1`, `DefaultInboundAction=1`, `*LocalPolicyMerge=0`) се пропускат при `Apply` при активна RDP/WinRM сесия. `-ApplyPlan -WhatIf` без администратор е позволен само за планове с единствено регистрови елементи.

@@ -12,6 +12,7 @@ BeforeDiscovery {
     $policyCsvCases = @()
     $modularCsvCases = @()
     $osFolderCases = @()
+    $baselineCases = @()
 
     foreach ($dir in $osDirs) {
         $osName = Split-Path -Leaf $dir
@@ -29,6 +30,24 @@ BeforeDiscovery {
             } elseif ($file.Name -eq 'modular-settings.csv') {
                 $modularCsvCases += $entry
             } else {
+                $registryCsvCases += $entry
+            }
+        }
+    }
+
+    $baselinesRoot = Join-Path $repoRoot 'Microsoft\Baselines'
+    if (Test-Path -LiteralPath $baselinesRoot) {
+        foreach ($bDir in (Get-ChildItem -LiteralPath $baselinesRoot -Directory | Sort-Object Name)) {
+            $bName = $bDir.Name
+            $baselineCases += @{ BaselineName = $bName; Dir = $bDir.FullName; RepoRoot = $repoRoot }
+            foreach ($file in (Get-ChildItem -LiteralPath $bDir.FullName -Filter '*-settings.csv' | Sort-Object Name)) {
+                $entry = @{
+                    Label  = "Baselines/$bName/$($file.Name)"
+                    OsName = "Baseline-$bName"
+                    Path   = $file.FullName
+                    Name   = $file.Name
+                }
+                $allCsvCases += $entry
                 $registryCsvCases += $entry
             }
         }
@@ -211,6 +230,54 @@ Describe 'Settings CSV validation' {
                 @($script:rows | Where-Object { $_.Target -eq 'Spooler' }) | Should -BeNullOrEmpty
             } elseif ($OsName -eq 'Windows Server 2025') {
                 @($script:rows | Where-Object { $_.Target -eq 'Fax' }) | Should -BeNullOrEmpty
+            }
+        }
+    }
+
+    Context 'Baseline manifest and cross-folder Id uniqueness (<BaselineName>)' -ForEach $baselineCases {
+        It 'has a valid baseline.psd1 with required keys and an existing StigFile in files/' {
+            $manifestPath = Join-Path $Dir 'baseline.psd1'
+            Test-Path -LiteralPath $manifestPath | Should -BeTrue
+            $meta = Import-PowerShellDataFile -LiteralPath $manifestPath
+            $meta.Name | Should -Be $BaselineName
+            $meta.DisplayName | Should -Not -BeNullOrEmpty
+            $meta.DisplayName.en | Should -Not -BeNullOrEmpty
+            $meta.DisplayName.bg | Should -Not -BeNullOrEmpty
+            $meta.StigFile | Should -Not -BeNullOrEmpty
+            $meta.Detect | Should -Not -BeNullOrEmpty
+
+            $stigZipPath = Join-Path (Join-Path $RepoRoot 'files') $meta.StigFile
+            Test-Path -LiteralPath $stigZipPath | Should -BeTrue
+        }
+
+        It 'has unique Id values within the baseline and no Id collisions with OS folders or other baselines' {
+            $bRows = @(Get-ChildItem -LiteralPath $Dir -Filter '*-settings.csv' | ForEach-Object {
+                $fn = $_.Name
+                Import-Csv -LiteralPath $_.FullName | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Source = "$BaselineName/$fn" } }
+            })
+            $withinDups = @($bRows | Group-Object Id | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
+            $withinDups | Should -BeNullOrEmpty
+
+            $bIdSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($r in $bRows) { [void]$bIdSet.Add($r.Id) }
+
+            foreach ($osDir in @(
+                (Join-Path $RepoRoot 'Microsoft\Windows 11'),
+                (Join-Path $RepoRoot 'Microsoft\Windows Server 2025')
+            )) {
+                $osName = Split-Path -Leaf $osDir
+                $collisions = @(Get-ChildItem -LiteralPath $osDir -Filter '*-settings.csv' | ForEach-Object {
+                    Import-Csv -LiteralPath $_.FullName | Where-Object { $bIdSet.Contains($_.Id) } | ForEach-Object { "$($_.Id) ($osName)" }
+                })
+                $collisions | Should -BeNullOrEmpty
+            }
+
+            $baselinesRoot = Join-Path $RepoRoot 'Microsoft\Baselines'
+            foreach ($otherDir in (Get-ChildItem -LiteralPath $baselinesRoot -Directory | Where-Object { $_.Name -ne $BaselineName })) {
+                $otherCollisions = @(Get-ChildItem -LiteralPath $otherDir.FullName -Filter '*-settings.csv' | ForEach-Object {
+                    Import-Csv -LiteralPath $_.FullName | Where-Object { $bIdSet.Contains($_.Id) } | ForEach-Object { "$($_.Id) ($($otherDir.Name))" }
+                })
+                $otherCollisions | Should -BeNullOrEmpty
             }
         }
     }
