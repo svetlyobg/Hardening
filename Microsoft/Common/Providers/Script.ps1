@@ -2,13 +2,15 @@
 .SYNOPSIS
   Audit-only modular provider for custom read-only PowerShell checks.
   SupportsApply = $false (no Set / Restore, ever).
+  OptInOnly = $true because it executes PowerShell expressions from the CSV even in Audit mode.
+  SECURITY: Script checks MUST be read-only and the rules CSV MUST come from a trusted source.
 #>
 
 function Get-ScriptProviderInfo {
     @{
         Name          = 'Script'
         SupportsApply = $false
-        OptInOnly     = $false
+        OptInOnly     = $true
     }
 }
 

@@ -31,6 +31,18 @@ function Test-LocalAccountSelfLockout {
     return $false
 }
 
+function Test-LastEnabledLocalAdmin {
+    param(
+        $Current,
+        [object[]]$EnabledAdminSids
+    )
+    if ($null -eq $Current -or -not $Current.Exists -or -not $Current.SID) { return $false }
+    $admins = @($EnabledAdminSids | Where-Object { $_ } | Select-Object -Unique)
+    if ($admins.Count -eq 0) { return $false }
+    $isMember = @($admins | Where-Object { "$_" -ieq "$($Current.SID)" }).Count -gt 0
+    return ($isMember -and $admins.Count -le 1)
+}
+
 function Test-LocalAccountCompliant {
     param(
         [Parameter(Mandatory)]$Rule,
@@ -68,6 +80,30 @@ function Test-LocalAccountCompliant {
 }
 
 # ---------- system access ----------
+function Get-EnabledLocalAdminSid {
+    param($FallbackTarget)
+    try {
+        $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)
+        $enabledSids = @()
+        foreach ($m in $members) {
+            if ($m.PrincipalSource -eq 'Local' -and $m.ObjectClass -eq 'User') {
+                $u = Get-LocalUser -SID $m.SID -ErrorAction SilentlyContinue
+                if ($u -and $u.Enabled) {
+                    $enabledSids += "$($m.SID.Value)"
+                }
+            } elseif ($m.SID) {
+                # Domain/Entra admin user or group counts as another enabled administrator
+                $enabledSids += "$($m.SID.Value)"
+            }
+        }
+        return $enabledSids
+    } catch {
+        # Fail-safe: if Administrators group enumeration fails (e.g. orphaned SID), treat target as last admin
+        if ($FallbackTarget -and $FallbackTarget.SID) { return @("$($FallbackTarget.SID)") }
+        return @()
+    }
+}
+
 function Get-LocalAccountState {
     param([Parameter(Mandatory)]$Rule)
     if (-not (Get-Command 'Get-LocalUser' -ErrorAction SilentlyContinue)) {
@@ -164,6 +200,24 @@ function Set-LocalAccountState {
     }
 
     $want = "$($Rule.Value)".Trim()
+    $isLockoutRiskOp = (($prop -ieq 'Enabled' -and $want -ieq 'False') -or ($prop -ieq 'Name'))
+    if ($isLockoutRiskOp) {
+        $enabledAdminSids = if ($Context -and $Context.PSObject.Properties.Name -contains 'EnabledAdminSids') {
+            @($Context.EnabledAdminSids)
+        } else {
+            @(Get-EnabledLocalAdminSid -FallbackTarget $Current)
+        }
+        if (Test-LastEnabledLocalAdmin -Current $Current -EnabledAdminSids $enabledAdminSids) {
+            $reason = if ($lang -eq 'bg') {
+                "Пропуснато за безопасност: акаунтът '$($Current.Name)' е последният активен член на локалната група Administrators — никога не се деактивира или преименува."
+            } else {
+                "Skipped for safety: account '$($Current.Name)' is the last enabled member of the local Administrators group - never disabling or renaming it."
+            }
+            Write-Warning $reason
+            return @{ Skipped = $true; Reason = $reason }
+        }
+    }
+
     switch ($prop) {
         'Enabled' {
             if ($want -ieq 'False' -and $PSCmdlet.ShouldProcess($Current.Name, 'Disable-LocalUser')) {

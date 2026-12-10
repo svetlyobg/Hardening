@@ -11,7 +11,17 @@ function Get-ServiceProviderInfo {
     }
 }
 
-# ---------- pure helper (unit-testable) ----------
+# ---------- pure helpers (unit-testable) ----------
+function ConvertTo-NormalizedServiceStartType {
+    param([string]$StartType)
+    if ([string]::IsNullOrWhiteSpace($StartType)) { return $StartType }
+    switch ($StartType.Trim()) {
+        'AutomaticDelayedStart' { 'Automatic' }
+        'Auto'                  { 'Automatic' }
+        default                 { $StartType.Trim() }
+    }
+}
+
 function Test-ServiceCompliant {
     param(
         [Parameter(Mandatory)]$Rule,
@@ -28,13 +38,14 @@ function Test-ServiceCompliant {
         return $false
     }
 
+    $curStart = ConvertTo-NormalizedServiceStartType "$($Current.StartType)"
     switch ($prop) {
-        'StartType' { return ("$($Current.StartType)" -eq $wanted) }
+        'StartType' { return ($curStart -eq (ConvertTo-NormalizedServiceStartType $wanted)) }
         'Status'    { return ("$($Current.Status)" -eq $wanted) }
         'State' {
             $parts = $wanted -split ':'
             if ($parts.Count -ne 2) { throw "Invalid Service State value '$wanted' (expected 'StartType:Status')" }
-            return ("$($Current.StartType)" -eq $parts[0] -and "$($Current.Status)" -eq $parts[1])
+            return ($curStart -eq (ConvertTo-NormalizedServiceStartType $parts[0]) -and "$($Current.Status)" -eq $parts[1])
         }
         default { throw "Unknown Service property '$prop'" }
     }
@@ -73,6 +84,7 @@ function ConvertTo-ServiceBackupEntry {
         [Parameter(Mandatory)]$Rule,
         $Current
     )
+    $normStart = if ($Current -and $Current.StartType) { ConvertTo-NormalizedServiceStartType "$($Current.StartType)" } else { $null }
     [ordered]@{
         Provider      = 'Service'
         Id            = $Rule.Id
@@ -80,7 +92,7 @@ function ConvertTo-ServiceBackupEntry {
         Property      = if ($Rule.Property) { $Rule.Property } else { 'StartType' }
         PreviousState = [ordered]@{
             Exists    = if ($Current) { [bool]$Current.Exists } else { $false }
-            StartType = if ($Current) { $Current.StartType } else { $null }
+            StartType = $normStart
             Status    = if ($Current) { $Current.Status } else { $null }
         }
         AppliedValue  = $Rule.Value
@@ -108,9 +120,13 @@ function Set-ServiceState {
         default     { throw "Unknown Service property '$prop'" }
     }
 
-    if ($wantStart -and "$($Current.StartType)" -ne $wantStart) {
-        if ($PSCmdlet.ShouldProcess($Rule.Target, "Set-Service StartupType=$wantStart")) {
-            Set-Service -Name $Rule.Target -StartupType $wantStart
+    if ($wantStart) {
+        $wantStartNorm = ConvertTo-NormalizedServiceStartType $wantStart
+        $curStartNorm = ConvertTo-NormalizedServiceStartType "$($Current.StartType)"
+        if ($curStartNorm -ne $wantStartNorm) {
+            if ($PSCmdlet.ShouldProcess($Rule.Target, "Set-Service StartupType=$wantStartNorm")) {
+                Set-Service -Name $Rule.Target -StartupType $wantStartNorm
+            }
         }
     }
     if ($wantStatus -and "$($Current.Status)" -ne $wantStatus) {
@@ -128,8 +144,11 @@ function Restore-ServiceState {
     param([Parameter(Mandatory)]$Entry)
     $prev = $Entry.PreviousState
     if (-not $prev.Exists) { return }
-    if ($prev.StartType -and $PSCmdlet.ShouldProcess($Entry.Target, "Restore StartupType=$($prev.StartType)")) {
-        Set-Service -Name $Entry.Target -StartupType $prev.StartType
+    if ($prev.StartType) {
+        $restoreStart = ConvertTo-NormalizedServiceStartType "$($prev.StartType)"
+        if ($PSCmdlet.ShouldProcess($Entry.Target, "Restore StartupType=$restoreStart")) {
+            Set-Service -Name $Entry.Target -StartupType $restoreStart
+        }
     }
     if ($prev.Status -eq 'Running' -and $PSCmdlet.ShouldProcess($Entry.Target, 'Restore Start-Service')) {
         Start-Service -Name $Entry.Target

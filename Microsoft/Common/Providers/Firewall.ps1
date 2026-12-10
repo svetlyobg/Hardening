@@ -33,6 +33,43 @@ function Test-FirewallCompliant {
     }
 }
 
+function Test-FirewallGpoOverride {
+    param(
+        [Parameter(Mandatory)]$Rule,
+        $Current
+    )
+    if ($null -eq $Current -or -not $Current.Exists) { return $false }
+    if ($Current.PSObject.Properties.Name -notcontains 'LocalValue') { return $false }
+    if ($null -eq $Current.LocalValue -or "$($Current.LocalValue)" -eq '' -or "$($Current.LocalValue)" -ieq 'NotConfigured') {
+        return $false
+    }
+    if (Test-FirewallCompliant -Rule $Rule -Current $Current) { return $false }
+    $localAsCurrent = [pscustomobject]@{ Exists = $true; Value = $Current.LocalValue }
+    return (Test-FirewallCompliant -Rule $Rule -Current $localAsCurrent)
+}
+
+function Test-ActiveRdpFromQueryOutput {
+    param([string[]]$Lines)
+    foreach ($line in @($Lines)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        # Skip the listening socket row ('rdp-tcp ... Listen'); match active/connected RDP sessions ('rdp-tcp#<id>')
+        if ($line -match '(?i)rdp-tcp#\d+') { return $true }
+        if ($line -match '(?i)\brdp-\S+' -and $line -match '(?i)\b(Active|Актив)') { return $true }
+    }
+    return $false
+}
+
+function Test-ActiveWinRmConnection {
+    param([object[]]$Connections)
+    foreach ($conn in @($Connections)) {
+        if ($null -eq $conn) { continue }
+        if ([int]$conn.LocalPort -in 5985, 5986 -and "$($conn.State)" -ieq 'Established') {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Test-FirewallRemoteAccessRisk {
     param(
         [Parameter(Mandatory)]$Rule,
@@ -53,25 +90,72 @@ function Test-FirewallRemoteAccessRisk {
 
 # ---------- system access ----------
 function Test-RemoteSessionActive {
+    # 1. Current PowerShell session is RDP or WinRM
     if ($env:SESSIONNAME -like 'RDP-*') { return $true }
     if ($Host.Name -eq 'ServerRemoteHost') { return $true }
     if ($env:CLIENTNAME) { return $true }
+
+    # 2. Other active RDP sessions on the host (qwinsta / Win32_LogonSession LogonType 10)
+    $rdpChecked = $false
+    if (Get-Command 'qwinsta.exe' -ErrorAction SilentlyContinue) {
+        try {
+            $qwLines = & qwinsta.exe 2>$null
+            $rdpChecked = $true
+            if (Test-ActiveRdpFromQueryOutput -Lines $qwLines) { return $true }
+        } catch {
+            $rdpChecked = $false
+        }
+    }
+    try {
+        $rdpLogons = @(Get-CimInstance -ClassName Win32_LogonSession -Filter 'LogonType = 10' -ErrorAction Stop)
+        $rdpChecked = $true
+        if ($rdpLogons.Count -gt 0) { return $true }
+    } catch {
+        # If neither RDP check succeeded, err on the side of safety ("when in doubt, skip and warn")
+        if (-not $rdpChecked) { return $true }
+    }
+
+    # 3. Active WinRM listener with established connections (ports 5985 / 5986)
+    try {
+        $winrmSvc = Get-Service -Name 'WinRM' -ErrorAction SilentlyContinue
+        if ($winrmSvc -and $winrmSvc.Status -eq 'Running') {
+            if (Get-Command 'Get-NetTCPConnection' -ErrorAction SilentlyContinue) {
+                $conns = @(Get-NetTCPConnection -LocalPort 5985, 5986 -State Established -ErrorAction SilentlyContinue)
+                if (Test-ActiveWinRmConnection -Connections $conns) { return $true }
+            } else {
+                # WinRM is running and we cannot inspect TCP connections -> err on the side of safety
+                return $true
+            }
+        }
+    } catch {
+        return $true
+    }
+
     return $false
 }
 
 function Get-FirewallState {
     param([Parameter(Mandatory)]$Rule)
-    $profileObj = Get-NetFirewallProfile -Name $Rule.Target -ErrorAction SilentlyContinue
-    if ($null -eq $profileObj) {
-        return [pscustomobject]@{ Exists = $false; Value = $null }
-    }
     $prop = "$($Rule.Property)".Trim()
-    if ($profileObj.PSObject.Properties.Name -notcontains $prop) {
-        return [pscustomobject]@{ Exists = $false; Value = $null }
+    $activeObj = $null
+    try {
+        $activeObj = Get-NetFirewallProfile -Name $Rule.Target -PolicyStore ActiveStore -ErrorAction Stop
+    } catch {
+        $activeObj = $null
     }
+    $localObj = Get-NetFirewallProfile -Name $Rule.Target -ErrorAction SilentlyContinue
+    $sourceObj = if ($null -ne $activeObj) { $activeObj } else { $localObj }
+
+    if ($null -eq $sourceObj -or $sourceObj.PSObject.Properties.Name -notcontains $prop) {
+        return [pscustomobject]@{ Exists = $false; Value = $null; LocalValue = $null }
+    }
+
+    $activeVal = "$($sourceObj.$prop)"
+    $localVal = if ($null -ne $localObj -and $localObj.PSObject.Properties.Name -contains $prop) { "$($localObj.$prop)" } else { $null }
     [pscustomobject]@{
-        Exists = $true
-        Value  = "$($profileObj.$prop)"
+        Exists     = $true
+        Value      = $activeVal
+        LocalValue = $localVal
     }
 }
 
@@ -80,14 +164,16 @@ function ConvertTo-FirewallBackupEntry {
         [Parameter(Mandatory)]$Rule,
         $Current
     )
+    $localVal = if ($Current -and $Current.PSObject.Properties.Name -contains 'LocalValue') { $Current.LocalValue } elseif ($Current) { $Current.Value } else { $null }
     [ordered]@{
         Provider      = 'Firewall'
         Id            = $Rule.Id
         Target        = $Rule.Target
         Property      = $Rule.Property
         PreviousState = [ordered]@{
-            Exists = if ($Current) { [bool]$Current.Exists } else { $false }
-            Value  = if ($Current) { $Current.Value } else { $null }
+            Exists     = if ($Current) { [bool]$Current.Exists } else { $false }
+            Value      = if ($Current) { $Current.Value } else { $null }
+            LocalValue = $localVal
         }
         AppliedValue  = $Rule.Value
     }
@@ -132,9 +218,14 @@ function Restore-FirewallState {
     [CmdletBinding(SupportsShouldProcess)]
     param([Parameter(Mandatory)]$Entry)
     $prev = $Entry.PreviousState
-    if (-not $prev.Exists -or $null -eq $prev.Value) { return }
+    $restoreVal = if ($prev.PSObject.Properties.Name -contains 'LocalValue' -and $null -ne $prev.LocalValue -and "$($prev.LocalValue)" -ne '') {
+        $prev.LocalValue
+    } else {
+        $prev.Value
+    }
+    if (-not $prev.Exists -or $null -eq $restoreVal) { return }
     $prop = "$($Entry.Property)".Trim()
-    $val = $prev.Value
+    $val = $restoreVal
     if ($val -match '^\d+$') { $val = [int]$val }
 
     $splat = @{ Name = $Entry.Target; $prop = $val }

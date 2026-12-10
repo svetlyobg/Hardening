@@ -100,6 +100,30 @@ function Test-RuleApplicability {
     return $false
 }
 
+function Get-JoinCompatibilityWarning {
+    param(
+        [Parameter(Mandatory)]$Environment,
+        [string]$Mode = 'Audit',
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $warnings = @()
+    if ($Environment.JoinType -eq 'HybridJoined') {
+        $warnings += if ($Language -eq 'bg') {
+            "Машината е Hybrid joined (AD + Entra ID): възможен е конфликт между домейнови GPO и Intune политики."
+        } else {
+            "Machine is Hybrid joined (AD + Entra ID): Group Policy (GPO) and Intune policies may conflict."
+        }
+    }
+    if ($Environment.IsDomainMember -and $Mode -eq 'Apply') {
+        $warnings += if ($Language -eq 'bg') {
+            "Машината е член на домейн ($($Environment.RoleName)): локалните промени могат да бъдат презаписани от домейновите Group Policies при gpupdate."
+        } else {
+            "Machine is a domain member ($($Environment.RoleName)): local changes may be overwritten by Domain Group Policies on gpupdate."
+        }
+    }
+    return $warnings
+}
+
 # ---------- system detection ----------
 function Get-HardeningEnvironment {
     $os = Get-CimInstance Win32_OperatingSystem
@@ -243,19 +267,7 @@ function Test-HardeningCompatibility {
         }
     }
 
-    if ($envInfo.JoinType -eq 'HybridJoined') {
-        $warnings += if ($Language -eq 'bg') {
-            "Машината е Hybrid joined (AD + Entra ID): възможен е конфликт между домейнови GPO и Intune политики."
-        } else {
-            "Machine is Hybrid joined (AD + Entra ID): Group Policy (GPO) and Intune policies may conflict."
-        }
-    } elseif ($envInfo.IsDomainMember -and $Mode -eq 'Apply') {
-        $warnings += if ($Language -eq 'bg') {
-            "Машината е член на домейн ($($envInfo.RoleName)): локалните промени могат да бъдат презаписани от домейновите Group Policies при gpupdate."
-        } else {
-            "Machine is a domain member ($($envInfo.RoleName)): local changes may be overwritten by Domain Group Policies on gpupdate."
-        }
-    }
+    $warnings += Get-JoinCompatibilityWarning -Environment $envInfo -Mode $Mode -Language $Language
 
     foreach ($w in $warnings) { Write-Warning $w }
     [pscustomobject]@{ Environment = $envInfo; Supported = $supported; Warnings = $warnings }

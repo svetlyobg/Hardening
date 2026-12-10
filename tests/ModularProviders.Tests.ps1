@@ -23,20 +23,24 @@ Describe 'Modular hardening engine & providers' {
             Get-Command 'Restore-ScriptState' -ErrorAction SilentlyContinue        | Should -BeNullOrEmpty
         }
 
-        It 'marks LocalAccount as OptInOnly and excludes it by default' {
+        It 'marks LocalAccount and Script as OptInOnly and excludes them by default' {
             $script:Providers['LocalAccount'].OptInOnly | Should -BeTrue
+            $script:Providers['Script'].OptInOnly       | Should -BeTrue
             $defaultTypes = Resolve-ActiveRuleType -Providers $script:Providers -RequestedTypes @() -PresetProfile ''
             $defaultTypes | Should -Not -Contain 'LocalAccount'
+            $defaultTypes | Should -Not -Contain 'Script'
             $defaultTypes | Should -Contain 'Service'
             $defaultTypes | Should -Contain 'Firewall'
         }
 
-        It 'includes LocalAccount when explicitly requested or with Profile Maximum' {
-            $explicit = Resolve-ActiveRuleType -Providers $script:Providers -RequestedTypes @('LocalAccount') -PresetProfile ''
-            $explicit | Should -Be @('LocalAccount')
+        It 'includes opt-in providers when explicitly requested or with Profile Maximum' {
+            $explicit = Resolve-ActiveRuleType -Providers $script:Providers -RequestedTypes @('LocalAccount', 'Script') -PresetProfile ''
+            $explicit | Should -Contain 'LocalAccount'
+            $explicit | Should -Contain 'Script'
 
             $max = Resolve-ActiveRuleType -Providers $script:Providers -RequestedTypes @() -PresetProfile 'Maximum'
             $max | Should -Contain 'LocalAccount'
+            $max | Should -Contain 'Script'
         }
 
         It 'throws on unknown RuleType' {
@@ -60,14 +64,17 @@ Describe 'Modular hardening engine & providers' {
             Test-ServiceCompliant -Rule ([pscustomobject]@{ Property = 'StartType'; Value = 'Automatic' }) -Current $absent | Should -BeFalse
         }
 
-        It 'creates a structured backup entry' {
+        It 'creates a structured backup entry and normalizes AutomaticDelayedStart' {
             $rule = [pscustomobject]@{ Id = 'SVC-1'; Target = 'Spooler'; Property = 'StartType'; Value = 'Disabled' }
-            $cur = [pscustomobject]@{ Exists = $true; StartType = 'Automatic'; Status = 'Running' }
+            $cur = [pscustomobject]@{ Exists = $true; StartType = 'AutomaticDelayedStart'; Status = 'Running' }
             $entry = ConvertTo-ServiceBackupEntry -Rule $rule -Current $cur
             $entry.Provider                | Should -Be 'Service'
             $entry.Target                  | Should -Be 'Spooler'
             $entry.PreviousState.StartType | Should -Be 'Automatic'
             $entry.PreviousState.Status    | Should -Be 'Running'
+            ConvertTo-NormalizedServiceStartType 'AutomaticDelayedStart' | Should -Be 'Automatic'
+            ConvertTo-NormalizedServiceStartType 'Manual'                | Should -Be 'Manual'
+            Test-ServiceCompliant -Rule ([pscustomobject]@{ Property = 'StartType'; Value = 'Automatic' }) -Current $cur | Should -BeTrue
         }
     }
 
@@ -78,6 +85,13 @@ Describe 'Modular hardening engine & providers' {
             Test-FeatureCompliant -Rule ([pscustomobject]@{ Value = 'Disabled' }) -Current ([pscustomobject]@{ Exists = $false; State = $null }) | Should -BeTrue
             Test-FeatureCompliant -Rule ([pscustomobject]@{ Value = 'Disabled' }) -Current ([pscustomobject]@{ Exists = $true; State = 'Enabled' }) | Should -BeFalse
             Test-FeatureCompliant -Rule ([pscustomobject]@{ Value = 'Enabled' })  -Current ([pscustomobject]@{ Exists = $true; State = 'Installed' }) | Should -BeTrue
+        }
+
+        It 'detects EnablePending, DisablePending, and RestartNeeded as pending reboot' {
+            Test-FeaturePendingReboot -Rule ([pscustomobject]@{ Value = 'Disabled' }) -Current ([pscustomobject]@{ Exists = $true; State = 'DisablePending' }) | Should -BeTrue
+            Test-FeaturePendingReboot -Rule ([pscustomobject]@{ Value = 'Enabled' })  -Current ([pscustomobject]@{ Exists = $true; State = 'EnablePending' })  | Should -BeTrue
+            Test-FeaturePendingReboot -Rule ([pscustomobject]@{ Value = 'Disabled' }) -Current ([pscustomobject]@{ Exists = $true; State = 'Disabled'; RestartNeeded = $true }) | Should -BeTrue
+            Test-FeaturePendingReboot -Rule ([pscustomobject]@{ Value = 'Disabled' }) -Current ([pscustomobject]@{ Exists = $true; State = 'Enabled'; RestartNeeded = $false }) | Should -BeFalse
         }
 
         It 'creates a structured backup entry' {
@@ -104,6 +118,41 @@ Describe 'Modular hardening engine & providers' {
             Test-FirewallRemoteAccessRisk -Rule ([pscustomobject]@{ Property = 'Enabled'; Value = 'True' }) -RemoteAccessInUse $true -Current ([pscustomobject]@{ Value = 'False' }) | Should -BeTrue
             Test-FirewallRemoteAccessRisk -Rule ([pscustomobject]@{ Property = 'LogBlocked'; Value = 'True' }) -RemoteAccessInUse $true -Current ([pscustomobject]@{ Value = 'False' }) | Should -BeFalse
             Test-FirewallRemoteAccessRisk -Rule ([pscustomobject]@{ Property = 'DefaultInboundAction'; Value = 'Block' }) -RemoteAccessInUse $false -Current $null | Should -BeFalse
+        }
+
+        It 'detects GPO override when local store matches wanted value but ActiveStore differs' {
+            $rule = [pscustomobject]@{ Target = 'Public'; Property = 'DefaultInboundAction'; Op = 'eq'; Value = 'Block' }
+            Test-FirewallGpoOverride -Rule $rule -Current ([pscustomobject]@{ Exists = $true; Value = 'Allow'; LocalValue = 'Block' }) | Should -BeTrue
+            Test-FirewallGpoOverride -Rule $rule -Current ([pscustomobject]@{ Exists = $true; Value = 'Block'; LocalValue = 'Block' }) | Should -BeFalse
+            Test-FirewallGpoOverride -Rule $rule -Current ([pscustomobject]@{ Exists = $true; Value = 'Allow'; LocalValue = 'NotConfigured' }) | Should -BeFalse
+        }
+
+        It 'detects active RDP sessions from qwinsta output while ignoring the rdp-tcp listener' {
+            $listenerOnly = @(
+                ' SESSIONNAME       USERNAME                 ID  STATE   TYPE        DEVICE'
+                ' console           Svet                      1  Active'
+                ' rdp-tcp                                 65536  Listen'
+            )
+            $activeRdp = @(
+                ' SESSIONNAME       USERNAME                 ID  STATE   TYPE        DEVICE'
+                ' rdp-tcp#0         Admin                     2  Active'
+            )
+            Test-ActiveRdpFromQueryOutput -Lines $listenerOnly | Should -BeFalse
+            Test-ActiveRdpFromQueryOutput -Lines $activeRdp    | Should -BeTrue
+        }
+
+        It 'detects established WinRM TCP connections on ports 5985 and 5986' {
+            Test-ActiveWinRmConnection -Connections @([pscustomobject]@{ LocalPort = 5985; State = 'Listen' })      | Should -BeFalse
+            Test-ActiveWinRmConnection -Connections @([pscustomobject]@{ LocalPort = 5985; State = 'Established' }) | Should -BeTrue
+            Test-ActiveWinRmConnection -Connections @([pscustomobject]@{ LocalPort = 5986; State = 'Established' }) | Should -BeTrue
+            Test-ActiveWinRmConnection -Connections @([pscustomobject]@{ LocalPort = 443;  State = 'Established' }) | Should -BeFalse
+        }
+
+        It 'preserves both effective Value and LocalValue in Firewall backup entries' {
+            $rule = [pscustomobject]@{ Id = 'FW-1'; Target = 'Public'; Property = 'DefaultInboundAction'; Value = 'Block' }
+            $entry = ConvertTo-FirewallBackupEntry -Rule $rule -Current ([pscustomobject]@{ Exists = $true; Value = 'Block'; LocalValue = 'NotConfigured' })
+            $entry.PreviousState.Value      | Should -Be 'Block'
+            $entry.PreviousState.LocalValue | Should -Be 'NotConfigured'
         }
     }
 
@@ -165,6 +214,13 @@ Describe 'Modular hardening engine & providers' {
             Test-LocalAccountSelfLockout -Current $target -CurrentUserName 'PC\Other' -CurrentUserSid 'S-1-5-21-100-1001' | Should -BeTrue
             Test-LocalAccountSelfLockout -Current $target -CurrentUserName 'PC\Other' -CurrentUserSid 'S-1-5-21-100-9999' | Should -BeFalse
         }
+
+        It 'blocks disabling or renaming the last enabled local administrator' {
+            $admin = [pscustomobject]@{ Exists = $true; Name = 'Administrator'; SID = 'S-1-5-21-100-500'; Enabled = $true }
+            Test-LastEnabledLocalAdmin -Current $admin -EnabledAdminSids @('S-1-5-21-100-500') | Should -BeTrue
+            Test-LastEnabledLocalAdmin -Current $admin -EnabledAdminSids @('S-1-5-21-100-500', 'S-1-5-21-100-1001') | Should -BeFalse
+            Test-LastEnabledLocalAdmin -Current $admin -EnabledAdminSids @('S-1-5-21-100-1001') | Should -BeFalse
+        }
     }
 
     Context 'Script provider (pure helper, audit-only)' {
@@ -175,6 +231,65 @@ Describe 'Modular hardening engine & providers' {
             Test-ScriptCompliant -Rule ([pscustomobject]@{ Op = 'ge'; Value = '2' }) -Current ([pscustomobject]@{ Output = '3' }) | Should -BeTrue
             Test-ScriptCompliant -Rule ([pscustomobject]@{ Op = 'le'; Value = '5' }) -Current ([pscustomobject]@{ Output = '6' }) | Should -BeFalse
             Test-ScriptCompliant -Rule ([pscustomobject]@{ Op = 'eq'; Value = 'OK' }) -Current ([pscustomobject]@{ Output = $null }) | Should -BeFalse
+        }
+    }
+
+    Context 'Engine helpers (elevation detection & rollback verification)' {
+        It 'identifies elevation exceptions cleanly' {
+            Test-ElevationException -Exception ([System.UnauthorizedAccessException]::new('Access denied')) | Should -BeTrue
+            Test-ElevationException -Exception ([System.Exception]::new('The requested operation requires elevation.')) | Should -BeTrue
+            Test-ElevationException -Exception ([System.ArgumentException]::new('Invalid argument')) | Should -BeFalse
+        }
+
+        It 'formats NeedsAdmin current values as empty string' {
+            Format-ModularCurrentValue -ProviderName 'SecurityState' -Current ([pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $true }) | Should -Be ''
+        }
+
+        It 'verifies rollback restoration across providers' {
+            $svcEntry = [pscustomobject]@{
+                Provider      = 'Service'
+                Target        = 'Spooler'
+                Property      = 'StartType'
+                PreviousState = [pscustomobject]@{ Exists = $true; StartType = 'AutomaticDelayedStart'; Status = 'Running' }
+            }
+            Test-RollbackEntryRestored -Entry $svcEntry -Current ([pscustomobject]@{ Exists = $true; StartType = 'Automatic'; Status = 'Running' }) | Should -BeTrue
+            Test-RollbackEntryRestored -Entry $svcEntry -Current ([pscustomobject]@{ Exists = $true; StartType = 'Disabled'; Status = 'Stopped' })  | Should -BeFalse
+
+            $fwEntry = [pscustomobject]@{
+                Provider      = 'Firewall'
+                Target        = 'Public'
+                Property      = 'DefaultInboundAction'
+                PreviousState = [pscustomobject]@{ Exists = $true; Value = 'Block'; LocalValue = 'NotConfigured' }
+            }
+            Test-RollbackEntryRestored -Entry $fwEntry -Current ([pscustomobject]@{ Exists = $true; Value = 'Block'; LocalValue = 'NotConfigured' }) | Should -BeTrue
+            Test-RollbackEntryRestored -Entry $fwEntry -Current ([pscustomobject]@{ Exists = $true; Value = 'Block'; LocalValue = 'Block' })         | Should -BeFalse
+
+            $featEntry = [pscustomobject]@{
+                Provider      = 'Feature'
+                Target        = 'SMB1Protocol'
+                Property      = 'State'
+                PreviousState = [pscustomobject]@{ Exists = $true; State = 'Enabled'; Source = 'OptionalFeature' }
+            }
+            Test-RollbackEntryRestored -Entry $featEntry -Current ([pscustomobject]@{ Exists = $true; State = 'EnablePending' }) | Should -BeTrue
+            Test-RollbackEntryRestored -Entry $featEntry -Current ([pscustomobject]@{ Exists = $true; State = 'Disabled' })      | Should -BeFalse
+
+            $asrEntry = [pscustomobject]@{
+                Provider      = 'Defender'
+                Target        = 'ASR'
+                Property      = 'BE9BA2D9-53EA-4CDC-84E5-9B1EEEE46550'
+                PreviousState = [pscustomobject]@{ Exists = $false; Action = 'Disabled' }
+            }
+            Test-RollbackEntryRestored -Entry $asrEntry -Current ([pscustomobject]@{ Exists = $false; Action = 'Disabled' }) | Should -BeTrue
+            Test-RollbackEntryRestored -Entry $asrEntry -Current ([pscustomobject]@{ Exists = $true; Action = 'Audit' })     | Should -BeFalse
+
+            $acctEntry = [pscustomobject]@{
+                Provider      = 'LocalAccount'
+                Target        = 'BuiltInGuest'
+                Property      = 'Enabled'
+                PreviousState = [pscustomobject]@{ Exists = $true; Name = 'Guest'; Enabled = $false }
+            }
+            Test-RollbackEntryRestored -Entry $acctEntry -Current ([pscustomobject]@{ Exists = $true; Name = 'Guest'; Enabled = $false }) | Should -BeTrue
+            Test-RollbackEntryRestored -Entry $acctEntry -Current ([pscustomobject]@{ Exists = $true; Name = 'Guest'; Enabled = $true })  | Should -BeFalse
         }
     }
 }

@@ -40,33 +40,56 @@ function Get-SecurityStateState {
     switch ("$($Rule.Target)".Trim()) {
         'BitLocker' {
             if (-not (Get-Command 'Get-BitLockerVolume' -ErrorAction SilentlyContinue)) {
-                return [pscustomobject]@{ Available = $false; Value = $null }
+                return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false }
             }
             $mount = if ($Rule.Property) { "$($Rule.Property)".Trim() } else { $env:SystemDrive }
-            $vol = Get-BitLockerVolume -MountPoint $mount -ErrorAction SilentlyContinue
-            if ($null -eq $vol) { return [pscustomobject]@{ Available = $false; Value = $null } }
-            return [pscustomobject]@{ Available = $true; Value = "$($vol.ProtectionStatus)" }
+            try {
+                $vol = Get-BitLockerVolume -MountPoint $mount -ErrorAction Stop
+                if ($null -eq $vol) { return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false } }
+                return [pscustomobject]@{ Available = $true; Value = "$($vol.ProtectionStatus)"; NeedsAdmin = $false }
+            } catch {
+                $ex = $_.Exception
+                if ($ex -is [System.UnauthorizedAccessException] -or $ex.Message -match '(?i)Access denied|Access is denied|elevation|Privilege') {
+                    return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $true }
+                }
+                return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false }
+            }
         }
         'SecureBoot' {
             if (-not (Get-Command 'Confirm-SecureBootUEFI' -ErrorAction SilentlyContinue)) {
-                return [pscustomobject]@{ Available = $false; Value = $null }
+                return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false }
             }
             try {
                 $sb = Confirm-SecureBootUEFI
-                return [pscustomobject]@{ Available = $true; Value = "$sb" }
+                return [pscustomobject]@{ Available = $true; Value = "$sb"; NeedsAdmin = $false }
+            } catch [System.UnauthorizedAccessException] {
+                return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $true }
+            } catch [System.PlatformNotSupportedException] {
+                return [pscustomobject]@{ Available = $false; Value = 'Unsupported'; NeedsAdmin = $false }
             } catch {
-                return [pscustomobject]@{ Available = $false; Value = 'Unsupported' }
+                if ($_.Exception.Message -match '(?i)Access is denied|Unauthorized|elevation|Privilege') {
+                    return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $true }
+                }
+                return [pscustomobject]@{ Available = $false; Value = 'Unsupported'; NeedsAdmin = $false }
             }
         }
         'TPM' {
             if (-not (Get-Command 'Get-Tpm' -ErrorAction SilentlyContinue)) {
-                return [pscustomobject]@{ Available = $false; Value = $null }
+                return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false }
             }
-            $tpm = Get-Tpm -ErrorAction SilentlyContinue
-            if ($null -eq $tpm) { return [pscustomobject]@{ Available = $false; Value = $null } }
-            $prop = if ($Rule.Property) { "$($Rule.Property)".Trim() } else { 'TpmReady' }
-            $val = if ($tpm.PSObject.Properties.Name -contains $prop) { "$($tpm.$prop)" } else { $null }
-            return [pscustomobject]@{ Available = ($null -ne $val); Value = $val }
+            try {
+                $tpm = Get-Tpm -ErrorAction Stop
+                if ($null -eq $tpm) { return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false } }
+                $prop = if ($Rule.Property) { "$($Rule.Property)".Trim() } else { 'TpmReady' }
+                $val = if ($tpm.PSObject.Properties.Name -contains $prop) { "$($tpm.$prop)" } else { $null }
+                return [pscustomobject]@{ Available = ($null -ne $val); Value = $val; NeedsAdmin = $false }
+            } catch {
+                $ex = $_.Exception
+                if ($ex -is [System.UnauthorizedAccessException] -or $ex.Message -match '(?i)Access denied|Access is denied|elevation|Privilege') {
+                    return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $true }
+                }
+                return [pscustomobject]@{ Available = $false; Value = $null; NeedsAdmin = $false }
+            }
         }
         'VBS' {
             $dg = Get-CimInstance -ClassName Win32_DeviceGuard -Namespace root\Microsoft\Windows\DeviceGuard -ErrorAction SilentlyContinue

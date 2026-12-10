@@ -1,4 +1,4 @@
-#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+﻿#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 BeforeAll {
     $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -119,6 +119,36 @@ Describe 'Get-SystemEnvironment pure helpers' {
             Test-RuleApplicability -Rule ([pscustomobject]@{ AppliesTo = 'Server+ADDS' }) -Environment $script:serverIisEnv | Should -BeFalse
             Test-RuleApplicability -Rule ([pscustomobject]@{ AppliesTo = 'DC,IIS' }) -Environment $script:serverIisEnv | Should -BeTrue
             Test-RuleApplicability -Rule ([pscustomobject]@{ AppliesTo = 'DC,Entra' }) -Environment $script:serverIisEnv | Should -BeFalse
+        }
+    }
+
+    Context 'Get-JoinCompatibilityWarning' {
+        It 'returns both Hybrid and Domain-member warnings when HybridJoined + DomainMember + Apply' {
+            $hybridMember = [pscustomobject]@{
+                JoinType       = 'HybridJoined'
+                IsDomainMember = $true
+                RoleName       = 'Domain Member (Workstation)'
+            }
+            $warningsEn = @(Get-JoinCompatibilityWarning -Environment $hybridMember -Mode 'Apply' -Language 'en')
+            $warningsEn.Count | Should -Be 2
+            ($warningsEn -join ' ') | Should -Match 'Hybrid joined'
+            ($warningsEn -join ' ') | Should -Match 'domain member'
+
+            $warningsBg = @(Get-JoinCompatibilityWarning -Environment $hybridMember -Mode 'Apply' -Language 'bg')
+            $warningsBg.Count | Should -Be 2
+            ($warningsBg -join ' ') | Should -Match 'Hybrid joined'
+            ($warningsBg -join ' ') | Should -Match 'член на домейн'
+        }
+
+        It 'returns only the Hybrid warning in Audit mode' {
+            $hybridMember = [pscustomobject]@{
+                JoinType       = 'HybridJoined'
+                IsDomainMember = $true
+                RoleName       = 'Domain Member (Workstation)'
+            }
+            $warnings = @(Get-JoinCompatibilityWarning -Environment $hybridMember -Mode 'Audit' -Language 'en')
+            $warnings.Count | Should -Be 1
+            $warnings[0] | Should -Match 'Hybrid joined'
         }
     }
 }

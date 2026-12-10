@@ -10,7 +10,7 @@
   Audit (default, read-only) | Apply | Rollback (requires -BackupDir)
 .PARAMETER RuleType
   Filter by provider name (e.g. Service, Feature, Firewall, Defender, SecurityState, LocalAccount, Script).
-  Providers with OptInOnly = $true (such as LocalAccount) are excluded by default unless
+  Providers with OptInOnly = $true (LocalAccount and Script) are excluded by default unless
   explicitly requested via -RuleType or -Profile Maximum.
 .PARAMETER HardeningProfile
   Alias: -Profile. Preset filter: Basic (CAT1), Recommended (CAT1,CAT2), Maximum (all + opt-in providers).
@@ -79,12 +79,99 @@ function Resolve-ActiveRuleType {
     return @($Providers.Keys | Where-Object { -not $Providers[$_].OptInOnly })
 }
 
+function Test-ElevationException {
+    param($Exception)
+    if ($null -eq $Exception) { return $false }
+    if ($Exception -is [System.UnauthorizedAccessException]) { return $true }
+    if ($Exception -is [System.Runtime.InteropServices.COMException] -and $Exception.Message -match '(?i)elevation|0x800702E4|740') {
+        return $true
+    }
+    if ($Exception.Message -match '(?i)requires elevation|Access is denied|Access denied|Unauthorized|Privilege') {
+        return $true
+    }
+    return $false
+}
+
+function Test-RollbackEntryRestored {
+    param(
+        [Parameter(Mandatory)]$Entry,
+        $Current
+    )
+    $prev = $Entry.PreviousState
+    if ($null -eq $prev) { return $true }
+    if ($null -eq $Current) { return $false }
+
+    switch ("$($Entry.Provider)") {
+        'Service' {
+            if (-not $prev.Exists) { return (-not [bool]$Current.Exists) }
+            if (-not $Current.Exists) { return $false }
+            if ($prev.StartType) {
+                $wantStart = ConvertTo-NormalizedServiceStartType "$($prev.StartType)"
+                $curStart = ConvertTo-NormalizedServiceStartType "$($Current.StartType)"
+                if ($curStart -ine $wantStart) { return $false }
+            }
+            if ($prev.Status -in 'Running', 'Stopped' -and "$($Current.Status)" -ine "$($prev.Status)") {
+                return $false
+            }
+            return $true
+        }
+        'Feature' {
+            if (-not $prev.Exists) { return (-not [bool]$Current.Exists) }
+            if (-not $Current.Exists) { return $false }
+            $wasEnabled = ("$($prev.State)" -in 'Enabled', 'Installed')
+            $curState = "$($Current.State)".Trim()
+            if ($wasEnabled) {
+                return ($curState -in 'Enabled', 'Installed', 'EnablePending')
+            }
+            return ($curState -in 'Disabled', 'DisabledWithPayloadRemoved', 'Available', 'Removed', 'DisablePending')
+        }
+        'Firewall' {
+            if (-not $prev.Exists) { return $true }
+            if (-not $Current.Exists) { return $false }
+            $hasPrevLocal = ($prev.PSObject.Properties.Name -contains 'LocalValue' -and $null -ne $prev.LocalValue -and "$($prev.LocalValue)" -ne '')
+            $hasCurLocal = ($Current.PSObject.Properties.Name -contains 'LocalValue' -and $null -ne $Current.LocalValue -and "$($Current.LocalValue)" -ne '')
+            if ($hasPrevLocal -and $hasCurLocal) {
+                return ("$($Current.LocalValue)" -ieq "$($prev.LocalValue)")
+            }
+            return ("$($Current.Value)" -ieq "$($prev.Value)")
+        }
+        'Defender' {
+            if ("$($Entry.Target)" -ieq 'ASR') {
+                if (-not $prev.Exists) {
+                    return ((-not $Current.Exists) -or (ConvertTo-AsrActionName $Current.Action) -ieq 'Disabled')
+                }
+                return ((ConvertTo-AsrActionName $Current.Action) -ieq (ConvertTo-AsrActionName $prev.Action))
+            }
+            if (-not $prev.Exists -or $null -eq $prev.Value) { return $true }
+            return ($Current.Exists -and "$($Current.Value)" -ieq "$($prev.Value)")
+        }
+        'LocalAccount' {
+            if (-not $prev.Exists) { return $true }
+            if (-not $Current.Exists) { return $false }
+            switch ("$($Entry.Property)".Trim()) {
+                'Enabled' { return ([bool]$Current.Enabled -eq [bool]$prev.Enabled) }
+                'Name'    { return ("$($Current.Name)" -ieq "$($prev.Name)") }
+                default   { return $true }
+            }
+        }
+        default {
+            if ($prev.PSObject.Properties.Name -contains 'Value' -and $Current.PSObject.Properties.Name -contains 'Value') {
+                return ("$($Current.Value)" -ieq "$($prev.Value)")
+            }
+            return $true
+        }
+    }
+}
+
 function Format-ModularCurrentValue {
     param(
         [string]$ProviderName,
         $Current
     )
     if ($null -eq $Current) { return '' }
+    if ($Current.PSObject.Properties.Name -contains 'NeedsAdmin' -and [bool]$Current.NeedsAdmin) {
+        return ''
+    }
     switch ($ProviderName) {
         'Service' {
             if (-not $Current.Exists) { return 'NotInstalled' }
@@ -133,9 +220,10 @@ $msg = if ($Language -eq 'bg') {
         BackupCreated   = 'Архивен файл: {0}  (връщане с -Mode Rollback -BackupDir ...)'
         BackupSaved     = 'Архивът е запазен: {0}  (връщане с -Mode Rollback -BackupDir ...)'
         RollbackDone    = 'Възстановяването (Rollback) завърши успешно ({0} елемента).'
-        RollbackPartial = "Възстановяването (Rollback) е НЕПЪЛНО:`n - {0}"
+        RollbackPartial = "Rollback е НЕПЪЛЕН:`n - {0}"
         NotAppliedWarn  = '{0} настройки не бяха приложени — вижте редовете с НЕУСПЕШНО.'
         AuditOnlyNote   = 'Само за одит'
+        GpoOverride     = 'Локалната стойност е променена, но е презаписана от GPO (ефективна: {0})'
     }
 } else {
     @{
@@ -152,6 +240,7 @@ $msg = if ($Language -eq 'bg') {
         RollbackPartial = "Rollback INCOMPLETE:`n - {0}"
         NotAppliedWarn  = '{0} setting(s) were not applied - see the FAILED rows.'
         AuditOnlyNote   = 'Audit-only'
+        GpoOverride     = 'Local value updated, but overridden by GPO (effective: {0})'
     }
 }
 
@@ -192,6 +281,21 @@ if ($Mode -eq 'Rollback') {
         try {
             & $restoreCmd -Entry $entry -WhatIf:$WhatIfPreference
             if (-not $WhatIfPreference) {
+                $getCmd = "Get-${provName}State"
+                if (Get-Command $getCmd -ErrorAction SilentlyContinue) {
+                    $verifyRule = [pscustomobject]@{
+                        Id       = $entry.Id
+                        Target   = $entry.Target
+                        Property = $entry.Property
+                        Value    = $entry.AppliedValue
+                    }
+                    $curAfter = & $getCmd -Rule $verifyRule
+                    if (-not (Test-RollbackEntryRestored -Entry $entry -Current $curAfter)) {
+                        $curText = Format-ModularCurrentValue -ProviderName $provName -Current $curAfter
+                        $failed += "$($entry.Id) ($provName/$($entry.Target)): verification mismatch (current=$curText)"
+                        continue
+                    }
+                }
                 $restored++
             }
         } catch {
@@ -241,88 +345,123 @@ if ($Mode -eq 'Apply') {
     $manifestPath = Join-Path $manifestDir 'manifest.json'
 }
 
+$isElevated = Test-Admin
 $report = @()
 foreach ($r in $rows) {
     $provName = $r.Type
     $provInfo = $script:Providers[$provName]
     $settingLabel = if ($r.Property) { "$($r.Target).$($r.Property)" } else { "$($r.Target)" }
+    $cur = $null
+    $state = 'DIFF'
+    $reason = ''
 
-    if (-not (Test-RuleApplicability -Rule $r -Environment $envInfo)) {
-        $report += [pscustomobject]@{
-            Type    = $provName
-            Id      = $r.Id
-            Sev     = $r.Severity
-            State   = 'NOT_APPLICABLE'
-            Setting = $settingLabel
-            Current = ''
-            Wanted  = $r.Value
+    try {
+        if (-not (Test-RuleApplicability -Rule $r -Environment $envInfo)) {
+            $report += [pscustomobject]@{
+                Type    = $provName
+                Id      = $r.Id
+                Sev     = $r.Severity
+                State   = 'NOT_APPLICABLE'
+                Setting = $settingLabel
+                Current = ''
+                Wanted  = $r.Value
+                Reason  = ''
+            }
+            continue
         }
-        continue
-    }
 
-    $getCmd = "Get-${provName}State"
-    $testCmd = "Test-${provName}Compliant"
-    $cur = & $getCmd -Rule $r
-    $ok = & $testCmd -Rule $r -Current $cur
-    $state = if ($ok) { 'OK' } else { 'DIFF' }
+        $getCmd = "Get-${provName}State"
+        $testCmd = "Test-${provName}Compliant"
+        $cur = & $getCmd -Rule $r
 
-    if (-not $ok -and $Mode -eq 'Apply' -and $provInfo.SupportsApply) {
-        if (-not $rpAttempted -and -not $SkipRestorePoint) {
-            $rpAttempted = $true
-            if ($PSCmdlet.ShouldProcess('Windows System Restore', $msg.RpAction)) {
-                try {
-                    $rpDesc = 'Hardening Modular Apply {0:yyyy-MM-dd HH:mm}' -f (Get-Date)
-                    $rpRes = Invoke-CimMethod -Namespace 'root\default' -ClassName 'SystemRestore' -MethodName 'CreateRestorePoint' -Arguments @{
-                        Description      = $rpDesc
-                        RestorePointType = [uint32]0
-                        EventType        = [uint32]100
-                    } -ErrorAction Stop
-                    if ($rpRes.ReturnValue -eq 0) {
-                        Write-Host ($msg.RpCreated -f $rpDesc) -ForegroundColor Green
-                    } else {
-                        Write-Warning ($msg.RpFailed -f ("code {0}" -f $rpRes.ReturnValue))
+        if ($cur -and $cur.PSObject.Properties.Name -contains 'NeedsAdmin' -and [bool]$cur.NeedsAdmin) {
+            $state = 'NEEDS_ADMIN'
+        } elseif ($provName -eq 'Feature' -and (Test-FeaturePendingReboot -Rule $r -Current $cur)) {
+            $state = 'PENDING_REBOOT'
+        } else {
+            $ok = & $testCmd -Rule $r -Current $cur
+            $state = if ($ok) { 'OK' } else { 'DIFF' }
+
+            if (-not $ok -and $Mode -eq 'Apply' -and $provInfo.SupportsApply) {
+                if (-not $rpAttempted -and -not $SkipRestorePoint) {
+                    $rpAttempted = $true
+                    if ($PSCmdlet.ShouldProcess('Windows System Restore', $msg.RpAction)) {
+                        try {
+                            $rpDesc = 'Hardening Modular Apply {0:yyyy-MM-dd HH:mm}' -f (Get-Date)
+                            $rpRes = Invoke-CimMethod -Namespace 'root\default' -ClassName 'SystemRestore' -MethodName 'CreateRestorePoint' -Arguments @{
+                                Description      = $rpDesc
+                                RestorePointType = [uint32]0
+                                EventType        = [uint32]100
+                            } -ErrorAction Stop
+                            if ($rpRes.ReturnValue -eq 0) {
+                                Write-Host ($msg.RpCreated -f $rpDesc) -ForegroundColor Green
+                            } else {
+                                Write-Warning ($msg.RpFailed -f ("code {0}" -f $rpRes.ReturnValue))
+                            }
+                        } catch {
+                            Write-Warning ($msg.RpFailed -f $_.Exception.Message)
+                        }
                     }
-                } catch {
-                    Write-Warning ($msg.RpFailed -f $_.Exception.Message)
+                }
+
+                $backupCmd = "ConvertTo-${provName}BackupEntry"
+                $setCmd = "Set-${provName}State"
+                $entry = & $backupCmd -Rule $r -Current $cur
+
+                if (-not $WhatIfPreference) {
+                    if (-not (Test-Path -LiteralPath $manifestDir)) {
+                        New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
+                    }
+                    $backupEntries.Add($entry)
+                    Save-ManifestAtomic -ManifestPath $manifestPath -ManifestObject ([ordered]@{
+                        CreatedAt   = (Get-Date).ToString('o')
+                        Environment = $envInfo
+                        Entries     = @($backupEntries)
+                    })
+                    if ($backupEntries.Count -eq 1) {
+                        Write-Host ($msg.BackupCreated -f $manifestPath) -ForegroundColor Yellow
+                    }
+                }
+
+                $setResult = & $setCmd -Rule $r -Current $cur -Context $ctx -WhatIf:$WhatIfPreference
+                if ($setResult -and $setResult.Skipped) {
+                    if (-not $WhatIfPreference -and $backupEntries.Count -gt 0) {
+                        $backupEntries.RemoveAt($backupEntries.Count - 1)
+                        Save-ManifestAtomic -ManifestPath $manifestPath -ManifestObject ([ordered]@{
+                            CreatedAt   = (Get-Date).ToString('o')
+                            Environment = $envInfo
+                            Entries     = @($backupEntries)
+                        })
+                    }
+                    $state = 'SKIPPED'
+                    if ($setResult.Reason) { $reason = "$($setResult.Reason)" }
+                } elseif (-not $WhatIfPreference) {
+                    $curAfter = & $getCmd -Rule $r
+                    $okAfter = & $testCmd -Rule $r -Current $curAfter
+                    $cur = $curAfter
+                    $restartNeeded = ($setResult -and $setResult.ContainsKey('RestartNeeded') -and [bool]$setResult.RestartNeeded)
+                    if ($provName -eq 'Feature' -and ($restartNeeded -or (Test-FeaturePendingReboot -Rule $r -Current $curAfter))) {
+                        $state = 'PENDING_REBOOT'
+                    } elseif ($okAfter) {
+                        $state = 'APPLIED'
+                    } elseif ($provName -eq 'Firewall' -and (Test-FirewallGpoOverride -Rule $r -Current $curAfter)) {
+                        $state = 'FAILED'
+                        $reason = $msg.GpoOverride -f "$($curAfter.Value)"
+                        Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
+                    } else {
+                        $state = 'FAILED'
+                    }
                 }
             }
         }
-
-        $backupCmd = "ConvertTo-${provName}BackupEntry"
-        $setCmd = "Set-${provName}State"
-        $entry = & $backupCmd -Rule $r -Current $cur
-
-        if (-not $WhatIfPreference) {
-            if (-not (Test-Path -LiteralPath $manifestDir)) {
-                New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
-            }
-            $backupEntries.Add($entry)
-            Save-ManifestAtomic -ManifestPath $manifestPath -ManifestObject ([ordered]@{
-                CreatedAt   = (Get-Date).ToString('o')
-                Environment = $envInfo
-                Entries     = @($backupEntries)
-            })
-            if ($backupEntries.Count -eq 1) {
-                Write-Host ($msg.BackupCreated -f $manifestPath) -ForegroundColor Yellow
-            }
-        }
-
-        $setResult = & $setCmd -Rule $r -Current $cur -Context $ctx -WhatIf:$WhatIfPreference
-        if ($setResult -and $setResult.Skipped) {
-            if (-not $WhatIfPreference -and $backupEntries.Count -gt 0) {
-                $backupEntries.RemoveAt($backupEntries.Count - 1)
-                Save-ManifestAtomic -ManifestPath $manifestPath -ManifestObject ([ordered]@{
-                    CreatedAt   = (Get-Date).ToString('o')
-                    Environment = $envInfo
-                    Entries     = @($backupEntries)
-                })
-            }
-            $state = 'SKIPPED'
-        } elseif (-not $WhatIfPreference) {
-            $curAfter = & $getCmd -Rule $r
-            $okAfter = & $testCmd -Rule $r -Current $curAfter
-            $cur = $curAfter
-            $state = if ($okAfter) { 'APPLIED' } else { 'FAILED' }
+    } catch {
+        if ($Mode -eq 'Audit' -and -not $isElevated -and (Test-ElevationException -Exception $_.Exception)) {
+            $state = 'NEEDS_ADMIN'
+            $reason = ''
+        } else {
+            $state = 'FAILED'
+            $reason = $_.Exception.Message
+            Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
         }
     }
 
@@ -334,44 +473,67 @@ foreach ($r in $rows) {
         Setting = $settingLabel
         Current = (Format-ModularCurrentValue -ProviderName $provName -Current $cur)
         Wanted  = if (-not $provInfo.SupportsApply -and $Mode -eq 'Apply') { "$($r.Value) ($($msg.AuditOnlyNote))" } else { "$($r.Value)" }
+        Reason  = $reason
     }
 }
 
 # ---------- bilingual traffic-light table ----------
 $stateLabels = if ($Language -eq 'bg') {
-    @{ OK = 'ОК'; DIFF = 'РАЗЛИКА'; APPLIED = 'ПРИЛОЖЕНО'; FAILED = 'НЕУСПЕШНО'; NOT_APPLICABLE = 'НЕПРИЛОЖИМО'; SKIPPED = 'ПРОПУСНАТО' }
+    @{
+        OK             = 'ОК'
+        DIFF           = 'РАЗЛИКА'
+        APPLIED        = 'ПРИЛОЖЕНО'
+        FAILED         = 'НЕУСПЕШНО'
+        NOT_APPLICABLE = 'НЕПРИЛОЖИМО'
+        SKIPPED        = 'ПРОПУСНАТО'
+        NEEDS_ADMIN    = 'НУЖНИ_ПРАВА'
+        PENDING_REBOOT = 'ИЗИСКВА_РЕСТАРТ'
+    }
 } else {
-    @{ OK = 'OK'; DIFF = 'DIFF'; APPLIED = 'APPLIED'; FAILED = 'FAILED'; NOT_APPLICABLE = 'NOT_APPLICABLE'; SKIPPED = 'SKIPPED' }
+    @{
+        OK             = 'OK'
+        DIFF           = 'DIFF'
+        APPLIED        = 'APPLIED'
+        FAILED         = 'FAILED'
+        NOT_APPLICABLE = 'NOT_APPLICABLE'
+        SKIPPED        = 'SKIPPED'
+        NEEDS_ADMIN    = 'NEEDS_ADMIN'
+        PENDING_REBOOT = 'PENDING_REBOOT'
+    }
 }
 $typeLabels = if ($Language -eq 'bg') {
     @{ Service = 'Услуга'; Feature = 'Компонент'; Firewall = 'Стена'; Defender = 'Defender'; SecurityState = 'Сигурност'; LocalAccount = 'Акаунт'; Script = 'Скрипт' }
 } else {
     @{ Service = 'Service'; Feature = 'Feature'; Firewall = 'Firewall'; Defender = 'Defender'; SecurityState = 'SecurityState'; LocalAccount = 'LocalAccount'; Script = 'Script' }
 }
+$hasReason = @($report | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Reason) }).Count -gt 0
 $headers = if ($Language -eq 'bg') {
-    @('Тип', 'ID', 'Ниво', 'Статус', 'Настройка', 'Текуща', 'Желана')
+    @('Тип', 'ID', 'Ниво', 'Статус', 'Настройка', 'Текуща', 'Желана', 'Причина')
 } else {
-    @('Type', 'Id', 'Sev', 'State', 'Setting', 'Current', 'Wanted')
+    @('Type', 'Id', 'Sev', 'State', 'Setting', 'Current', 'Wanted', 'Reason')
 }
 $stateColorMap = @{
     OK             = 'Green'
     APPLIED        = 'Green'
     DIFF           = 'Yellow'
     SKIPPED        = 'Yellow'
+    PENDING_REBOOT = 'Yellow'
     FAILED         = 'Red'
     NOT_APPLICABLE = 'DarkGray'
+    NEEDS_ADMIN    = 'DarkGray'
 }
 
 $displayRows = @(foreach ($row in $report) {
     [pscustomobject]@{
-        Type    = if ($typeLabels.ContainsKey($row.Type)) { $typeLabels[$row.Type] } else { $row.Type }
-        Id      = "$($row.Id)"
-        Sev     = "$($row.Sev)"
-        State   = if ($stateLabels.ContainsKey($row.State)) { $stateLabels[$row.State] } else { $row.State }
+        Type     = if ($typeLabels.ContainsKey($row.Type)) { $typeLabels[$row.Type] } else { $row.Type }
+        Id       = "$($row.Id)"
+        Sev      = "$($row.Sev)"
+        State    = if ($stateLabels.ContainsKey($row.State)) { $stateLabels[$row.State] } else { $row.State }
         RawState = $row.State
-        Setting = "$($row.Setting)"
-        Current = "$($row.Current)"
-        Wanted  = "$($row.Wanted)"
+        Setting  = "$($row.Setting)"
+        Current  = "$($row.Current)"
+        Wanted   = "$($row.Wanted)"
+        Reason   = "$($row.Reason)"
     }
 })
 
@@ -382,19 +544,29 @@ $wSt   = ($headers[3].Length, (($displayRows | ForEach-Object { $_.State.Length 
 $wSet  = ($headers[4].Length, (($displayRows | ForEach-Object { $_.Setting.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
 $wCur  = ($headers[5].Length, (($displayRows | ForEach-Object { $_.Current.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
 $wWant = ($headers[6].Length, (($displayRows | ForEach-Object { $_.Wanted.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
+$wReas = ($headers[7].Length, (($displayRows | ForEach-Object { $_.Reason.Length } | Measure-Object -Maximum).Maximum) | Measure-Object -Maximum).Maximum
 
 Write-Host ''
-Write-Host ("{0,-$wType} {1,-$wId} {2,-$wSev} {3,-$wSt} {4,-$wSet} {5,-$wCur} {6,-$wWant}" -f $headers[0], $headers[1], $headers[2], $headers[3], $headers[4], $headers[5], $headers[6])
-Write-Host ("{0} {1} {2} {3} {4} {5} {6}" -f ('-' * $wType), ('-' * $wId), ('-' * $wSev), ('-' * $wSt), ('-' * $wSet), ('-' * $wCur), ('-' * $wWant))
+if ($hasReason) {
+    Write-Host ("{0,-$wType} {1,-$wId} {2,-$wSev} {3,-$wSt} {4,-$wSet} {5,-$wCur} {6,-$wWant} {7,-$wReas}" -f $headers[0], $headers[1], $headers[2], $headers[3], $headers[4], $headers[5], $headers[6], $headers[7])
+    Write-Host ("{0} {1} {2} {3} {4} {5} {6} {7}" -f ('-' * $wType), ('-' * $wId), ('-' * $wSev), ('-' * $wSt), ('-' * $wSet), ('-' * $wCur), ('-' * $wWant), ('-' * $wReas))
+} else {
+    Write-Host ("{0,-$wType} {1,-$wId} {2,-$wSev} {3,-$wSt} {4,-$wSet} {5,-$wCur} {6,-$wWant}" -f $headers[0], $headers[1], $headers[2], $headers[3], $headers[4], $headers[5], $headers[6])
+    Write-Host ("{0} {1} {2} {3} {4} {5} {6}" -f ('-' * $wType), ('-' * $wId), ('-' * $wSev), ('-' * $wSt), ('-' * $wSet), ('-' * $wCur), ('-' * $wWant))
+}
 foreach ($d in $displayRows) {
     $stColor = if ($stateColorMap.ContainsKey($d.RawState)) { $stateColorMap[$d.RawState] } else { 'White' }
     Write-Host ("{0,-$wType} {1,-$wId} {2,-$wSev} " -f $d.Type, $d.Id, $d.Sev) -NoNewline
     Write-Host ("{0,-$wSt}" -f $d.State) -ForegroundColor $stColor -NoNewline
-    Write-Host (" {0,-$wSet} {1,-$wCur} {2,-$wWant}" -f $d.Setting, $d.Current, $d.Wanted)
+    if ($hasReason) {
+        Write-Host (" {0,-$wSet} {1,-$wCur} {2,-$wWant} {3,-$wReas}" -f $d.Setting, $d.Current, $d.Wanted, $d.Reason)
+    } else {
+        Write-Host (" {0,-$wSet} {1,-$wCur} {2,-$wWant}" -f $d.Setting, $d.Current, $d.Wanted)
+    }
 }
 Write-Host ''
 
-$summaryOrder = @('OK', 'APPLIED', 'DIFF', 'SKIPPED', 'FAILED', 'NOT_APPLICABLE')
+$summaryOrder = @('OK', 'APPLIED', 'DIFF', 'SKIPPED', 'PENDING_REBOOT', 'FAILED', 'NEEDS_ADMIN', 'NOT_APPLICABLE')
 $firstPart = $true
 foreach ($st in $summaryOrder) {
     $cnt = @($report | Where-Object { $_.State -eq $st }).Count
