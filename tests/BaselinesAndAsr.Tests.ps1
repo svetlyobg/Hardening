@@ -91,7 +91,7 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
             }
             $res = Resolve-RequestedBaseline -Requested @('Auto') -Available $script:avail -Environment $passiveEnv -Language 'en'
             @($res.Applicable.Name)   | Should -Be @('Edge', 'Firewall')
-            @($res.Inapplicable.Name) | Should -Be @('AdobeAcrobat', 'AdobeReader', 'Chrome', 'Defender', 'DHCP', 'DNS', 'DotNet4', 'Exchange', 'Firefox', 'IIS', 'M365Apps', 'SqlServer')
+            @($res.Inapplicable.Name) | Should -Be @('AdobeAcrobat', 'AdobeReader', 'Chrome', 'Defender', 'DHCP', 'DNS', 'DotNet4', 'Exchange', 'Firefox', 'IIS', 'M365Apps', 'MySQL', 'SqlServer')
             ($res.Inapplicable | Where-Object Name -eq 'Defender').Reason | Should -Match 'Passive'
         }
 
@@ -121,11 +121,11 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
             $basic.AsrMode      | Should -BeNullOrEmpty
 
             $rec = Resolve-HardeningProfile -Config $script:config -ProfileName 'Recommended'
-            @($rec.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer')
+            @($rec.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
             $rec.AsrMode      | Should -Be 'Audit'
 
             $max = Resolve-HardeningProfile -Config $script:config -ProfileName 'Maximum'
-            @($max.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer')
+            @($max.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
             $max.AsrMode      | Should -Be 'Block'
         }
 

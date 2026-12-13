@@ -27,7 +27,7 @@
             }
             Severity   = @('CAT1')
             PolicyType = @('Audit')
-            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange')
+            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'MySQL')
             Baselines  = @('Firewall')
         }
         Recommended = @{
@@ -37,8 +37,8 @@
             }
             Severity   = @('CAT1', 'CAT2')
             PolicyType = @('Audit', 'Account')
-            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange')
-            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer')
+            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'MySQL')
+            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
             AsrMode    = 'Audit'
         }
         Maximum = @{
@@ -48,8 +48,8 @@
             }
             Severity   = @('CAT1', 'CAT2', 'CAT3')
             PolicyType = @('Audit', 'Account', 'Right')
-            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'LocalAccount', 'Script')
-            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer')
+            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'MySQL', 'LocalAccount', 'Script')
+            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
             AsrMode    = 'Block'
         }
     }

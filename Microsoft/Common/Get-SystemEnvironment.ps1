@@ -306,6 +306,20 @@ function Test-BaselineApplicability {
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
+        'MySqlInstalled' {
+            $roles = if ($null -ne $Environment -and $Environment.PSObject.Properties.Name -contains 'InstalledRoles' -and $null -ne $Environment.InstalledRoles) {
+                @($Environment.InstalledRoles)
+            } else { @() }
+            if ($roles -notcontains 'MySQL') {
+                $reason = if ($Language -eq 'bg') {
+                    'MySQL Server не е инсталиран на тази машина.'
+                } else {
+                    'MySQL Server is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
         'AdobeReaderInstalled' {
             if ($null -eq $Environment -or -not ($Environment.PSObject.Properties.Name -contains 'AdobeReaderInstalled') -or $null -eq $Environment.AdobeReaderInstalled) {
                 return [pscustomobject]@{ Applicable = $true; Reason = '' }
@@ -558,6 +572,7 @@ function Get-HardeningEnvironment {
         HyperV    = @('vmms')
         Exchange  = @('MSExchangeIS', 'MSExchangeTransport')
         SqlServer = @('MSSQLSERVER', 'MSSQL$*')
+        MySQL     = @('MySQL', 'MySQL80', 'MySQL84', 'MySQL90', 'MySQL57')
     }
     $installedRoles = @()
     foreach ($rName in $roleServiceMap.Keys) {

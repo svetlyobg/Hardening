@@ -182,6 +182,17 @@ function Test-RollbackEntryRestored {
             }
             return $true
         }
+        'MySQL' {
+            $prevFmt = if ($prev -is [System.Collections.IDictionary] -and $prev.Contains('FormattedValue')) {
+                "$($prev['FormattedValue'])"
+            } elseif ($prev.PSObject.Properties.Name -contains 'FormattedValue') {
+                "$($prev.FormattedValue)"
+            } else { $null }
+            if ($null -ne $prevFmt) {
+                return ((Format-MySQLCurrentValue -Current $Current) -ieq $prevFmt)
+            }
+            return $true
+        }
         default {
             if ($prev.PSObject.Properties.Name -contains 'Value' -and $Current.PSObject.Properties.Name -contains 'Value') {
                 return ("$($Current.Value)" -ieq "$($prev.Value)")
@@ -232,6 +243,9 @@ function Format-ModularCurrentValue {
         }
         'Exchange' {
             return (Format-ExchangeCurrentValue -Current $Current)
+        }
+        'MySQL' {
+            return (Format-MySQLCurrentValue -Current $Current)
         }
         default {
             if ($Current.PSObject.Properties.Name -contains 'Value') { return "$($Current.Value)" }
