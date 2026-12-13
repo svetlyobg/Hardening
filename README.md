@@ -12,11 +12,22 @@
 
 [Български](#български) · [English](#english)
 
-| Audit (EN / BG) | Review & Risk Preview (`-Review`) |
+| Audit (EN / BG) | HTML Compliance Report (`-ReportDir`) |
 |---|---|
-| ![Hardening Audit Output](docs/screenshot.png) | ![Hardening Review and Risk Preview](docs/screenshot-review.png) |
-| **HTML Compliance Report (`-ReportDir`)** | **Microsoft Entra ID V1R2 Audit (`Invoke-EntraAudit.ps1`)** |
-| ![HTML Compliance Report](docs/screenshot-report.png) | ![Microsoft Entra ID STIG Audit](docs/screenshot-entra.png) |
+| ![Hardening Audit Output](docs/screenshot.png) | ![HTML Compliance Report](docs/screenshot-report.png) |
+| **Unified Review & Risk Preview (`-Review`)** | **Modular Audit (`-Modular`: Defender, Firewall, TPM, BitLocker)** |
+| ![Hardening Review and Risk Preview](docs/screenshot-review.png) | ![Modular Hardening Audit](docs/screenshot-modular.png) |
+| **Audit & Account Policies (`-Policy`)** | **STIG Catalog Version Check (`Get-StigUpdates.ps1`)** |
+| ![Policy Hardening Audit](docs/screenshot-policy.png) | ![STIG Catalog Updates Check](docs/screenshot-stig-updates.png) |
+
+<details>
+<summary>More screenshots / Още екранни снимки (Review Risk Summary & Report Export)</summary>
+
+| Review Risk Summary (`High` / `Medium` / `Low`) | Multi-Baseline Audit Summary & `.json` / `.html` / `.cklb` Export |
+|---|---|
+| ![Review Risk Summary](docs/screenshot-review-summary.png) | ![Audit Summary and Report Export](docs/screenshot-audit-summary.png) |
+
+</details>
 
 ---
 
