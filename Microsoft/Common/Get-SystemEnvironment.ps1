@@ -348,6 +348,20 @@ function Test-BaselineApplicability {
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
+        'ProjectInstalled' {
+            if ($null -eq $Environment -or -not ($Environment.PSObject.Properties.Name -contains 'ProjectInstalled') -or $null -eq $Environment.ProjectInstalled) {
+                return [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+            if (-not [bool]$Environment.ProjectInstalled) {
+                $reason = if ($Language -eq 'bg') {
+                    'Microsoft Project не е инсталиран на тази машина.'
+                } else {
+                    'Microsoft Project is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
         default {
             $reason = if ($Language -eq 'bg') {
                 "Непозната проверка за приложимост на набор: '$Detect'."
@@ -376,6 +390,7 @@ function Resolve-InstalledSoftwareFromRegistryData {
             OfficeInstalled       = $null
             AdobeReaderInstalled  = $null
             AdobeAcrobatInstalled = $null
+            ProjectInstalled      = $null
         }
     }
 
@@ -402,6 +417,8 @@ function Resolve-InstalledSoftwareFromRegistryData {
         (@($names | Where-Object { $_ -match '(?i)^Adobe (Acrobat )?Reader\b' }).Count -gt 0)
     $adobeAcrobatFound = $appSet.Contains('Acrobat.exe') -or
         (@($names | Where-Object { $_ -match '(?i)^Adobe Acrobat\b' -and $_ -notmatch '(?i)\bReader\b' }).Count -gt 0)
+    $projectFound = $appSet.Contains('winproj.exe') -or
+        (@($names | Where-Object { $_ -match '(?i)^Microsoft Project\b' }).Count -gt 0)
 
     # If a per-user browser was not found anywhere AND per-user profile inspection was incomplete, return $null (fail-open)
     $chromeResult  = if ($chromeFound)  { $true } elseif (-not $PerUserScanComplete) { $null } else { $false }
@@ -414,6 +431,7 @@ function Resolve-InstalledSoftwareFromRegistryData {
         OfficeInstalled       = [bool]$officeFound
         AdobeReaderInstalled  = [bool]$adobeReaderFound
         AdobeAcrobatInstalled = [bool]$adobeAcrobatFound
+        ProjectInstalled      = [bool]$projectFound
     }
 }
 
@@ -638,6 +656,7 @@ function Get-HardeningEnvironment {
         OfficeInstalled        = $software.OfficeInstalled
         AdobeReaderInstalled   = $software.AdobeReaderInstalled
         AdobeAcrobatInstalled  = $software.AdobeAcrobatInstalled
+        ProjectInstalled       = $software.ProjectInstalled
         DotNet4Installed       = $dotNet4Installed
     }
 }

@@ -38,7 +38,7 @@
             Severity   = @('CAT1', 'CAT2')
             PolicyType = @('Audit', 'Account')
             RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'MySQL', 'SqlServer')
-            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
+            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'Project2016', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
             AsrMode    = 'Audit'
         }
         Maximum = @{
@@ -49,7 +49,7 @@
             Severity   = @('CAT1', 'CAT2', 'CAT3')
             PolicyType = @('Audit', 'Account', 'Right')
             RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'MySQL', 'SqlServer', 'LocalAccount', 'Script')
-            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
+            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'Project2016', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
             AsrMode    = 'Block'
         }
     }
@@ -89,7 +89,8 @@
         # Registry rules: Baseline defaults by Set
         @{ Engine = 'Registry'; Set = 'Firewall'; Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'Defender'; Risk = 'Medium' }
-        @{ Engine = 'Registry'; Set = 'M365Apps'; Risk = 'Medium' }
+        @{ Engine = 'Registry'; Set = 'M365Apps';    Risk = 'Medium' }
+        @{ Engine = 'Registry'; Set = 'Project2016'; Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'IIS';      Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'Exchange';  Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'DotNet4';   Risk = 'Medium' }

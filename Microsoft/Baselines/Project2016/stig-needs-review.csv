@@ -1,0 +1,2 @@
+"Id","Severity","StigId","Title","Reason"
+"V-279947","CAT1","DTO-Project999","The version of Project running on the system must be a supported version.","not a registry rule (vendor EOL/version check; Project 2016 is out of mainstream support)"

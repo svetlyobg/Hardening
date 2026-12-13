@@ -87,11 +87,12 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
                 OfficeInstalled        = $false
                 AdobeReaderInstalled   = $false
                 AdobeAcrobatInstalled  = $false
+                ProjectInstalled       = $false
                 DotNet4Installed       = $false
             }
             $res = Resolve-RequestedBaseline -Requested @('Auto') -Available $script:avail -Environment $passiveEnv -Language 'en'
             @($res.Applicable.Name)   | Should -Be @('Edge', 'Firewall')
-            @($res.Inapplicable.Name) | Should -Be @('AdobeAcrobat', 'AdobeReader', 'Chrome', 'Defender', 'DHCP', 'DNS', 'DotNet4', 'Exchange', 'Firefox', 'IIS', 'M365Apps', 'MySQL', 'SqlServer')
+            @($res.Inapplicable.Name) | Should -Be @('AdobeAcrobat', 'AdobeReader', 'Chrome', 'Defender', 'DHCP', 'DNS', 'DotNet4', 'Exchange', 'Firefox', 'IIS', 'M365Apps', 'MySQL', 'Project2016', 'SqlServer')
             ($res.Inapplicable | Where-Object Name -eq 'Defender').Reason | Should -Match 'Passive'
         }
 
@@ -121,11 +122,11 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
             $basic.AsrMode      | Should -BeNullOrEmpty
 
             $rec = Resolve-HardeningProfile -Config $script:config -ProfileName 'Recommended'
-            @($rec.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
+            @($rec.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'Project2016', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
             $rec.AsrMode      | Should -Be 'Audit'
 
             $max = Resolve-HardeningProfile -Config $script:config -ProfileName 'Maximum'
-            @($max.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
+            @($max.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'Project2016', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer', 'MySQL')
             $max.AsrMode      | Should -Be 'Block'
         }
 
@@ -442,7 +443,8 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
                 @{ Detect = 'EdgeInstalled';    Prop = 'EdgeInstalled';    EnMatch = 'Microsoft Edge'; BgMatch = 'Microsoft Edge' }
                 @{ Detect = 'ChromeInstalled';  Prop = 'ChromeInstalled';  EnMatch = 'Google Chrome';  BgMatch = 'Google Chrome' }
                 @{ Detect = 'FirefoxInstalled'; Prop = 'FirefoxInstalled'; EnMatch = 'Mozilla Firefox'; BgMatch = 'Mozilla Firefox' }
-                @{ Detect = 'OfficeInstalled';  Prop = 'OfficeInstalled';  EnMatch = 'Office';         BgMatch = 'Office' }
+                @{ Detect = 'OfficeInstalled';  Prop = 'OfficeInstalled';  EnMatch = 'Office';            BgMatch = 'Office' }
+                @{ Detect = 'ProjectInstalled'; Prop = 'ProjectInstalled'; EnMatch = 'Microsoft Project'; BgMatch = 'Microsoft Project' }
             )
             foreach ($c in $cases) {
                 $envTrue = [pscustomobject]@{ $c.Prop = $true }
@@ -470,28 +472,33 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
             $none.ChromeInstalled  | Should -BeFalse
             $none.FirefoxInstalled | Should -BeFalse
             $none.OfficeInstalled  | Should -BeFalse
+            $none.ProjectInstalled | Should -BeFalse
 
-            $byApp = Resolve-InstalledSoftwareFromRegistryData -AppPathKeys @('msedge.exe', 'CHROME.EXE', 'firefox.exe', 'winword.exe') -UninstallDisplayNames @() -ClickToRunPresent $false
+            $byApp = Resolve-InstalledSoftwareFromRegistryData -AppPathKeys @('msedge.exe', 'CHROME.EXE', 'firefox.exe', 'winword.exe', 'winproj.exe') -UninstallDisplayNames @() -ClickToRunPresent $false
             $byApp.EdgeInstalled    | Should -BeTrue
             $byApp.ChromeInstalled  | Should -BeTrue
             $byApp.FirefoxInstalled | Should -BeTrue
             $byApp.OfficeInstalled  | Should -BeTrue
+            $byApp.ProjectInstalled | Should -BeTrue
 
-            $byUn = Resolve-InstalledSoftwareFromRegistryData -AppPathKeys @() -UninstallDisplayNames @('Microsoft Edge', 'Google Chrome', 'Mozilla Firefox (x64 en-US)', 'Microsoft 365 Apps for enterprise - en-us') -ClickToRunPresent $false
+            $byUn = Resolve-InstalledSoftwareFromRegistryData -AppPathKeys @() -UninstallDisplayNames @('Microsoft Edge', 'Google Chrome', 'Mozilla Firefox (x64 en-US)', 'Microsoft 365 Apps for enterprise - en-us', 'Microsoft Project Professional 2016') -ClickToRunPresent $false
             $byUn.EdgeInstalled    | Should -BeTrue
             $byUn.ChromeInstalled  | Should -BeTrue
             $byUn.FirefoxInstalled | Should -BeTrue
             $byUn.OfficeInstalled  | Should -BeTrue
+            $byUn.ProjectInstalled | Should -BeTrue
 
             $byC2r = Resolve-InstalledSoftwareFromRegistryData -AppPathKeys @() -UninstallDisplayNames @() -ClickToRunPresent $true
-            $byC2r.OfficeInstalled | Should -BeTrue
-            $byC2r.EdgeInstalled   | Should -BeFalse
+            $byC2r.OfficeInstalled  | Should -BeTrue
+            $byC2r.ProjectInstalled | Should -BeFalse
+            $byC2r.EdgeInstalled    | Should -BeFalse
 
             $unreadable = Resolve-InstalledSoftwareFromRegistryData -RegistryReadable $false
             $unreadable.EdgeInstalled    | Should -BeNullOrEmpty
             $unreadable.ChromeInstalled  | Should -BeNullOrEmpty
             $unreadable.FirefoxInstalled | Should -BeNullOrEmpty
             $unreadable.OfficeInstalled  | Should -BeNullOrEmpty
+            $unreadable.ProjectInstalled | Should -BeNullOrEmpty
 
             # Per-user Chrome detected purely from passed exe path (no disk access)
             $perUserChrome = Resolve-InstalledSoftwareFromRegistryData `
