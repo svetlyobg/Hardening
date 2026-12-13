@@ -171,6 +171,17 @@ function Test-RollbackEntryRestored {
             }
             return $true
         }
+        'Exchange' {
+            $prevFmt = if ($prev -is [System.Collections.IDictionary] -and $prev.Contains('FormattedValue')) {
+                "$($prev['FormattedValue'])"
+            } elseif ($prev.PSObject.Properties.Name -contains 'FormattedValue') {
+                "$($prev.FormattedValue)"
+            } else { $null }
+            if ($null -ne $prevFmt) {
+                return ((Format-ExchangeCurrentValue -Current $Current) -ieq $prevFmt)
+            }
+            return $true
+        }
         default {
             if ($prev.PSObject.Properties.Name -contains 'Value' -and $Current.PSObject.Properties.Name -contains 'Value') {
                 return ("$($Current.Value)" -ieq "$($prev.Value)")
@@ -218,6 +229,9 @@ function Format-ModularCurrentValue {
         }
         'IIS' {
             return (Format-IISCurrentValue -Current $Current)
+        }
+        'Exchange' {
+            return (Format-ExchangeCurrentValue -Current $Current)
         }
         default {
             if ($Current.PSObject.Properties.Name -contains 'Value') { return "$($Current.Value)" }

@@ -9,7 +9,7 @@ $script:AllowedPolicyTypes = @('Audit', 'Account', 'Right')
 $script:AllowedRisks       = @('Low', 'Medium', 'High')
 $script:AllowedAsrModes    = @('Block', 'Audit', 'Warn')
 $script:AsrModeValueMap    = @{ Block = '1'; Audit = '2'; Warn = '6' }
-$script:DefaultKnownRuleTypes = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'LocalAccount', 'Script')
+$script:DefaultKnownRuleTypes = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'LocalAccount', 'Script')
 $script:AuditOnlyRuleTypes = @('SecurityState', 'Script')
 
 function Get-AvailableBaseline {
@@ -734,6 +734,13 @@ function ConvertTo-CanonicalModularCurrent {
         'IIS' {
             if (Get-Command 'Format-IISCurrentValue' -ErrorAction SilentlyContinue) {
                 return (Format-IISCurrentValue -Current $Current)
+            }
+            if ($Current.PSObject.Properties.Name -contains 'Value') { return "$($Current.Value)" }
+            return "$Current"
+        }
+        'Exchange' {
+            if (Get-Command 'Format-ExchangeCurrentValue' -ErrorAction SilentlyContinue) {
+                return (Format-ExchangeCurrentValue -Current $Current)
             }
             if ($Current.PSObject.Properties.Name -contains 'Value') { return "$($Current.Value)" }
             return "$Current"

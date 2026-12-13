@@ -236,6 +236,20 @@ function Test-BaselineApplicability {
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
+        'ExchangeInstalled' {
+            $roles = if ($null -ne $Environment -and $Environment.PSObject.Properties.Name -contains 'InstalledRoles' -and $null -ne $Environment.InstalledRoles) {
+                @($Environment.InstalledRoles)
+            } else { @() }
+            if ($roles -notcontains 'Exchange') {
+                $reason = if ($Language -eq 'bg') {
+                    'Microsoft Exchange Server (MSExchangeIS / MSExchangeTransport) не е инсталиран на тази машина.'
+                } else {
+                    'Microsoft Exchange Server (MSExchangeIS / MSExchangeTransport) is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
         default {
             $reason = if ($Language -eq 'bg') {
                 "Непозната проверка за приложимост на набор: '$Detect'."
@@ -445,15 +459,19 @@ function Get-HardeningEnvironment {
 
     # Installed roles via read-only service presence (works on both Client & Server without elevation)
     $roleServiceMap = [ordered]@{
-        IIS    = 'W3SVC'
-        DNS    = 'DNS'
-        ADDS   = 'NTDS'
-        HyperV = 'vmms'
+        IIS      = @('W3SVC')
+        DNS      = @('DNS')
+        ADDS     = @('NTDS')
+        HyperV   = @('vmms')
+        Exchange = @('MSExchangeIS', 'MSExchangeTransport')
     }
     $installedRoles = @()
     foreach ($rName in $roleServiceMap.Keys) {
-        if (Get-Service -Name $roleServiceMap[$rName] -ErrorAction SilentlyContinue) {
-            $installedRoles += $rName
+        foreach ($svcName in @($roleServiceMap[$rName])) {
+            if (Get-Service -Name $svcName -ErrorAction SilentlyContinue) {
+                $installedRoles += $rName
+                break
+            }
         }
     }
 

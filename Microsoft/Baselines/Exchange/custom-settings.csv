@@ -1,0 +1,7 @@
+"Id","Severity","Path","Name","Type","Value","Description","StigId"
+"EX-REG-001","CAT2","HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319","SchUseStrongCrypto","DWord","1","Exchange Server .NET Framework 4.x (64-bit) must enable SchUseStrongCrypto.","EX19-ED-000006"
+"EX-REG-002","CAT2","HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319","SchUseStrongCrypto","DWord","1","Exchange Server .NET Framework 4.x (32-bit) must enable SchUseStrongCrypto.","EX19-ED-000006"
+"EX-REG-003","CAT2","HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319","SystemDefaultTlsVersions","DWord","1","Exchange Server .NET Framework 4.x (64-bit) must use OS default TLS versions.","EX19-ED-000006"
+"EX-REG-004","CAT2","HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319","SystemDefaultTlsVersions","DWord","1","Exchange Server .NET Framework 4.x (32-bit) must use OS default TLS versions.","EX19-ED-000006"
+"EX-REG-005","CAT2","HKLM\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics","CustomerFeedbackEnabled","DWord","0","Exchange Server must not send Customer Experience Improvement Program reports to Microsoft.","EX19-MB-000064"
+"EX-REG-006","CAT2","HKLM\SOFTWARE\Microsoft\ExchangeServer\v15\Diagnostics","ErrorReportingEnabled","DWord","0","Exchange Server must disable sending fatal error reports to Microsoft.","EX19-MB-000063"

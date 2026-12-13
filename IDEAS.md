@@ -96,7 +96,7 @@ Converter-ите да разпознават тези случаи в XCCDF и �
 - Active Directory Domain и Active Directory Forest STIG (за DC).
 - Windows Server DNS STIG.
 - Microsoft SQL Server (Instance и Database STIG).
-- Microsoft Exchange (Mailbox и Edge STIG).
+- Microsoft Exchange (Mailbox и Edge STIG) — **направено** (`Providers/Exchange.ps1` + `Microsoft/Baselines/Exchange/` по DISA Exchange 2019/SE Mailbox V2R4 и Edge V2R3).
 - Hyper-V — по Microsoft Security Baseline / CIS, ако няма актуален DISA STIG.
 
 **Microsoft 365:**
