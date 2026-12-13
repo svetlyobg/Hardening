@@ -18,9 +18,31 @@
 
 ## Български
 
-PowerShell инструменти и скриптове за одит и втвърдяване (hardening) на Windows системи спрямо официалните **DISA STIG** стандарти (**Windows 11 V2R11**, **Windows Server 2025 V1R4**) и **CIS Benchmarks**.
+PowerShell инструменти и скриптове за одит и втвърдяване (hardening) на Windows системи спрямо официалните **DISA STIG** стандарти (**Windows 10/11**, **Windows Server 2016–2025**, браузъри, Office, бази данни и Entra ID) и **CIS Benchmarks**.
 
-Новата автоматизация не изисква `gpedit` или `LGPO`, така че работи и на **Windows Home** (използва само регистъра, `auditpol` и `secedit`). По-старите папки (`Windows 10`, `Windows Defender Antivirus`, `MS Office`, `files`) са запазени без промяна.
+Новата автоматизация не изисква `gpedit` или `LGPO`, така че работи и на **Windows Home** (използва само регистъра, `auditpol` и `secedit`). По-старите папки (`MS Office`, `Windows Defender Antivirus`, `files`) са запазени без промяна.
+
+### Бърз старт (за начинаещи)
+
+Не е нужно да знаете как работят Group Policy или регистърът — инструментът сам разпознава версията на Windows и **по подразбиране само проверява, без да променя нищо**.
+
+1. **Изтеглете и разархивирайте** проекта (например в `C:\Hardening`).
+2. **Стъпка 1 — Само проверка (напълно безопасно, нищо не се променя):** отворете PowerShell в папката `Hardening` и пуснете:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\Microsoft\Common\Invoke-Hardening.ps1 -Profile Recommended -ReportDir .\report -Language bg
+   ```
+   В папка `.\report\` ще се създаде HTML отчет, който можете да отворите в браузъра, за да видите какво е наред и какво може да се подобри.
+3. **Стъпка 2 — Преглед и прилагане (по желание):** отворете PowerShell **като Администратор** (десен бутон → *Run as administrator*) и пуснете:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\Microsoft\Common\Invoke-Hardening.ps1 -Profile Recommended -Review -Language bg
+   ```
+   Ще видите таблица с предложените промени и нивото им на риск (`Нисък` / `Среден` / `Висок`) и въпрос за потвърждение (`Y/N`, по подразбиране `N`). Преди промяна автоматично се правят резервно копие и Windows System Restore точка.
+4. **Стъпка 3 — Връщане назад (ако нещо спре да работи):** след прилагане скриптът отпечатва точната `Rollback` команда и пътя до резервното копие — просто я копирайте и пуснете като Администратор (или използвайте Windows System Restore).
+
+**Кой профил да избера?**
+- `Basic` — само най-критичните проверки (най-безопасен избор).
+- `Recommended` — добър баланс между сигурност и нормална ежедневна работа (**препоръчително за начало**).
+- `Maximum` — най-строги настройки; тествайте първо на тестова или виртуална машина.
 
 ### Възможности
 
@@ -53,32 +75,63 @@ PowerShell инструменти и скриптове за одит и втв�
 
 ```text
 Hardening/
-├── files/                                  STIG Viewer, LGPO, CIS-CAT, архиви със STIG/SCAP
-└── Microsoft/
-    ├── Baselines/                          наслагващи се набори (общи за всички ОС)
-    │   ├── Chrome/                         Google Chrome V2R11 STIG (baseline.psd1 + CSV)
-    │   ├── Defender/                       Microsoft Defender Antivirus V2R10 STIG с ASR (baseline.psd1 + CSV)
-    │   ├── Edge/                           Microsoft Edge V2R5 STIG (baseline.psd1 + CSV)
-    │   ├── Firefox/                        Mozilla Firefox V6R9 STIG (baseline.psd1 + CSV)
-    │   ├── Firewall/                       Windows Defender Firewall V2R2 STIG (baseline.psd1 + CSV)
-    │   └── M365Apps/                       Microsoft 365 Apps / Office 365 ProPlus V3R5 STIG (baseline.psd1 + CSV)
-    ├── Common/                             общи скриптове и STIG конвертори
-    │   ├── Convert-StigPolicyToCsv.ps1     STIG XML -> CSV за одит, акаунти и права
-    │   ├── Convert-StigToCsv.ps1           STIG XML -> CSV за правила в регистъра
-    │   ├── Invoke-PolicyHardening.ps1      одит, акаунт политики и права (auditpol + secedit)
-    │   └── Invoke-RegistryHardening.ps1    правила в регистъра: Audit | Apply | Rollback
-    ├── MS Office/                          стари скриптове за Office (без промяна)
-    ├── Windows 10/                         стари V-xxxxx .ps1 / .bat скриптове (без промяна)
-    ├── Windows 11/                         автоматизация за Windows 11 V2R11
-    │   ├── custom-settings.csv             допълнителни правила извън STIG (за редактиране)
-    │   ├── policy-needs-review.csv         политики, които не са автоматизирани, с причина
-    │   ├── policy-settings.csv             правила за одит / акаунти / потребителски права
-    │   ├── README.md
-    │   ├── Run-Hardening.ps1               основен скрипт за стартиране
-    │   ├── stig-needs-review.csv           STIG правила, които не са автоматизирани, с причина
-    │   └── stig-settings.csv               STIG правила за регистъра (V-ID, severity, path, value)
-    ├── Windows Defender Antivirus/         стари скриптове за Defender (без промяна)
-    └── Windows Server 2025/                автоматизация за Server 2025 V1R4 (добавя -Role Member|DC)
+├── .github/workflows/                      GitHub Actions CI (PSScriptAnalyzer + Pester 5) и releases
+├── docs/                                   екранни снимки и ресурси за документацията
+├── files/                                  STIG Viewer, LGPO, CIS-CAT, официални STIG/SCAP архиви
+├── Microsoft/
+│   ├── Baselines/                          наслагващи се набори (общи за всички ОС; baseline.psd1 + CSV)
+│   │   ├── AdobeAcrobat/                   Adobe Acrobat Pro DC Continuous V2R1 STIG
+│   │   ├── AdobeReader/                    Adobe Acrobat Reader DC Continuous V2R1 STIG
+│   │   ├── Chrome/                         Google Chrome V2R11 STIG
+│   │   ├── Defender/                       Microsoft Defender Antivirus V2R10 STIG с ASR
+│   │   ├── DHCP/                           Windows Server DHCP Server hardening набор
+│   │   ├── DNS/                            Windows Server DNS V2R6 STIG
+│   │   ├── DotNet4/                        Microsoft .NET Framework 4.0 V2R9 STIG
+│   │   ├── Edge/                           Microsoft Edge V2R5 STIG
+│   │   ├── Exchange/                       Microsoft Exchange Server 2019/SE STIG (Mailbox V2R4 и Edge V2R3)
+│   │   ├── Firefox/                        Mozilla Firefox V6R9 STIG
+│   │   ├── Firewall/                       Windows Defender Firewall V2R2 STIG
+│   │   ├── IIS/                            Microsoft IIS 10.0 STIG (Server V3R8 и Site V2R17)
+│   │   ├── M365Apps/                       Microsoft 365 Apps / Office 365 ProPlus V3R5 STIG
+│   │   ├── MySQL/                          Oracle MySQL Server 8.0+ V2R3 STIG
+│   │   ├── Project2016/                    Microsoft Project 2016 V2R1 STIG
+│   │   └── SqlServer/                      Microsoft SQL Server 2022 Instance V1R4 и Database V1R3 STIG (2016–2025)
+│   ├── Common/                             общи енджини, доставчици, конвертори, отчети и Intune експорт
+│   │   ├── Providers/                      модулни доставчици (Defender, Exchange, Feature, Firewall, IIS, LocalAccount, MySQL, Script, SecurityState, Service, SqlServer)
+│   │   ├── Convert-StigPolicyToCsv.ps1     STIG XML -> CSV за одит, акаунти и права
+│   │   ├── Convert-StigToCsv.ps1           STIG XML -> CSV за правила в регистъра
+│   │   ├── Export-HardeningGpo.ps1         експорт на GPO пакети (Combined / PerRule)
+│   │   ├── Export-HardeningIntune.ps1      експорт на Intune OMA-URI JSON и Proactive Remediation скриптове
+│   │   ├── Export-HardeningReport.ps1      HTML / JSON / STIG Viewer .cklb и обобщен отчет за много машини
+│   │   ├── Get-HardeningProfile.ps1        зареждане на профили/набори и проверка за приложимост
+│   │   ├── Get-StigUpdates.ps1             проверка на каталога на cyber.mil за нови STIG версии
+│   │   ├── Get-SystemEnvironment.ps1       откриване на ОС, домейн/Entra join, виртуализация, роли и приложения
+│   │   ├── Invoke-Hardening.ps1            общ вход (автоматично разпознаване на ОС + WinRM отдалечено изпълнение)
+│   │   ├── Invoke-ModularHardening.ps1     модулен енджин: Audit | Apply | Rollback
+│   │   ├── Invoke-PolicyHardening.ps1      одит, акаунт политики и права (auditpol + secedit)
+│   │   ├── Invoke-RegistryHardening.ps1    правила в регистъра (HKLM/HKCU): Audit | Apply | Rollback
+│   │   ├── Invoke-ReviewAndPlan.ps1        обединен работен процес -Review, -SavePlan, -ApplyPlan
+│   │   └── profiles.psd1                   профили Basic / Recommended / Maximum и правила за риск
+│   ├── EntraID/                            самостоятелен одит (само четене) за Microsoft Entra ID V1R2 STIG
+│   │   ├── entra-stig-rules.csv            официални DISA Entra ID V1R2 правила
+│   │   └── Invoke-EntraAudit.ps1           облачен одит чрез Microsoft Graph (с поддръжка на -ReportDir)
+│   ├── MS Office/                          стари скриптове за Office (без промяна)
+│   ├── Windows 10/                         автоматизация за Windows 10 V3R6 (+ стари V-xxxxx скриптове)
+│   ├── Windows 11/                         автоматизация за Windows 11 V2R11
+│   │   ├── custom-settings.csv             допълнителни правила извън STIG (за редактиране)
+│   │   ├── modular-settings.csv            модулни правила (услуги, компоненти, Defender, състояние на сигурността)
+│   │   ├── policy-needs-review.csv         политики, които не са автоматизирани, с причина
+│   │   ├── policy-settings.csv             правила за одит / акаунти / потребителски права
+│   │   ├── README.md
+│   │   ├── Run-Hardening.ps1               основен скрипт за стартиране
+│   │   ├── stig-needs-review.csv           STIG правила, които не са автоматизирани, с причина
+│   │   └── stig-settings.csv               STIG правила за регистъра (V-ID, severity, path, value)
+│   ├── Windows Defender Antivirus/         стари скриптове за Defender (без промяна)
+│   ├── Windows Server 2016/                автоматизация за Server 2016 V2R10 (добавя -Role Member|DC)
+│   ├── Windows Server 2019/                автоматизация за Server 2019 V3R9 (добавя -Role Member|DC)
+│   ├── Windows Server 2022/                автоматизация за Server 2022 V2R11 (добавя -Role Member|DC)
+│   └── Windows Server 2025/                автоматизация за Server 2025 V1R4 (добавя -Role Member|DC)
+└── tests/                                  Pester 5 тестове само за четене (14 тестови файла)
 ```
 
 ### Употреба
@@ -189,9 +242,31 @@ Invoke-Pester -Path .\tests -Output Detailed
 
 ## English
 
-PowerShell tooling and scripts for auditing and hardening Windows systems against the official **DISA STIGs** (**Windows 11 V2R11**, **Windows Server 2025 V1R4**) and **CIS Benchmarks**.
+PowerShell tooling and scripts for auditing and hardening Windows systems against the official **DISA STIGs** (**Windows 10/11**, **Windows Server 2016–2025**, browsers, Office, databases, and Entra ID) and **CIS Benchmarks**.
 
-The automated engines do not require `gpedit` or `LGPO`, so they also work on **Windows Home** (using only the registry, `auditpol`, and `secedit`). Older folders (`Windows 10`, `Windows Defender Antivirus`, `MS Office`, `files`) are kept unchanged.
+The automated engines do not require `gpedit` or `LGPO`, so they also work on **Windows Home** (using only the registry, `auditpol`, and `secedit`). Older folders (`MS Office`, `Windows Defender Antivirus`, `files`) are kept unchanged.
+
+### Quick Start (for non-technical users)
+
+You do not need to know Group Policy or the Windows Registry — the tool detects your Windows version automatically and **only checks your settings by default without changing anything**.
+
+1. **Download and extract** this repository (for example, to `C:\Hardening`).
+2. **Step 1 — Safe check only (changes nothing):** open PowerShell inside the `Hardening` folder and run:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\Microsoft\Common\Invoke-Hardening.ps1 -Profile Recommended -ReportDir .\report
+   ```
+   This creates an easy-to-read HTML report inside `.\report\` that you can open in your browser to see what is already secure and what can be improved.
+3. **Step 2 — Review before applying (optional):** open PowerShell **as Administrator** (right-click → *Run as administrator*) and run:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\Microsoft\Common\Invoke-Hardening.ps1 -Profile Recommended -Review
+   ```
+   You will see a table of proposed changes with a risk level (`Low` / `Medium` / `High`) and a confirmation prompt (`Y/N`, default `N`). Before changing anything, the tool automatically creates a backup and a Windows System Restore point.
+4. **Step 3 — Undo if something breaks:** after applying changes, the tool prints the exact `Rollback` command and backup path — just paste and run it in an Administrator PowerShell window (or use Windows System Restore).
+
+**Which profile should I pick?**
+- `Basic` — only the most critical checks (safest option).
+- `Recommended` — balanced security for everyday use (**best starting point**).
+- `Maximum` — strictest settings; test in a VM or test PC first.
 
 ### Features
 
@@ -224,32 +299,63 @@ The automated engines do not require `gpedit` or `LGPO`, so they also work on **
 
 ```text
 Hardening/
-├── files/                                  STIG Viewer, LGPO, CIS-CAT, STIG/SCAP archives
-└── Microsoft/
-    ├── Baselines/                          overlay baselines (shared across all OSes)
-    │   ├── Chrome/                         Google Chrome V2R11 STIG (baseline.psd1 + CSV)
-    │   ├── Defender/                       Microsoft Defender Antivirus V2R10 STIG with ASR (baseline.psd1 + CSV)
-    │   ├── Edge/                           Microsoft Edge V2R5 STIG (baseline.psd1 + CSV)
-    │   ├── Firefox/                        Mozilla Firefox V6R9 STIG (baseline.psd1 + CSV)
-    │   ├── Firewall/                       Windows Defender Firewall V2R2 STIG (baseline.psd1 + CSV)
-    │   └── M365Apps/                       Microsoft 365 Apps / Office 365 ProPlus V3R5 STIG (baseline.psd1 + CSV)
-    ├── Common/                             shared engines and STIG converters
-    │   ├── Convert-StigPolicyToCsv.ps1     STIG XML -> audit/account/rights CSV
-    │   ├── Convert-StigToCsv.ps1           STIG XML -> registry rules CSV
-    │   ├── Invoke-PolicyHardening.ps1      audit, account policy & user rights (auditpol + secedit)
-    │   └── Invoke-RegistryHardening.ps1    registry rules: Audit | Apply | Rollback
-    ├── MS Office/                          legacy Office scripts (unchanged)
-    ├── Windows 10/                         legacy per-finding .ps1 / .bat scripts (unchanged)
-    ├── Windows 11/                         automated hardening for Windows 11 V2R11
-    │   ├── custom-settings.csv             extra rules not in the STIG (edit freely)
-    │   ├── policy-needs-review.csv         policy rules not automated, with reason
-    │   ├── policy-settings.csv             audit / account / user-right rules from STIG
-    │   ├── README.md
-    │   ├── Run-Hardening.ps1               main entry-point script
-    │   ├── stig-needs-review.csv           STIG rules not automated, with reason
-    │   └── stig-settings.csv               registry rules from STIG (V-ID, severity, path, value)
-    ├── Windows Defender Antivirus/         legacy Defender scripts (unchanged)
-    └── Windows Server 2025/                automated hardening for Server 2025 V1R4 (adds -Role Member|DC)
+├── .github/workflows/                      GitHub Actions CI (PSScriptAnalyzer + Pester 5) and releases
+├── docs/                                   screenshots and documentation assets
+├── files/                                  STIG Viewer, LGPO, CIS-CAT, official STIG/SCAP archives
+├── Microsoft/
+│   ├── Baselines/                          overlay baselines (shared across all OSes; baseline.psd1 + CSVs)
+│   │   ├── AdobeAcrobat/                   Adobe Acrobat Pro DC Continuous V2R1 STIG
+│   │   ├── AdobeReader/                    Adobe Acrobat Reader DC Continuous V2R1 STIG
+│   │   ├── Chrome/                         Google Chrome V2R11 STIG
+│   │   ├── Defender/                       Microsoft Defender Antivirus V2R10 STIG with ASR
+│   │   ├── DHCP/                           Windows Server DHCP Server hardening overlay
+│   │   ├── DNS/                            Windows Server DNS V2R6 STIG
+│   │   ├── DotNet4/                        Microsoft .NET Framework 4.0 V2R9 STIG
+│   │   ├── Edge/                           Microsoft Edge V2R5 STIG
+│   │   ├── Exchange/                       Microsoft Exchange Server 2019/SE STIG (Mailbox V2R4 & Edge V2R3)
+│   │   ├── Firefox/                        Mozilla Firefox V6R9 STIG
+│   │   ├── Firewall/                       Windows Defender Firewall V2R2 STIG
+│   │   ├── IIS/                            Microsoft IIS 10.0 STIG (Server V3R8 & Site V2R17)
+│   │   ├── M365Apps/                       Microsoft 365 Apps / Office 365 ProPlus V3R5 STIG
+│   │   ├── MySQL/                          Oracle MySQL Server 8.0+ V2R3 STIG
+│   │   ├── Project2016/                    Microsoft Project 2016 V2R1 STIG
+│   │   └── SqlServer/                      Microsoft SQL Server 2022 Instance V1R4 & Database V1R3 STIG (2016–2025)
+│   ├── Common/                             shared engines, providers, converters, reporting & Intune export
+│   │   ├── Providers/                      modular providers (Defender, Exchange, Feature, Firewall, IIS, LocalAccount, MySQL, Script, SecurityState, Service, SqlServer)
+│   │   ├── Convert-StigPolicyToCsv.ps1     STIG XML -> audit/account/rights CSV
+│   │   ├── Convert-StigToCsv.ps1           STIG XML -> registry rules CSV
+│   │   ├── Export-HardeningGpo.ps1         GPO artifact export (Combined / PerRule)
+│   │   ├── Export-HardeningIntune.ps1      Intune OMA-URI JSON & Proactive Remediation scripts
+│   │   ├── Export-HardeningReport.ps1      HTML / JSON / STIG Viewer .cklb & multi-machine rollup
+│   │   ├── Get-HardeningProfile.ps1        profile/baseline loader & applicability checks
+│   │   ├── Get-StigUpdates.ps1             cyber.mil STIG catalog version checker
+│   │   ├── Get-SystemEnvironment.ps1       OS, domain/Entra join, virtualization, roles & app detection
+│   │   ├── Invoke-Hardening.ps1            unified entry point (Auto-OS + WinRM remote execution)
+│   │   ├── Invoke-ModularHardening.ps1     modular provider engine: Audit | Apply | Rollback
+│   │   ├── Invoke-PolicyHardening.ps1      audit, account policy & user rights (auditpol + secedit)
+│   │   ├── Invoke-RegistryHardening.ps1    registry rules (HKLM/HKCU): Audit | Apply | Rollback
+│   │   ├── Invoke-ReviewAndPlan.ps1        unified -Review, -SavePlan, -ApplyPlan workflow
+│   │   └── profiles.psd1                   Basic / Recommended / Maximum profiles & risk rules
+│   ├── EntraID/                            standalone read-only Microsoft Entra ID V1R2 STIG tenant audit
+│   │   ├── entra-stig-rules.csv            official DISA Entra ID V1R2 rule catalog
+│   │   └── Invoke-EntraAudit.ps1           cloud tenant audit via Microsoft Graph (supports -ReportDir)
+│   ├── MS Office/                          legacy Office scripts (unchanged)
+│   ├── Windows 10/                         automated hardening for Windows 10 V3R6 (+ legacy per-finding scripts)
+│   ├── Windows 11/                         automated hardening for Windows 11 V2R11
+│   │   ├── custom-settings.csv             extra rules not in the STIG (edit freely)
+│   │   ├── modular-settings.csv            modular provider rules (services, features, Defender, security state)
+│   │   ├── policy-needs-review.csv         policy rules not automated, with reason
+│   │   ├── policy-settings.csv             audit / account / user-right rules from STIG
+│   │   ├── README.md
+│   │   ├── Run-Hardening.ps1               main entry-point script
+│   │   ├── stig-needs-review.csv           STIG rules not automated, with reason
+│   │   └── stig-settings.csv               registry rules from STIG (V-ID, severity, path, value)
+│   ├── Windows Defender Antivirus/         legacy Defender scripts (unchanged)
+│   ├── Windows Server 2016/                automated hardening for Server 2016 V2R10 (adds -Role Member|DC)
+│   ├── Windows Server 2019/                automated hardening for Server 2019 V3R9 (adds -Role Member|DC)
+│   ├── Windows Server 2022/                automated hardening for Server 2022 V2R11 (adds -Role Member|DC)
+│   └── Windows Server 2025/                automated hardening for Server 2025 V1R4 (adds -Role Member|DC)
+└── tests/                                  read-only Pester 5 test suite (14 test files)
 ```
 
 ### Usage
