@@ -146,6 +146,261 @@ function Test-RegistryPlanItemSetAndWanted {
     return $true
 }
 
+function Test-IsHkcuRegistryPath {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    return ($Path -imatch '^(HKCU|HKEY_CURRENT_USER)\\.+$')
+}
+
+function Get-HkcuSubPath {
+    param([string]$Path)
+    if ($Path -imatch '^(?:HKCU|HKEY_CURRENT_USER)\\(.+)$') {
+        return $Matches[1].TrimStart('\')
+    }
+    return $null
+}
+
+function Test-InteractiveUserSid {
+    param([string]$Sid)
+    if ([string]::IsNullOrWhiteSpace($Sid)) { return $false }
+    if ($Sid -ilike '*_Classes') { return $false }
+    # Local/Domain user SIDs (S-1-5-21-...) and Entra ID / Azure AD user SIDs (S-1-12-1-...)
+    return ($Sid -imatch '^S-1-(?:5-21|12-1)-\d+-\d+-\d+-\d+$')
+}
+
+function Resolve-HkcuTargetHive {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [string[]]$LoadedUserSids,
+        [string]$DefaultUserMountKey,
+        [switch]$IncludeDefaultUserPlaceholder
+    )
+    $subPath = Get-HkcuSubPath -Path $Path
+    if (-not $subPath) { return @() }
+
+    $targets = [System.Collections.Generic.List[object]]::new()
+    $validSids = @($LoadedUserSids | Where-Object { Test-InteractiveUserSid -Sid $_ } | Sort-Object -Unique)
+    if ($validSids.Count -gt 0) {
+        foreach ($sid in $validSids) {
+            $targets.Add([pscustomobject]@{
+                Scope         = 'UserProfile'
+                Label         = $sid
+                UserSid       = $sid
+                RegistryPath  = "HKEY_USERS\$sid\$subPath"
+                OriginalPath  = $Path
+                RelativePath  = $subPath
+                IsPlaceholder = $false
+            })
+        }
+    } else {
+        $targets.Add([pscustomobject]@{
+            Scope         = 'CurrentUser'
+            Label         = 'HKCU'
+            UserSid       = $null
+            RegistryPath  = "HKEY_CURRENT_USER\$subPath"
+            OriginalPath  = $Path
+            RelativePath  = $subPath
+            IsPlaceholder = $false
+        })
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($DefaultUserMountKey)) {
+        $targets.Add([pscustomobject]@{
+            Scope         = 'DefaultUser'
+            Label         = 'DefaultUser'
+            UserSid       = $null
+            RegistryPath  = "$($DefaultUserMountKey.TrimEnd('\'))\$subPath"
+            OriginalPath  = $Path
+            RelativePath  = $subPath
+            IsPlaceholder = $false
+        })
+    } elseif ($IncludeDefaultUserPlaceholder) {
+        $targets.Add([pscustomobject]@{
+            Scope         = 'DefaultUser'
+            Label         = 'DefaultUser'
+            UserSid       = $null
+            RegistryPath  = "DefaultUser\$subPath"
+            OriginalPath  = $Path
+            RelativePath  = $subPath
+            IsPlaceholder = $true
+        })
+    }
+
+    return @($targets)
+}
+
+function Test-HkcuAggregateCompliance {
+    param(
+        [Parameter(Mandatory)][object[]]$TargetStates,
+        [Parameter(Mandatory)][string]$ExpectedType,
+        [Parameter(Mandatory)][string]$WantedValue,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $live = @($TargetStates | Where-Object { -not $_.IsPlaceholder })
+    if ($live.Count -eq 0) {
+        return [pscustomobject]@{
+            Compliant           = $false
+            DisplayCurrent      = $null
+            CanonicalValue      = $null
+            CanonicalKind       = 'Absent'
+            NonCompliantTargets = @()
+        }
+    }
+
+    $wrongTypeFmt = if ($Language -eq 'bg') { '{0} ({1}, а не {2})' } else { '{0} ({1}, not {2})' }
+    $nonCompliant = [System.Collections.Generic.List[object]]::new()
+    $okCount = 0
+    foreach ($t in $live) {
+        $isOk = ($null -ne $t.Value) -and ($t.Kind -eq $ExpectedType) -and ("$($t.Value)" -eq "$WantedValue")
+        if ($isOk) {
+            $okCount++
+        } else {
+            $nonCompliant.Add($t)
+        }
+    }
+
+    $allOk = ($okCount -eq $live.Count)
+    if ($live.Count -eq 1) {
+        $one = $live[0]
+        $canon = ConvertTo-CanonicalRegistryValue -Value $one.Value -Kind $one.Kind
+        $disp = if ($null -ne $one.Value -and $one.Kind -ne $ExpectedType) {
+            $wrongTypeFmt -f $one.Value, $one.Kind, $ExpectedType
+        } else {
+            $one.Value
+        }
+        return [pscustomobject]@{
+            Compliant           = $allOk
+            DisplayCurrent      = $disp
+            CanonicalValue      = $canon.Value
+            CanonicalKind       = $canon.Kind
+            NonCompliantTargets = @($nonCompliant)
+        }
+    }
+
+    # Multiple loaded user profiles: build deterministic canonical representation
+    $sortedLive = @($live | Sort-Object Label)
+    $parts = @(foreach ($t in $sortedLive) {
+        $c = ConvertTo-CanonicalRegistryValue -Value $t.Value -Kind $t.Kind
+        $vStr = if ($null -eq $c.Value) { '' } else { "$($c.Value)" }
+        "$($t.Label)=$($c.Kind):$vStr"
+    })
+    $canonJoined = $parts -join ';'
+
+    # If all profiles have identical (Kind, Value), display that value cleanly; otherwise show profile ratio
+    $distinctSig = @($sortedLive | ForEach-Object {
+        $c = ConvertTo-CanonicalRegistryValue -Value $_.Value -Kind $_.Kind
+        "$($c.Kind)|$($c.Value)"
+    } | Select-Object -Unique)
+    if ($distinctSig.Count -eq 1) {
+        $first = $sortedLive[0]
+        $disp = if ($null -ne $first.Value -and $first.Kind -ne $ExpectedType) {
+            $wrongTypeFmt -f $first.Value, $first.Kind, $ExpectedType
+        } else {
+            $first.Value
+        }
+    } else {
+        $okLbl = if ($Language -eq 'bg') { 'ОК' } else { 'OK' }
+        $disp = "$okCount/$($live.Count) $okLbl"
+    }
+
+    return [pscustomobject]@{
+        Compliant           = $allOk
+        DisplayCurrent      = $disp
+        CanonicalValue      = $canonJoined
+        CanonicalKind       = 'MultiUser'
+        NonCompliantTargets = @($nonCompliant)
+    }
+}
+
+function ConvertTo-RegistryBackupEntry {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Type,
+        $Old,
+        [string]$Scope = 'Machine',
+        [string]$UserSid,
+        [string]$RelativePath
+    )
+    if ($Scope -eq 'Machine' -or [string]::IsNullOrWhiteSpace($Scope)) {
+        return [pscustomobject]@{
+            Path = $Path
+            Name = $Name
+            Type = $Type
+            Old  = $Old
+        }
+    }
+    $entry = [ordered]@{
+        Path  = $Path
+        Name  = $Name
+        Type  = $Type
+        Old   = $Old
+        Scope = $Scope
+    }
+    if (-not [string]::IsNullOrWhiteSpace($UserSid)) { $entry.UserSid = $UserSid }
+    if (-not [string]::IsNullOrWhiteSpace($RelativePath)) { $entry.RelativePath = $RelativePath }
+    return [pscustomobject]$entry
+}
+
+function Resolve-RollbackTargetPath {
+    param(
+        [Parameter(Mandatory)]$BackupEntry,
+        [string]$DefaultUserMountKey,
+        [string[]]$LoadedUserSids
+    )
+    $scope = if ($BackupEntry.PSObject.Properties.Name -contains 'Scope' -and -not [string]::IsNullOrWhiteSpace("$($BackupEntry.Scope)")) {
+        "$($BackupEntry.Scope)"
+    } else { 'Machine' }
+
+    $relPath = if ($BackupEntry.PSObject.Properties.Name -contains 'RelativePath' -and -not [string]::IsNullOrWhiteSpace("$($BackupEntry.RelativePath)")) {
+        "$($BackupEntry.RelativePath)".TrimStart('\')
+    } else {
+        Get-HkcuSubPath -Path "$($BackupEntry.Path)"
+    }
+
+    if ($scope -eq 'DefaultUser') {
+        $target = if (-not [string]::IsNullOrWhiteSpace($DefaultUserMountKey) -and $relPath) {
+            "$($DefaultUserMountKey.TrimEnd('\'))\$relPath"
+        } else { $null }
+        return [pscustomobject]@{
+            Scope            = 'DefaultUser'
+            RegistryPath     = $target
+            UserSid          = $null
+            RelativePath     = $relPath
+            NeedsProfileLoad = $false
+        }
+    }
+
+    if ($scope -eq 'UserProfile') {
+        $sid = if ($BackupEntry.PSObject.Properties.Name -contains 'UserSid') { "$($BackupEntry.UserSid)" } else { '' }
+        $isLoaded = $sid -and ($LoadedUserSids -contains $sid)
+        if ($isLoaded -and $relPath) {
+            return [pscustomobject]@{
+                Scope            = 'UserProfile'
+                RegistryPath     = "HKEY_USERS\$sid\$relPath"
+                UserSid          = $sid
+                RelativePath     = $relPath
+                NeedsProfileLoad = $false
+            }
+        }
+        return [pscustomobject]@{
+            Scope            = 'UserProfile'
+            RegistryPath     = $null
+            UserSid          = $sid
+            RelativePath     = $relPath
+            NeedsProfileLoad = ($true -and [bool]$sid -and [bool]$relPath)
+        }
+    }
+
+    return [pscustomobject]@{
+        Scope            = $scope
+        RegistryPath     = "$($BackupEntry.Path)"
+        UserSid          = $null
+        RelativePath     = $relPath
+        NeedsProfileLoad = $false
+    }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests
 
 if ((-not $SettingsFile -or $SettingsFile.Count -eq 0) -and (-not $SettingsSets -or $SettingsSets.Count -eq 0) -and $Mode -ne 'Rollback') {
@@ -165,25 +420,31 @@ $msg = if ($Language -eq 'bg') {
         SetValue      = 'Задаване на {0}'
         BackupCreated = 'Архивен файл: {0}  (връщане с -Mode Rollback -BackupFile ...)'
         BackupSaved   = 'Архивът е запазен: {0}  (връщане с -Mode Rollback -BackupFile ...)'
-        RuleChanged    = 'Правилото е променено или премахнато след създаване на плана.'
-        CurrentDrift   = 'Текущата стойност се е променила след създаване на плана (план: {0}, сега: {1}).'
-        AppRestartNote = 'Бележка: промените за браузърите / Office ({0}) влизат в сила след рестарт на съответното приложение.'
+        RuleChanged      = 'Правилото е променено или премахнато след създаване на плана.'
+        CurrentDrift     = 'Текущата стойност се е променила след създаване на плана (план: {0}, сега: {1}).'
+        AppRestartNote   = 'Бележка: промените за браузърите / Office ({0}) влизат в сила след рестарт на съответното приложение.'
+        HiveLoadFailed   = 'Неуспешно зареждане на регистров hive {0}: {1}'
+        HiveUnloadFailed = 'Неуспешно освобождаване на регистров hive HKU\{0} — изпълнете ръчно: reg unload HKU\{0}'
+        ProfileNotFound  = 'Профилът за SID {0} не е намерен — записът в Rollback е пропуснат.'
     }
 } else {
     @{
-        Header         = 'OS: {0} (build {1}) | Mode: {2}'
-        NeedAdmin      = 'Run as Administrator for Apply/Rollback.'
-        NeedBackup     = '-BackupFile is required for Rollback.'
-        Remove         = 'Remove'
-        Restore        = 'Restore {0}'
-        RollbackDone   = 'Rollback done.'
-        WrongType      = '{0} ({1}, not {2})'
-        SetValue       = 'Set {0}'
-        BackupCreated  = 'Backup file: {0}  (undo with -Mode Rollback -BackupFile ...)'
-        BackupSaved    = 'Backup saved: {0}  (undo with -Mode Rollback -BackupFile ...)'
-        RuleChanged    = 'Rule changed or removed since plan was created.'
-        CurrentDrift   = 'Current value changed since plan was created (plan: {0}, now: {1}).'
-        AppRestartNote = 'Note: browser / Office baseline changes ({0}) take effect after restarting the browser/Office.'
+        Header           = 'OS: {0} (build {1}) | Mode: {2}'
+        NeedAdmin        = 'Run as Administrator for Apply/Rollback.'
+        NeedBackup       = '-BackupFile is required for Rollback.'
+        Remove           = 'Remove'
+        Restore          = 'Restore {0}'
+        RollbackDone     = 'Rollback done.'
+        WrongType        = '{0} ({1}, not {2})'
+        SetValue         = 'Set {0}'
+        BackupCreated    = 'Backup file: {0}  (undo with -Mode Rollback -BackupFile ...)'
+        BackupSaved      = 'Backup saved: {0}  (undo with -Mode Rollback -BackupFile ...)'
+        RuleChanged      = 'Rule changed or removed since plan was created.'
+        CurrentDrift     = 'Current value changed since plan was created (plan: {0}, now: {1}).'
+        AppRestartNote   = 'Note: browser / Office baseline changes ({0}) take effect after restarting the browser/Office.'
+        HiveLoadFailed   = 'Failed to load registry hive {0}: {1}'
+        HiveUnloadFailed = 'Failed to unload registry hive HKU\{0} - run manually: reg unload HKU\{0}'
+        ProfileNotFound  = 'User profile for SID {0} not found - Rollback entry skipped.'
     }
 }
 
@@ -197,6 +458,71 @@ function Get-Current($path, $name) {
     if ($null -eq $p) { return $null }
     $p.$name
 }
+function Get-RegistryValueAndKind([string]$regPath, [string]$valName) {
+    $key = "Registry::$regPath"
+    if (-not (Test-Path -LiteralPath $key)) {
+        return [pscustomobject]@{ Value = $null; Kind = 'Absent' }
+    }
+    $item = $null
+    try {
+        $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
+        if ($null -eq $item -or ($item.GetValueNames() -notcontains $valName)) {
+            return [pscustomobject]@{ Value = $null; Kind = 'Absent' }
+        }
+        $k = "$($item.GetValueKind($valName))"
+        $v = $item.GetValue($valName)
+        return [pscustomobject]@{ Value = $v; Kind = $k }
+    } finally {
+        if ($null -ne $item) { $item.Close() }
+    }
+}
+function Get-LoadedInteractiveUserSid {
+    $sids = [System.Collections.Generic.List[string]]::new()
+    try {
+        foreach ($child in (Get-ChildItem -LiteralPath 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue)) {
+            $sid = $child.PSChildName
+            if (Test-InteractiveUserSid -Sid $sid) {
+                if (Test-Path -LiteralPath "Registry::HKEY_USERS\$sid\Software" -ErrorAction SilentlyContinue) {
+                    $sids.Add($sid)
+                }
+            }
+        }
+    } catch {
+        return @()
+    }
+    return @($sids | Sort-Object -Unique)
+}
+function Mount-RegistryHiveFile([string]$hivePath, [string]$mountName) {
+    $out = & reg.exe load "HKU\$mountName" $hivePath 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw ($msg.HiveLoadFailed -f $hivePath, ($out -join ' '))
+    }
+    return "HKEY_USERS\$mountName"
+}
+function Dismount-RegistryHive([string]$mountName) {
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+        $null = & reg.exe unload "HKU\$mountName" 2>&1
+        if ($LASTEXITCODE -eq 0) { return }
+        Start-Sleep -Milliseconds 150
+    }
+    Write-Warning ($msg.HiveUnloadFailed -f $mountName)
+}
+function Get-ProfileNtuserDatPath([string]$sid) {
+    $profKey = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
+    if (-not (Test-Path -LiteralPath $profKey)) { return $null }
+    $p = Get-ItemProperty -LiteralPath $profKey -Name 'ProfileImagePath' -ErrorAction SilentlyContinue
+    if ($null -eq $p -or [string]::IsNullOrWhiteSpace($p.ProfileImagePath)) { return $null }
+    $ntuser = Join-Path $p.ProfileImagePath 'NTUSER.DAT'
+    if (Test-Path -LiteralPath $ntuser) { return $ntuser }
+    return $null
+}
+function Get-DefaultUserNtuserDatPath {
+    $p = Join-Path $env:SystemDrive 'Users\Default\NTUSER.DAT'
+    if (Test-Path -LiteralPath $p) { return $p }
+    return $null
+}
 
 $os = Get-CimInstance Win32_OperatingSystem
 if (-not $Quiet) {
@@ -206,20 +532,62 @@ if ($Mode -ne 'Audit' -and -not $WhatIfPreference -and -not (Test-Admin)) { thro
 
 if ($Mode -eq 'Rollback') {
     if (-not $BackupFile) { throw $msg.NeedBackup }
-    foreach ($b in (Get-Content $BackupFile -Raw | ConvertFrom-Json)) {
-        $key = "Registry::$($b.Path)"
-        if ($null -eq $b.Old) {
-            if ($PSCmdlet.ShouldProcess("$($b.Path)\$($b.Name)", $msg.Remove)) {
+    $loadedSids = @(Get-LoadedInteractiveUserSid)
+    $defaultMountName = "Hardening_DefaultUser_$PID"
+    $defaultMountKey = $null
+    $mountedProfiles = @{}
+    try {
+        foreach ($b in (Get-Content $BackupFile -Raw | ConvertFrom-Json)) {
+            $res = Resolve-RollbackTargetPath -BackupEntry $b -DefaultUserMountKey $defaultMountKey -LoadedUserSids $loadedSids
+            $displayTarget = if ($res.Scope -eq 'DefaultUser') { "DefaultUser\$($res.RelativePath)\$($b.Name)" } else { "$($b.Path)\$($b.Name)" }
+            $actionDesc = if ($null -eq $b.Old) { $msg.Remove } else { $msg.Restore -f $b.Old }
+            if (-not $PSCmdlet.ShouldProcess($displayTarget, $actionDesc)) { continue }
+
+            $targetRegPath = $res.RegistryPath
+            if ($res.Scope -eq 'DefaultUser') {
+                if (-not $defaultMountKey) {
+                    $defDat = Get-DefaultUserNtuserDatPath
+                    if (-not $defDat) {
+                        Write-Warning ($msg.ProfileNotFound -f 'DefaultUser')
+                        continue
+                    }
+                    $defaultMountKey = Mount-RegistryHiveFile -hivePath $defDat -mountName $defaultMountName
+                }
+                $targetRegPath = "$defaultMountKey\$($res.RelativePath)"
+            } elseif ($res.NeedsProfileLoad) {
+                $sid = $res.UserSid
+                if (-not $mountedProfiles.ContainsKey($sid)) {
+                    $ntuser = Get-ProfileNtuserDatPath -sid $sid
+                    if (-not $ntuser) {
+                        Write-Warning ($msg.ProfileNotFound -f $sid)
+                        continue
+                    }
+                    $pMountName = "Hardening_User_$($mountedProfiles.Count)_$PID"
+                    $pMountKey = Mount-RegistryHiveFile -hivePath $ntuser -mountName $pMountName
+                    $mountedProfiles[$sid] = [pscustomobject]@{ MountName = $pMountName; MountKey = $pMountKey }
+                }
+                $targetRegPath = "$($mountedProfiles[$sid].MountKey)\$($res.RelativePath)"
+            }
+
+            if ([string]::IsNullOrWhiteSpace($targetRegPath)) { continue }
+            $key = "Registry::$targetRegPath"
+            if ($null -eq $b.Old) {
                 Remove-ItemProperty -LiteralPath $key -Name $b.Name -ErrorAction SilentlyContinue
+            } else {
+                if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+                # JSON turns arrays into generic ones - give them back their registry type
+                $old = $b.Old
+                if ($b.Type -in 'Binary', 'None') { $old = [byte[]]@($b.Old) }
+                elseif ($b.Type -eq 'MultiString') { $old = [string[]]@($b.Old) }
+                New-ItemProperty -LiteralPath $key -Name $b.Name -Value $old -PropertyType $b.Type -Force | Out-Null
             }
         }
-        elseif ($PSCmdlet.ShouldProcess("$($b.Path)\$($b.Name)", ($msg.Restore -f $b.Old))) {
-            if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
-            # JSON turns arrays into generic ones - give them back their registry type
-            $old = $b.Old
-            if ($b.Type -in 'Binary', 'None') { $old = [byte[]]@($b.Old) }
-            elseif ($b.Type -eq 'MultiString') { $old = [string[]]@($b.Old) }
-            New-ItemProperty -LiteralPath $key -Name $b.Name -Value $old -PropertyType $b.Type -Force | Out-Null
+    } finally {
+        foreach ($entry in $mountedProfiles.Values) {
+            Dismount-RegistryHive -mountName $entry.MountName
+        }
+        if ($defaultMountKey) {
+            Dismount-RegistryHive -mountName $defaultMountName
         }
     }
     Write-Host $msg.RollbackDone -ForegroundColor Green
@@ -266,19 +634,56 @@ $report = @()
 $structured = @()
 $seenPlanIds = @{}
 $rpAttempted = $false
+$loadedUserSids = $null
+$defaultUserDat = $null
+$defaultMountName = "Hardening_DefaultUser_$PID"
+$defaultMountKey = $null
+$hasHkcuRows = @($rows | Where-Object { Test-IsHkcuRegistryPath -Path $_.Path }).Count -gt 0
+if ($hasHkcuRows) {
+    $loadedUserSids = @(Get-LoadedInteractiveUserSid)
+    $defaultUserDat = Get-DefaultUserNtuserDatPath
+}
 if ($Mode -eq 'Apply') { $BackupFile = Join-Path $PSScriptRoot ('backup-{0:yyyyMMdd-HHmmss}.json' -f (Get-Date)) }
+try {
 foreach ($r in $rows) {
     $asrInfo = Resolve-AsrRuleWantedValue -Rule $r -AsrMode $AsrMode -Language $Language
     $effectiveValStr = $asrInfo.WantedValue
     $want = if ($r.Type -eq 'DWord') { [int]$effectiveValStr } else { $effectiveValStr }
-    $cur = Get-Current $r.Path $r.Name
-    # the type must match too: the text "1" is not the DWord 1
-    $kind = if ($null -ne $cur) { "$((Get-Item -LiteralPath "Registry::$($r.Path)").GetValueKind($r.Name))" } else { 'Absent' }
-    $canon = ConvertTo-CanonicalRegistryValue -Value $cur -Kind $kind
-    $isAsr = Test-IsAsrRegistryRule -Rule $r
-    $stricterAsr = $isAsr -and (Test-AsrStricterCompliant -CurrentValue $cur -WantedValue "$want" -CurrentKind $kind -ExpectedType $r.Type)
-    $ok = ($null -ne $cur) -and ($kind -eq $r.Type) -and (("$cur" -eq "$want") -or $stricterAsr)
-    $shown = if ($null -ne $cur -and $kind -ne $r.Type) { $msg.WrongType -f $cur, $kind, $r.Type } else { $cur }
+    $isHkcu = Test-IsHkcuRegistryPath -Path $r.Path
+    $hkcuNonCompliantTargets = @()
+
+    if ($isHkcu) {
+        $hkcuTargets = Resolve-HkcuTargetHive -Path $r.Path -LoadedUserSids $loadedUserSids
+        $targetStates = @(foreach ($t in $hkcuTargets) {
+            $vk = Get-RegistryValueAndKind -regPath $t.RegistryPath -valName $r.Name
+            [pscustomobject]@{
+                Scope         = $t.Scope
+                Label         = $t.Label
+                UserSid       = $t.UserSid
+                RegistryPath  = $t.RegistryPath
+                OriginalPath  = $t.OriginalPath
+                RelativePath  = $t.RelativePath
+                IsPlaceholder = $false
+                Value         = $vk.Value
+                Kind          = $vk.Kind
+            }
+        })
+        $agg = Test-HkcuAggregateCompliance -TargetStates $targetStates -ExpectedType $r.Type -WantedValue "$want" -Language $Language
+        $ok = $agg.Compliant
+        $shown = $agg.DisplayCurrent
+        $canon = [pscustomobject]@{ Value = $agg.CanonicalValue; Kind = $agg.CanonicalKind }
+        $hkcuNonCompliantTargets = @($agg.NonCompliantTargets)
+    } else {
+        $vk = Get-RegistryValueAndKind -regPath $r.Path -valName $r.Name
+        $cur = $vk.Value
+        # the type must match too: the text "1" is not the DWord 1
+        $kind = $vk.Kind
+        $canon = ConvertTo-CanonicalRegistryValue -Value $cur -Kind $kind
+        $isAsr = Test-IsAsrRegistryRule -Rule $r
+        $stricterAsr = $isAsr -and (Test-AsrStricterCompliant -CurrentValue $cur -WantedValue "$want" -CurrentKind $kind -ExpectedType $r.Type)
+        $ok = ($null -ne $cur) -and ($kind -eq $r.Type) -and (("$cur" -eq "$want") -or $stricterAsr)
+        $shown = if ($null -ne $cur -and $kind -ne $r.Type) { $msg.WrongType -f $cur, $kind, $r.Type } else { $cur }
+    }
     $state = if ($ok) { 'OK' } else { 'DIFF' }
     $reason = ''
     $setLabel = if ($r.PSObject.Properties.Name -contains 'Set' -and $r.Set) { "$($r.Set)" } else { 'OS' }
@@ -323,24 +728,73 @@ foreach ($r in $rows) {
             $null = Invoke-HardeningRestorePoint -Description $rpDesc -IsServer ($os.ProductType -ne 1) -SkipRestorePoint:$SkipRestorePoint -Language $Language -WhatIf:$WhatIfPreference
         }
     }
-    if (-not $ok -and -not $planBlocked -and $Mode -eq 'Apply' -and $PSCmdlet.ShouldProcess("$($r.Path)\$($r.Name)", ($msg.SetValue -f $want))) {
-        # save the old value to disk BEFORE changing it, so an interrupted Apply can still be rolled back.
-        # Write to a temp file and swap it in, so the existing backup is never left half-written.
-        # Keep the ORIGINAL type and the raw (unexpanded) value. For a value that does not exist yet, Old stays null.
-        $key = "Registry::$($r.Path)"
-        $old = $null; $oldType = $r.Type
-        $item = if (Test-Path -LiteralPath $key) { Get-Item -LiteralPath $key }
-        if ($item -and $item.GetValueNames() -contains $r.Name) {
-            $oldType = "$($item.GetValueKind($r.Name))"
-            $old = $item.GetValue($r.Name, $null, 'DoNotExpandEnvironmentNames')
+    if (-not $ok -and -not $planBlocked -and $Mode -eq 'Apply') {
+        $shouldTarget = if ($isHkcu) {
+            $scopeHint = if ($defaultUserDat) { ' [Users + DefaultUser]' } else { ' [Users]' }
+            "$($r.Path)\$($r.Name)$scopeHint"
+        } else {
+            "$($r.Path)\$($r.Name)"
         }
-        $backup += [pscustomobject]@{ Path = $r.Path; Name = $r.Name; Type = $oldType; Old = $old }
-        ConvertTo-Json -InputObject $backup | Set-Content -LiteralPath "$BackupFile.tmp" -Encoding UTF8 -Confirm:$false
-        Move-Item -LiteralPath "$BackupFile.tmp" -Destination $BackupFile -Force -Confirm:$false
-        if ($backup.Count -eq 1 -and -not $Quiet) { Write-Host ($msg.BackupCreated -f $BackupFile) -ForegroundColor Yellow }
-        if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
-        New-ItemProperty -LiteralPath $key -Name $r.Name -Value $want -PropertyType $r.Type -Force | Out-Null
-        $state = 'APPLIED'
+        if ($PSCmdlet.ShouldProcess($shouldTarget, ($msg.SetValue -f $want))) {
+            # save the old value to disk BEFORE changing it, so an interrupted Apply can still be rolled back.
+            # Write to a temp file and swap it in, so the existing backup is never left half-written.
+            # Keep the ORIGINAL type and the raw (unexpanded) value. For a value that does not exist yet, Old stays null.
+            $writeTargets = [System.Collections.Generic.List[object]]::new()
+            if ($isHkcu) {
+                foreach ($t in $hkcuNonCompliantTargets) { $writeTargets.Add($t) }
+                if ($defaultUserDat) {
+                    if (-not $defaultMountKey) {
+                        $defaultMountKey = Mount-RegistryHiveFile -hivePath $defaultUserDat -mountName $defaultMountName
+                    }
+                    $subPath = Get-HkcuSubPath -Path $r.Path
+                    $defRegPath = "$defaultMountKey\$subPath"
+                    $defVk = Get-RegistryValueAndKind -regPath $defRegPath -valName $r.Name
+                    $defOk = ($null -ne $defVk.Value) -and ($defVk.Kind -eq $r.Type) -and ("$($defVk.Value)" -eq "$want")
+                    if (-not $defOk) {
+                        $writeTargets.Add([pscustomobject]@{
+                            Scope        = 'DefaultUser'
+                            UserSid      = $null
+                            RegistryPath = $defRegPath
+                            OriginalPath = $r.Path
+                            RelativePath = $subPath
+                        })
+                    }
+                }
+            } else {
+                $writeTargets.Add([pscustomobject]@{
+                    Scope        = 'Machine'
+                    UserSid      = $null
+                    RegistryPath = $r.Path
+                    OriginalPath = $r.Path
+                    RelativePath = $null
+                })
+            }
+
+            foreach ($wt in $writeTargets) {
+                $key = "Registry::$($wt.RegistryPath)"
+                $old = $null; $oldType = $r.Type
+                $item = $null
+                try {
+                    if (Test-Path -LiteralPath $key) {
+                        $item = Get-Item -LiteralPath $key
+                        if ($item -and $item.GetValueNames() -contains $r.Name) {
+                            $oldType = "$($item.GetValueKind($r.Name))"
+                            $old = $item.GetValue($r.Name, $null, 'DoNotExpandEnvironmentNames')
+                        }
+                    }
+                } finally {
+                    if ($null -ne $item) { $item.Close() }
+                }
+                $bkPath = if ($wt.Scope -eq 'DefaultUser') { $wt.OriginalPath } else { $wt.RegistryPath }
+                $backup += ConvertTo-RegistryBackupEntry -Path $bkPath -Name $r.Name -Type $oldType -Old $old -Scope $wt.Scope -UserSid $wt.UserSid -RelativePath $wt.RelativePath
+                ConvertTo-Json -InputObject $backup | Set-Content -LiteralPath "$BackupFile.tmp" -Encoding UTF8 -Confirm:$false
+                Move-Item -LiteralPath "$BackupFile.tmp" -Destination $BackupFile -Force -Confirm:$false
+                if ($backup.Count -eq 1 -and -not $Quiet) { Write-Host ($msg.BackupCreated -f $BackupFile) -ForegroundColor Yellow }
+                if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+                New-ItemProperty -LiteralPath $key -Name $r.Name -Value $want -PropertyType $r.Type -Force | Out-Null
+            }
+            $state = 'APPLIED'
+        }
     }
     $wantedDisplay = if ($asrInfo.Note) { "$want - $($asrInfo.Note)" } else { "$want" }
     $report += [pscustomobject]@{ Set = $setLabel; Id = $r.Id; Sev = $r.Severity; State = $state; Current = $shown; Wanted = $wantedDisplay; Setting = $r.Name; Description = $r.Description }
@@ -359,6 +813,11 @@ foreach ($r in $rows) {
         AsrNote             = $asrInfo.Note
         Reason              = $reason
         Rule                = $effectiveRule
+    }
+}
+} finally {
+    if ($defaultMountKey) {
+        Dismount-RegistryHive -mountName $defaultMountName
     }
 }
 

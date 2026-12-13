@@ -125,8 +125,8 @@ Describe 'Settings CSV validation' {
             $invalid | Should -BeNullOrEmpty
         }
 
-        It 'has registry paths starting with HKLM\' {
-            $invalid = @($script:rows | Where-Object { $_.Path -notlike 'HKLM\*' } | ForEach-Object { "$($_.Id): '$($_.Path)'" })
+        It 'has registry paths starting with HKLM\ or HKCU\' {
+            $invalid = @($script:rows | Where-Object { $_.Path -notlike 'HKLM\*' -and $_.Path -notlike 'HKCU\*' } | ForEach-Object { "$($_.Id): '$($_.Path)'" })
             $invalid | Should -BeNullOrEmpty
         }
 
@@ -135,10 +135,10 @@ Describe 'Settings CSV validation' {
             $invalid | Should -BeNullOrEmpty
         }
 
-        It 'has clean registry paths and names without parentheses, double spaces, or leading/trailing segment spaces' {
+        It 'has clean registry paths and names without parentheses, double spaces, trailing punctuation, or leading/trailing segment spaces' {
             $badPaths = @($script:rows | Where-Object {
                 $p = "$($_.Path)"
-                $hasBadChars = ($p -match '\(') -or ($p -match '\s{2,}')
+                $hasBadChars = ($p -match '\(') -or ($p -match '\s{2,}') -or ($p -match '[.,;:!?]$')
                 $segs = $p.Trim('\') -split '\\'
                 $hasBadSeg = @($segs | Where-Object { [string]::IsNullOrEmpty($_) -or ($_ -ne $_.Trim()) }).Count -gt 0
                 $hasBadChars -or $hasBadSeg

@@ -560,7 +560,7 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
     }
 
     Context 'Convert-StigToCsv browser/Office check-content formats and HKCU handling' {
-        It 'parses Edge prose, Chrome Windows method, and Firefox about:policies rules, and sends HKCU and list policies to needs-review' {
+        It 'parses Edge, Chrome, Firefox, and HKCU Office rules, trims trailing path periods, and sends multi-value/list/unsupported-hive rules to needs-review' {
             $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("conv-test-{0}" -f [guid]::NewGuid())
             New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
             try {
@@ -611,8 +611,8 @@ If "DisableTelemetry" is not displayed under Policy Name or the Policy Value is 
       <title>Office HKCU macro setting</title>
       <fixtext>Configure policy.</fixtext>
       <check><check-content>Use the Windows Registry Editor to navigate to the following key:
-HKCU\Software\Policies\Microsoft\Office\16.0\access\security
-If the value blockcontentexecutionfrominternet is REG_DWORD = 1, this is not a finding.</check-content></check>
+HKCU\Software\Policies\Microsoft\Office\16.0\access\security.
+If the value blockcontentexecutionfrominternet is set to REG_DWORD = 1, this is not a finding.</check-content></check>
     </Rule>
   </Group>
   <Group id="V-900005">
@@ -625,6 +625,38 @@ HKLM\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallBlocklist\1
 If the value for "1" is not set to "REG_SZ = *", this is a finding.</check-content></check>
     </Rule>
   </Group>
+  <Group id="V-900006">
+    <Rule id="SV-900006" severity="medium">
+      <version>TEST-OFF-REGSZ</version>
+      <title>Office HKCU quoted REG_SZ with commas</title>
+      <fixtext>Configure policy.</fixtext>
+      <check><check-content>Use the Windows Registry Editor to navigate to the following key:
+HKCU\software\policies\microsoft\office\16.0\common\security
+If the value defaultencryption12 is set to REG_SZ = "Microsoft Enhanced RSA and AES Cryptographic Provider,AES 256,256", this is not a finding.</check-content></check>
+    </Rule>
+  </Group>
+  <Group id="V-900007">
+    <Rule id="SV-900007" severity="medium">
+      <version>TEST-OFF-MULTI</version>
+      <title>Office HKCU multi-value acceptable</title>
+      <fixtext>Configure policy.</fixtext>
+      <check><check-content>Use the Windows Registry Editor to navigate to the following key:
+HKCU\software\policies\Microsoft\office\16.0\word\security
+If the value vbawarnings is REG_DWORD = 3, this is not a finding. A value of REG_DWORD = 4 is also acceptable.</check-content></check>
+    </Rule>
+  </Group>
+  <Group id="V-900008">
+    <Rule id="SV-900008" severity="medium">
+      <version>TEST-HKCR</version>
+      <title>Unsupported hive</title>
+      <fixtext>Configure policy.</fixtext>
+      <check><check-content>Registry Hive: HKEY_CLASSES_ROOT
+Registry Path: \TestKey\
+Value Name: Flag
+Value Type: REG_DWORD
+Value: 1</check-content></check>
+    </Rule>
+  </Group>
 </Benchmark>
 '@
                 Set-Content -LiteralPath $xmlPath -Value $xccdf -Encoding UTF8
@@ -634,7 +666,7 @@ If the value for "1" is not set to "REG_SZ = *", this is a finding.</check-conte
                 $ready = @(Import-Csv (Join-Path $tmpDir 'stig-settings.csv'))
                 $nr    = @(Import-Csv (Join-Path $tmpDir 'stig-needs-review.csv'))
 
-                $ready.Count | Should -Be 3
+                $ready.Count | Should -Be 5
                 ($ready | Where-Object Id -eq 'V-900001').Name  | Should -Be 'InPrivateModeAvailability'
                 ($ready | Where-Object Id -eq 'V-900001').Value | Should -Be '1'
                 ($ready | Where-Object Id -eq 'V-900002').Name  | Should -Be 'PasswordManagerEnabled'
@@ -642,13 +674,119 @@ If the value for "1" is not set to "REG_SZ = *", this is a finding.</check-conte
                 ($ready | Where-Object Id -eq 'V-900003').Path  | Should -Be 'HKLM\SOFTWARE\Policies\Mozilla\Firefox'
                 ($ready | Where-Object Id -eq 'V-900003').Name  | Should -Be 'DisableTelemetry'
                 ($ready | Where-Object Id -eq 'V-900003').Value | Should -Be '1'
+                ($ready | Where-Object Id -eq 'V-900004').Path  | Should -Be 'HKCU\Software\Policies\Microsoft\Office\16.0\access\security'
+                ($ready | Where-Object Id -eq 'V-900004').Name  | Should -Be 'blockcontentexecutionfrominternet'
+                ($ready | Where-Object Id -eq 'V-900004').Value | Should -Be '1'
+                ($ready | Where-Object Id -eq 'V-900006').Path  | Should -Be 'HKCU\software\policies\microsoft\office\16.0\common\security'
+                ($ready | Where-Object Id -eq 'V-900006').Type  | Should -Be 'String'
+                ($ready | Where-Object Id -eq 'V-900006').Value | Should -Be 'Microsoft Enhanced RSA and AES Cryptographic Provider,AES 256,256'
 
-                $nr.Count | Should -Be 2
-                ($nr | Where-Object Id -eq 'V-900004').Reason | Should -Be 'per-user / non-HKLM hive'
+                $nr.Count | Should -Be 3
                 ($nr | Where-Object Id -eq 'V-900005').Reason | Should -Be 'list/indexed registry policy'
+                ($nr | Where-Object Id -eq 'V-900007').Reason | Should -Be 'conditional / alternative values'
+                ($nr | Where-Object Id -eq 'V-900008').Reason | Should -Be 'unsupported registry hive'
             } finally {
                 Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
             }
+        }
+    }
+
+    Context 'HKCU per-user registry helpers' {
+        It 'detects HKCU paths and extracts subpaths cleanly' {
+            Test-IsHkcuRegistryPath -Path 'HKCU\Software\Policies\Microsoft\Office\16.0\word\security' | Should -BeTrue
+            Test-IsHkcuRegistryPath -Path 'HKEY_CURRENT_USER\Software\Test' | Should -BeTrue
+            Test-IsHkcuRegistryPath -Path 'HKLM\Software\Policies\Microsoft\Edge' | Should -BeFalse
+            Test-IsHkcuRegistryPath -Path '' | Should -BeFalse
+
+            Get-HkcuSubPath -Path 'HKCU\Software\Policies\Microsoft\Office\16.0\word\security' | Should -Be 'Software\Policies\Microsoft\Office\16.0\word\security'
+            Get-HkcuSubPath -Path 'HKEY_CURRENT_USER\Software\Test' | Should -Be 'Software\Test'
+            Get-HkcuSubPath -Path 'HKLM\Software\Test' | Should -BeNullOrEmpty
+        }
+
+        It 'filters interactive user SIDs (local/domain and Entra ID) and excludes system/Classes hives' {
+            Test-InteractiveUserSid -Sid 'S-1-5-21-123456789-987654321-111111111-1001' | Should -BeTrue
+            Test-InteractiveUserSid -Sid 'S-1-12-1-123456789-987654321-111111111-222222222' | Should -BeTrue
+            Test-InteractiveUserSid -Sid 'S-1-5-21-123456789-987654321-111111111-1001_Classes' | Should -BeFalse
+            Test-InteractiveUserSid -Sid '.DEFAULT' | Should -BeFalse
+            Test-InteractiveUserSid -Sid 'S-1-5-18' | Should -BeFalse
+            Test-InteractiveUserSid -Sid 'S-1-5-19' | Should -BeFalse
+            Test-InteractiveUserSid -Sid 'S-1-5-20' | Should -BeFalse
+        }
+
+        It 'resolves loaded user SIDs, falls back to CurrentUser when empty, and appends DefaultUser when requested' {
+            $p = 'HKCU\Software\Policies\Microsoft\Office\16.0\access\security'
+            $sidA = 'S-1-5-21-1-2-3-1001'
+            $sidB = 'S-1-5-21-1-2-3-1002'
+
+            $t1 = @(Resolve-HkcuTargetHive -Path $p -LoadedUserSids @($sidB, $sidA, "$($sidA)_Classes", 'S-1-5-18') -DefaultUserMountKey 'HKEY_USERS\Hardening_DefaultUser_99')
+            $t1.Count | Should -Be 3
+            $t1[0].Scope | Should -Be 'UserProfile'
+            $t1[0].RegistryPath | Should -Be "HKEY_USERS\$sidA\Software\Policies\Microsoft\Office\16.0\access\security"
+            $t1[1].RegistryPath | Should -Be "HKEY_USERS\$sidB\Software\Policies\Microsoft\Office\16.0\access\security"
+            $t1[2].Scope | Should -Be 'DefaultUser'
+            $t1[2].RegistryPath | Should -Be 'HKEY_USERS\Hardening_DefaultUser_99\Software\Policies\Microsoft\Office\16.0\access\security'
+
+            $tFallback = @(Resolve-HkcuTargetHive -Path $p -LoadedUserSids @() -IncludeDefaultUserPlaceholder)
+            $tFallback.Count | Should -Be 2
+            $tFallback[0].Scope | Should -Be 'CurrentUser'
+            $tFallback[0].RegistryPath | Should -Be 'HKEY_CURRENT_USER\Software\Policies\Microsoft\Office\16.0\access\security'
+            $tFallback[1].Scope | Should -Be 'DefaultUser'
+            $tFallback[1].IsPlaceholder | Should -BeTrue
+        }
+
+        It 'evaluates single-profile and multi-profile HKCU aggregate compliance deterministically' {
+            $oneOk = Test-HkcuAggregateCompliance -TargetStates @(
+                [pscustomobject]@{ Label = 'SID-1'; Scope = 'UserProfile'; Value = 1; Kind = 'DWord'; IsPlaceholder = $false }
+            ) -ExpectedType 'DWord' -WantedValue '1'
+            $oneOk.Compliant | Should -BeTrue
+            $oneOk.DisplayCurrent | Should -Be 1
+            $oneOk.CanonicalKind | Should -Be 'DWord'
+            $oneOk.NonCompliantTargets.Count | Should -Be 0
+
+            $oneWrongType = Test-HkcuAggregateCompliance -TargetStates @(
+                [pscustomobject]@{ Label = 'SID-1'; Scope = 'UserProfile'; Value = '1'; Kind = 'String'; IsPlaceholder = $false }
+            ) -ExpectedType 'DWord' -WantedValue '1' -Language bg
+            $oneWrongType.Compliant | Should -BeFalse
+            $oneWrongType.DisplayCurrent | Should -Match 'String, а не DWord'
+
+            $multiMixed = Test-HkcuAggregateCompliance -TargetStates @(
+                [pscustomobject]@{ Label = 'SID-2'; Scope = 'UserProfile'; Value = $null; Kind = 'Absent'; IsPlaceholder = $false }
+                [pscustomobject]@{ Label = 'SID-1'; Scope = 'UserProfile'; Value = 1; Kind = 'DWord'; IsPlaceholder = $false }
+            ) -ExpectedType 'DWord' -WantedValue '1' -Language en
+            $multiMixed.Compliant | Should -BeFalse
+            $multiMixed.DisplayCurrent | Should -Be '1/2 OK'
+            $multiMixed.CanonicalKind | Should -Be 'MultiUser'
+            $multiMixed.CanonicalValue | Should -Be 'SID-1=DWord:1;SID-2=Absent:'
+            $multiMixed.NonCompliantTargets.Count | Should -Be 1
+            $multiMixed.NonCompliantTargets[0].Label | Should -Be 'SID-2'
+
+            $multiMixedBg = Test-HkcuAggregateCompliance -TargetStates @(
+                [pscustomobject]@{ Label = 'SID-1'; Scope = 'UserProfile'; Value = 1; Kind = 'DWord'; IsPlaceholder = $false }
+                [pscustomobject]@{ Label = 'SID-2'; Scope = 'UserProfile'; Value = 0; Kind = 'DWord'; IsPlaceholder = $false }
+            ) -ExpectedType 'DWord' -WantedValue '1' -Language bg
+            $multiMixedBg.DisplayCurrent | Should -Be '1/2 ОК'
+        }
+
+        It 'builds scoped backup entries and resolves rollback paths for Machine, loaded/unloaded UserProfile, and DefaultUser' {
+            $m = ConvertTo-RegistryBackupEntry -Path 'HKLM\Software\Test' -Name 'Flag' -Type 'DWord' -Old 0
+            ($m.PSObject.Properties.Name -contains 'Scope') | Should -BeFalse
+            (Resolve-RollbackTargetPath -BackupEntry $m).RegistryPath | Should -Be 'HKLM\Software\Test'
+
+            $sid = 'S-1-5-21-1-2-3-1001'
+            $u = ConvertTo-RegistryBackupEntry -Path "HKEY_USERS\$sid\Software\Test" -Name 'Flag' -Type 'DWord' -Old $null -Scope 'UserProfile' -UserSid $sid -RelativePath 'Software\Test'
+            $resLoaded = Resolve-RollbackTargetPath -BackupEntry $u -LoadedUserSids @($sid)
+            $resLoaded.NeedsProfileLoad | Should -BeFalse
+            $resLoaded.RegistryPath | Should -Be "HKEY_USERS\$sid\Software\Test"
+
+            $resUnloaded = Resolve-RollbackTargetPath -BackupEntry $u -LoadedUserSids @()
+            $resUnloaded.NeedsProfileLoad | Should -BeTrue
+            $resUnloaded.UserSid | Should -Be $sid
+            $resUnloaded.RelativePath | Should -Be 'Software\Test'
+
+            $d = ConvertTo-RegistryBackupEntry -Path 'HKCU\Software\Test' -Name 'Flag' -Type 'DWord' -Old $null -Scope 'DefaultUser' -RelativePath 'Software\Test'
+            $resDef = Resolve-RollbackTargetPath -BackupEntry $d -DefaultUserMountKey 'HKEY_USERS\Hardening_DefaultUser_42'
+            $resDef.Scope | Should -Be 'DefaultUser'
+            $resDef.RegistryPath | Should -Be 'HKEY_USERS\Hardening_DefaultUser_42\Software\Test'
         }
     }
 }

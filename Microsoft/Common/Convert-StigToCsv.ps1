@@ -3,8 +3,8 @@
   Converts a DISA STIG XCCDF (Manual STIG xml) into CSV files for Invoke-RegistryHardening.ps1.
 .DESCRIPTION
   Parses the "Registry Hive / Registry Path / Value Name / Type / Value" blocks of each rule's check text.
-    settings.csv      unambiguous HKLM registry rules (exact DWORD/String value) -> safe for the engine
-    needs-review.csv  everything else (conditional, ranges, per-user, multi-value, non-registry) with the reason
+    settings.csv      unambiguous HKLM/HKCU registry rules (exact DWORD/String value) -> safe for the engine
+    needs-review.csv  everything else (conditional, ranges, multi-value, non-registry) with the reason
   Treats the XML purely as data. Nothing in it is executed.
 .EXAMPLE
   .\Convert-StigToCsv.ps1 -XccdfFile .\U_MS_Windows_11_STIG_V2R11_Manual-xccdf.xml -OutDir '..\Windows 11' -Prefix stig
@@ -69,7 +69,14 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
     if ($text -match 'Registry Path') {
         foreach ($line in ($text -split "`r?`n")) {
             $l = $line.Trim()
-            if ($l -match '^Registry Hive:\s*(\S+)') { $hive = $Matches[1] }
+            if ($l -match '^Registry Hive:\s*(\S+)') {
+                $rawH = $Matches[1].ToUpperInvariant()
+                $hive = switch ($rawH) {
+                    'HKLM' { 'HKEY_LOCAL_MACHINE' }
+                    'HKCU' { 'HKEY_CURRENT_USER' }
+                    default { $Matches[1] }
+                }
+            }
             elseif ($l -match '^Registry Path:\s*(.+)$') { $path = $Matches[1].Trim() }
             elseif ($l -match '^Value Name:\s*(.+)$') { $cur = @{ Hive = $hive; Path = $path; Name = $Matches[1].Trim() } }
             elseif ($l -match '^(?:Value )?Type:\s*(\S+)' -and $cur) { $cur.Type = $Matches[1] }
@@ -96,7 +103,7 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
         $rawHive = $pathMatches[0].Groups[1].Value.ToUpperInvariant()
         $normHive = if ($rawHive -in @('HKLM', 'HKEY_LOCAL_MACHINE')) { 'HKEY_LOCAL_MACHINE' } else { 'HKEY_CURRENT_USER' }
         $chromePath = $pathMatches[0].Groups[2].Value.Trim().TrimEnd('.').TrimEnd('\')
-        if ($normHive -ne 'HKEY_LOCAL_MACHINE') { Add-Review 'per-user / non-HKLM hive'; continue }
+        if ($normHive -notin @('HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER')) { Add-Review 'unsupported registry hive'; continue }
         $chromeValRe = '(?i)If the\s+(?:(?:value name|key)\s+)?["' + [char]0x201C + ']?([A-Za-z][A-Za-z0-9_]+)["' + [char]0x201D + ']?(?:\s+value name)?\s+does not exist or\s+(?:its value data\s+)?is not set to\s+["' + [char]0x201C + ']?(\d+)[,"' + [char]0x201D + ']?\s*,?\s*(?:then\s+)?this is a finding'
         $vm = [regex]::Match($winSection, $chromeValRe)
         if (-not $vm.Success) {
@@ -142,12 +149,12 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
         if ($pathMatches.Count -gt 1) { Add-Review 'multiple registry paths in prose check'; continue }
         $rawHive = $pathMatches[0].Groups[1].Value.ToUpperInvariant()
         $proseHive = if ($rawHive -in @('HKLM', 'HKEY_LOCAL_MACHINE')) { 'HKEY_LOCAL_MACHINE' } else { 'HKEY_CURRENT_USER' }
-        $prosePath = $pathMatches[0].Groups[2].Value.Trim()
-        if ($proseHive -ne 'HKEY_LOCAL_MACHINE') { Add-Review 'per-user / non-HKLM hive'; continue }
+        $prosePath = $pathMatches[0].Groups[2].Value.Trim().TrimEnd('.').TrimEnd('\')
+        if ($proseHive -notin @('HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER')) { Add-Review 'unsupported registry hive'; continue }
         $usedExtendedProse = $false
         $valMatches = [regex]::Matches($primaryText, '(?i)If the value\s+"([^"]+)"\s+is\s*"?(REG_DWORD|REG_QWORD|REG_SZ)\s*=\s*([^",\r\n]+)"?,?\s*this is not a finding')
         if ($valMatches.Count -eq 0) {
-            $posRe = '(?i)If the value\s+(?:for\s+)?["' + [char]0x201C + ']?([A-Za-z0-9_.\-]+)["' + [char]0x201D + ']?\s+is\s+["' + [char]0x201C + ']?(REG_DWORD|REG_QWORD|REG_SZ)\s*=\s*["' + [char]0x201C + ']?([^"' + [char]0x201D + ',\r\n]+?)["' + [char]0x201D + ']?,?\s*this is not a finding'
+            $posRe = '(?i)If the value\s+(?:for\s+)?["' + [char]0x201C + ']?([A-Za-z0-9_.\-]+)["' + [char]0x201D + ']?\s+is(?:\s+set\s+to)?\s+["' + [char]0x201C + ']?(REG_DWORD|REG_QWORD|REG_SZ)\s*=\s*(?:["' + [char]0x201C + ']([^"' + [char]0x201D + '\r\n]+)["' + [char]0x201D + ']|([^"' + [char]0x201D + ',\r\n]+?)),?\s*this is not a finding'
             $valMatches = [regex]::Matches($primaryText, $posRe)
             $usedExtendedProse = ($valMatches.Count -gt 0)
         }
@@ -158,12 +165,13 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
         }
         if ($valMatches.Count -eq 0) { Add-Review 'registry path found but no exact Value/Type criteria parsed'; continue }
         foreach ($vm in $valMatches) {
+            $parsedVal = if ($vm.Groups.Count -ge 5 -and $vm.Groups[4].Success) { $vm.Groups[4].Value.Trim() } else { $vm.Groups[3].Value.Trim() }
             $tuples += [pscustomobject]@{
                 Hive      = $proseHive
                 Path      = $prosePath
                 Name      = $vm.Groups[1].Value.Trim()
                 Type      = $vm.Groups[2].Value.ToUpperInvariant()
-                Value     = $vm.Groups[3].Value.Trim()
+                Value     = $parsedVal
                 FromProse = $usedExtendedProse
             }
         }
@@ -174,9 +182,9 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
 
     $reason = $null
     if ($naCheckText -match '\bNA\b|\bN/A\b|not applicable') { $reason = 'has an NA/conditional clause' }
-    elseif ($text -match 'one of the following|either|If the system is|If the device is|domain-joined|member of a domain') { $reason = 'conditional / alternative values' }
+    elseif ($text -match 'one of the following|either|also acceptable|If the system is|If the device is|domain-joined|member of a domain') { $reason = 'conditional / alternative values' }
     elseif (($tuples.Name | Select-Object -Unique).Count -ne $tuples.Count) { $reason = 'same value name with several allowed values' }
-    elseif ($tuples | Where-Object { $_.Hive -ne 'HKEY_LOCAL_MACHINE' }) { $reason = 'per-user / non-HKLM hive' }
+    elseif ($tuples | Where-Object { $_.Hive -notin @('HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER') }) { $reason = 'unsupported registry hive' }
     elseif ($tuples | Where-Object { -not $_.Path -or -not $_.Hive }) { $reason = 'registry path/hive not parsed' }
     elseif ($tuples | Where-Object { ($_.Name -match '^\d+$' -and $_.Path -match '(?i)Blocklist|Allowlist') -or $_.Path -match '\\\d+$' }) { $reason = 'list/indexed registry policy' }
     elseif ($tuples | Where-Object { -not (Test-ValidStigRegistryPath $_.Path) -or -not (Test-ValidStigRegistryValueName $_.Name) }) { $reason = 'malformed registry path/name (contains note, parentheses, or extra spaces)' }
@@ -197,9 +205,10 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
             if ($v -match '\bor\b|,' -or $v -notmatch '^(?:0x[0-9a-fA-F]+\s*\()?(\d+)\)?(?:\s|$)') { $reason = "non-exact value: $($t.Value)"; break }
             $val = $Matches[1]
         }
+        $hivePrefix = if ($t.Hive -eq 'HKEY_CURRENT_USER') { 'HKCU' } else { 'HKLM' }
         $rows += [pscustomobject]@{
             Id = $vid; Severity = $sev
-            Path = 'HKLM' + ('\' + $t.Path.Trim('\'))
+            Path = $hivePrefix + ('\' + $t.Path.Trim('\'))
             Name = $t.Name; Type = $typeMap[$t.Type]; Value = $val
             Description = $title; StigId = $stigId
         }
