@@ -1,0 +1,8 @@
+"Id","Severity","Path","Name","Type","Value","Description","StigId"
+"DHCP-REG-001","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters","ActivityLogFlag","DWord","1","Windows Server DHCP must enable audit logging (ActivityLogFlag=1).","DHCP-CIS-001"
+"DHCP-REG-002","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters","DhcpLogDiskSpaceCheckInterval","DWord","50","Windows Server DHCP audit log disk space check interval must be configured (50).","DHCP-CIS-002"
+"DHCP-REG-003","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters","DhcpLogMinSpaceOnDisk","DWord","20","Windows Server DHCP audit log minimum disk space threshold must be configured (20 MB).","DHCP-CIS-003"
+"DHCP-REG-004","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters","DhcpLogFilesMaxSize","DWord","70","Windows Server DHCP audit log maximum total size must be configured (70 MB).","DHCP-CIS-004"
+"DHCP-REG-005","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters","DisableRogueDetection","DWord","0","Windows Server DHCP must keep Active Directory rogue DHCP detection enabled (DisableRogueDetection=0).","DHCP-CIS-005"
+"DHCP-REG-006","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters","DetectConflictRetries","DWord","2","Windows Server DHCP should enable IP conflict detection retries (DetectConflictRetries=2).","DHCP-CIS-006"
+"DHCP-REG-007","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DHCPServer\Parameters","RestoreFlag","DWord","0","Windows Server DHCP RestoreFlag must be 0 during normal operation.","DHCP-CIS-007"

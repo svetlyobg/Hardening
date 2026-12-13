@@ -292,6 +292,20 @@ function Test-BaselineApplicability {
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
+        'DhcpInstalled' {
+            $roles = if ($null -ne $Environment -and $Environment.PSObject.Properties.Name -contains 'InstalledRoles' -and $null -ne $Environment.InstalledRoles) {
+                @($Environment.InstalledRoles)
+            } else { @() }
+            if ($roles -notcontains 'DHCP') {
+                $reason = if ($Language -eq 'bg') {
+                    'Ролята Windows Server DHCP (DHCPServer) не е инсталирана на тази машина.'
+                } else {
+                    'Windows Server DHCP role (DHCPServer) is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
         default {
             $reason = if ($Language -eq 'bg') {
                 "Непозната проверка за приложимост на набор: '$Detect'."
@@ -503,6 +517,7 @@ function Get-HardeningEnvironment {
     $roleServiceMap = [ordered]@{
         IIS       = @('W3SVC')
         DNS       = @('DNS')
+        DHCP      = @('DHCPServer')
         ADDS      = @('NTDS')
         HyperV    = @('vmms')
         Exchange  = @('MSExchangeIS', 'MSExchangeTransport')
