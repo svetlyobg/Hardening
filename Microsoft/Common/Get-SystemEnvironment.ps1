@@ -222,6 +222,20 @@ function Test-BaselineApplicability {
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
+        'IisInstalled' {
+            $roles = if ($null -ne $Environment -and $Environment.PSObject.Properties.Name -contains 'InstalledRoles' -and $null -ne $Environment.InstalledRoles) {
+                @($Environment.InstalledRoles)
+            } else { @() }
+            if ($roles -notcontains 'IIS') {
+                $reason = if ($Language -eq 'bg') {
+                    'Ролята IIS (Web-Server / W3SVC) не е инсталирана на тази машина.'
+                } else {
+                    'IIS (Web-Server / W3SVC) role is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
         default {
             $reason = if ($Language -eq 'bg') {
                 "Непозната проверка за приложимост на набор: '$Detect'."

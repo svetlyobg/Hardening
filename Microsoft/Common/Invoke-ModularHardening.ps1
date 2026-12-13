@@ -160,6 +160,17 @@ function Test-RollbackEntryRestored {
                 default   { return $true }
             }
         }
+        'IIS' {
+            $prevFmt = if ($prev -is [System.Collections.IDictionary] -and $prev.Contains('FormattedValue')) {
+                "$($prev['FormattedValue'])"
+            } elseif ($prev.PSObject.Properties.Name -contains 'FormattedValue') {
+                "$($prev.FormattedValue)"
+            } else { $null }
+            if ($null -ne $prevFmt) {
+                return ((Format-IISCurrentValue -Current $Current) -ieq $prevFmt)
+            }
+            return $true
+        }
         default {
             if ($prev.PSObject.Properties.Name -contains 'Value' -and $Current.PSObject.Properties.Name -contains 'Value') {
                 return ("$($Current.Value)" -ieq "$($prev.Value)")
@@ -204,6 +215,9 @@ function Format-ModularCurrentValue {
         'Script' {
             if ($Current.Error) { return "Error: $($Current.Error)" }
             return "$($Current.Output)"
+        }
+        'IIS' {
+            return (Format-IISCurrentValue -Current $Current)
         }
         default {
             if ($Current.PSObject.Properties.Name -contains 'Value') { return "$($Current.Value)" }
@@ -388,14 +402,15 @@ $backupEntries = [System.Collections.Generic.List[object]]::new()
 $manifestPath = $null
 $manifestDir = $null
 $rpAttempted = $false
-$ctx = [pscustomobject]@{
-    Language    = $Language
-    Environment = $envInfo
-}
-
 if ($Mode -eq 'Apply') {
     $manifestDir = Join-Path $PSScriptRoot ('modular-backup-{0:yyyyMMdd-HHmmss}' -f (Get-Date))
     $manifestPath = Join-Path $manifestDir 'manifest.json'
+}
+$ctx = [pscustomobject]@{
+    Language       = $Language
+    Environment    = $envInfo
+    BackupDir      = $manifestDir
+    IisBackupState = @{}
 }
 
 $isElevated = Test-Admin

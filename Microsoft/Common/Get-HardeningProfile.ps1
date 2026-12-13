@@ -9,7 +9,7 @@ $script:AllowedPolicyTypes = @('Audit', 'Account', 'Right')
 $script:AllowedRisks       = @('Low', 'Medium', 'High')
 $script:AllowedAsrModes    = @('Block', 'Audit', 'Warn')
 $script:AsrModeValueMap    = @{ Block = '1'; Audit = '2'; Warn = '6' }
-$script:DefaultKnownRuleTypes = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'LocalAccount', 'Script')
+$script:DefaultKnownRuleTypes = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'LocalAccount', 'Script')
 $script:AuditOnlyRuleTypes = @('SecurityState', 'Script')
 
 function Get-AvailableBaseline {
@@ -38,6 +38,7 @@ function Get-AvailableBaseline {
         if (Test-Path -LiteralPath $stigCsv) { $csvs += $stigCsv }
         $customCsv = Join-Path $dir.FullName 'custom-settings.csv'
         if (Test-Path -LiteralPath $customCsv) { $csvs += $customCsv }
+        $modCsv = Join-Path $dir.FullName 'modular-settings.csv'
 
         $list.Add([pscustomobject]@{
             Name        = [string]$meta.Name
@@ -47,6 +48,7 @@ function Get-AvailableBaseline {
             Detect      = [string]$meta.Detect
             Folder      = $dir.FullName
             CsvFiles    = $csvs
+            ModularFile = if (Test-Path -LiteralPath $modCsv) { $modCsv } else { $null }
         })
     }
     return @($list | Sort-Object Name)
@@ -728,6 +730,13 @@ function ConvertTo-CanonicalModularCurrent {
                 'Name'    { return "$($Current.Name)" }
                 default   { return "$($Current.Enabled)" }
             }
+        }
+        'IIS' {
+            if (Get-Command 'Format-IISCurrentValue' -ErrorAction SilentlyContinue) {
+                return (Format-IISCurrentValue -Current $Current)
+            }
+            if ($Current.PSObject.Properties.Name -contains 'Value') { return "$($Current.Value)" }
+            return "$Current"
         }
         default {
             if ($Current.PSObject.Properties.Name -contains 'Value') { return "$($Current.Value)" }

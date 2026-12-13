@@ -88,7 +88,7 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
             }
             $res = Resolve-RequestedBaseline -Requested @('Auto') -Available $script:avail -Environment $passiveEnv -Language 'en'
             @($res.Applicable.Name)   | Should -Be @('Edge', 'Firewall')
-            @($res.Inapplicable.Name) | Should -Be @('Chrome', 'Defender', 'Firefox', 'M365Apps')
+            @($res.Inapplicable.Name) | Should -Be @('Chrome', 'Defender', 'Firefox', 'IIS', 'M365Apps')
             ($res.Inapplicable | Where-Object Name -eq 'Defender').Reason | Should -Match 'Passive'
         }
 
@@ -118,11 +118,11 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
             $basic.AsrMode      | Should -BeNullOrEmpty
 
             $rec = Resolve-HardeningProfile -Config $script:config -ProfileName 'Recommended'
-            @($rec.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps')
+            @($rec.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS')
             $rec.AsrMode      | Should -Be 'Audit'
 
             $max = Resolve-HardeningProfile -Config $script:config -ProfileName 'Maximum'
-            @($max.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps')
+            @($max.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS')
             $max.AsrMode      | Should -Be 'Block'
         }
 

@@ -289,10 +289,17 @@ function Invoke-PlanExecution {
     }
 
     if ($modItems.Count -gt 0) {
-        $modCsv = Join-Path $TargetOsDir 'modular-settings.csv'
+        $modFiles = [System.Collections.Generic.List[string]]::new()
+        $osModCsv = Join-Path $TargetOsDir 'modular-settings.csv'
+        if (Test-Path -LiteralPath $osModCsv) { $modFiles.Add($osModCsv) }
+        foreach ($ab in @($availBaselines)) {
+            if ($ab.PSObject.Properties.Name -contains 'ModularFile' -and $ab.ModularFile -and (Test-Path -LiteralPath $ab.ModularFile)) {
+                $modFiles.Add($ab.ModularFile)
+            }
+        }
         $modTypes = @($modItems | ForEach-Object { "$($_.Type)" } | Select-Object -Unique)
         $modSplat = @{
-            RulesFile        = @($modCsv)
+            RulesFile        = @($modFiles)
             Mode             = 'Apply'
             RuleType         = $modTypes
             IncludeId        = @($modItems | ForEach-Object { "$($_.Id)" })
@@ -446,9 +453,16 @@ if (Test-Path -LiteralPath $polCsv) {
 }
 
 # 3. Modular Audit (exclude audit-only providers like SecurityState/Script from the change plan)
+$modFiles = [System.Collections.Generic.List[string]]::new()
 $modCsv = Join-Path $OsDir 'modular-settings.csv'
-if (Test-Path -LiteralPath $modCsv) {
-    $modSplat = @{ RulesFile = @($modCsv); Mode = 'Audit'; Quiet = $true; PassThru = $true; Language = $Language }
+if (Test-Path -LiteralPath $modCsv) { $modFiles.Add($modCsv) }
+foreach ($ab in @($resolvedBaselines.Applicable)) {
+    if ($ab.PSObject.Properties.Name -contains 'ModularFile' -and $ab.ModularFile -and (Test-Path -LiteralPath $ab.ModularFile)) {
+        $modFiles.Add($ab.ModularFile)
+    }
+}
+if ($modFiles.Count -gt 0) {
+    $modSplat = @{ RulesFile = @($modFiles); Mode = 'Audit'; Quiet = $true; PassThru = $true; Language = $Language }
     if ($Severity) { $modSplat.Severity = $Severity }
     if ($RuleType) { $modSplat.RuleType = $RuleType }
     if ($ProfileName -and -not $RuleType) { $modSplat.Profile = $ProfileName; if ($ProfileFile) { $modSplat.ProfileFile = $ProfileFile } }

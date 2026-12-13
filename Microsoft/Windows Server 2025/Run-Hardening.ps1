@@ -152,7 +152,15 @@ if ($ExportGpo) {
 }
 
 if ($Modular) {
-    $splat = @{ RulesFile = @((Join-Path $PSScriptRoot 'modular-settings.csv')); Mode = $Mode; Language = $Language }
+    $modFiles = [System.Collections.Generic.List[string]]::new()
+    $osMod = Join-Path $PSScriptRoot 'modular-settings.csv'
+    if (Test-Path -LiteralPath $osMod) { $modFiles.Add($osMod) }
+    foreach ($ab in @($resolvedBaselines.Applicable)) {
+        if ($ab.PSObject.Properties.Name -contains 'ModularFile' -and $ab.ModularFile -and (Test-Path -LiteralPath $ab.ModularFile)) {
+            $modFiles.Add($ab.ModularFile)
+        }
+    }
+    $splat = @{ RulesFile = @($modFiles); Mode = $Mode; Language = $Language }
     if ($RuleType)         { $splat.RuleType = $RuleType }
     if ($Severity)         { $splat.Severity = $Severity }
     if ($BackupDir)        { $splat.BackupDir = $BackupDir }

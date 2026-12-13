@@ -27,29 +27,29 @@
             }
             Severity   = @('CAT1')
             PolicyType = @('Audit')
-            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState')
+            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS')
             Baselines  = @('Firewall')
         }
         Recommended = @{
             Description = @{
-                en = 'CAT1+CAT2 registry rules, Audit+Account policy, Firewall+Defender (ASR Audit)+Browser+M365Apps baselines, and standard modular checks'
-                bg = 'CAT1+CAT2 регистрови правила, Audit+Account политики, набори Firewall+Defender (ASR Audit)+браузъри+M365Apps и стандартни модулни проверки'
+                en = 'CAT1+CAT2 registry rules, Audit+Account policy, Firewall+Defender (ASR Audit)+Browser+M365Apps+IIS baselines, and standard modular checks'
+                bg = 'CAT1+CAT2 регистрови правила, Audit+Account политики, набори Firewall+Defender (ASR Audit)+браузъри+M365Apps+IIS и стандартни модулни проверки'
             }
             Severity   = @('CAT1', 'CAT2')
             PolicyType = @('Audit', 'Account')
-            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState')
-            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps')
+            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS')
+            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS')
             AsrMode    = 'Audit'
         }
         Maximum = @{
             Description = @{
-                en = 'All CAT1-CAT3 rules, Firewall+Defender (ASR Block)+Browser+M365Apps baselines, including opt-in types (Right, LocalAccount, Script)'
-                bg = 'Всички CAT1-CAT3 правила, набори Firewall+Defender (ASR Block)+браузъри+M365Apps, вкл. opt-in типовете (Right, LocalAccount, Script)'
+                en = 'All CAT1-CAT3 rules, Firewall+Defender (ASR Block)+Browser+M365Apps+IIS baselines, including opt-in types (Right, LocalAccount, Script)'
+                bg = 'Всички CAT1-CAT3 правила, набори Firewall+Defender (ASR Block)+браузъри+M365Apps+IIS, вкл. opt-in типовете (Right, LocalAccount, Script)'
             }
             Severity   = @('CAT1', 'CAT2', 'CAT3')
             PolicyType = @('Audit', 'Account', 'Right')
-            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'LocalAccount', 'Script')
-            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps')
+            RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'LocalAccount', 'Script')
+            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS')
             AsrMode    = 'Block'
         }
     }
@@ -76,6 +76,7 @@
         @{ Engine = 'Registry'; PathMatch = 'WindowsFirewall'; NameMatch = '^AllowLocal(IPsec)?PolicyMerge$'; Value = '0'; Risk = 'High' }
         @{ Engine = 'Registry'; NameMatch = '^ExtensionInstallBlocklist$'; Value = '*'; Risk = 'High' }
         @{ Engine = 'Registry'; Name = 'DefaultCookiesSetting'; Value = '4'; Risk = 'High' }
+        @{ Engine = 'Registry'; PathMatch = 'SCHANNEL\\Protocols'; Risk = 'High' }
 
         # Registry rules: Browser / Office Medium-risk rules (must precede Set catch-alls)
         @{ Engine = 'Registry'; NameMatch = '^(VBAWarnings|blockcontentexecutionfrominternet|macroruntimescanscope)$'; Risk = 'Medium' }
@@ -88,6 +89,7 @@
         @{ Engine = 'Registry'; Set = 'Firewall'; Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'Defender'; Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'M365Apps'; Risk = 'Medium' }
+        @{ Engine = 'Registry'; Set = 'IIS';      Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'Edge';     Risk = 'Low' }
         @{ Engine = 'Registry'; Set = 'Chrome';   Risk = 'Low' }
         @{ Engine = 'Registry'; Set = 'Firefox';  Risk = 'Low' }

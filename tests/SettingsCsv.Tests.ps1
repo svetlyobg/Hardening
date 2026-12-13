@@ -48,7 +48,11 @@ BeforeDiscovery {
                     Name   = $file.Name
                 }
                 $allCsvCases += $entry
-                $registryCsvCases += $entry
+                if ($file.Name -eq 'modular-settings.csv') {
+                    $modularCsvCases += $entry
+                } else {
+                    $registryCsvCases += $entry
+                }
             }
         }
     }
