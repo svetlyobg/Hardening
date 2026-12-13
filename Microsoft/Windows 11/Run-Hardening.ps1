@@ -34,6 +34,7 @@ param(
     [string]$BackupDir,
     [switch]$SkipRestorePoint,
     [ValidateSet('Combined', 'PerRule')][string]$ExportGpo,
+    [switch]$ExportIntune,
     [string]$ExportDir,
     [string]$ReportDir,
     [ValidateSet('Html', 'Json', 'Cklb')][string[]]$ReportFormat = @('Html', 'Json', 'Cklb'),
@@ -42,12 +43,12 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # Validate mutually exclusive modes and dependent parameters
-$exclusiveCount = @($Review.IsPresent, [bool]$ApplyPlan, ($Mode -eq 'Rollback'), [bool]$ExportGpo | Where-Object { $_ }).Count
+$exclusiveCount = @($Review.IsPresent, [bool]$ApplyPlan, ($Mode -eq 'Rollback'), [bool]$ExportGpo, $ExportIntune.IsPresent | Where-Object { $_ }).Count
 if ($exclusiveCount -gt 1) {
     $errMsg = if ($Language -eq 'bg') {
-        '-Review, -ApplyPlan, -Mode Rollback и -ExportGpo са взаимно изключващи се — изберете само едно.'
+        '-Review, -ApplyPlan, -Mode Rollback, -ExportGpo и -ExportIntune са взаимно изключващи се — изберете само едно.'
     } else {
-        '-Review, -ApplyPlan, -Mode Rollback, and -ExportGpo are mutually exclusive - choose only one.'
+        '-Review, -ApplyPlan, -Mode Rollback, -ExportGpo, and -ExportIntune are mutually exclusive - choose only one.'
     }
     throw $errMsg
 }
@@ -148,6 +149,15 @@ if ($ExportGpo) {
     if ($asrMode)   { $splat.AsrMode = $asrMode }
     if ($ExportDir) { $splat.OutDir = $ExportDir }
     & (Join-Path $PSScriptRoot '..\Common\Export-HardeningGpo.ps1') @splat
+    return
+}
+
+if ($ExportIntune) {
+    $splat = @{ SettingsSets = $regSets; TargetOS = 'Windows11'; Language = $Language }
+    if ($Severity)  { $splat.Severity = $Severity }
+    if ($asrMode)   { $splat.AsrMode = $asrMode }
+    if ($ExportDir) { $splat.OutDir = $ExportDir }
+    & (Join-Path $PSScriptRoot '..\Common\Export-HardeningIntune.ps1') @splat
     return
 }
 
