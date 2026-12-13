@@ -1,0 +1,6 @@
+"Id","Severity","StigId","Title","Reason"
+"V-213120","CAT3","AADC-CN-000280","Adobe Acrobat Pro DC Continuous access to unknown websites must be restricted.","unsupported registry hive"
+"V-213121","CAT3","AADC-CN-000285","Adobe Acrobat Pro DC Continuous access to websites must be blocked.","unsupported registry hive"
+"V-213129","CAT1","AADC-CN-001075","The Adobe Acrobat Pro DC Continuous latest security-related software updates must be installed.","not a registry rule (policy/audit/service/manual check)"
+"V-213133","CAT3","AADC-CN-001295","Adobe Acrobat Pro DC Continuous Repair Installation must be disabled.","unsupported registry hive"
+"V-213137","CAT3","AADC-CN-001315","Adobe Acrobat Pro DC Continuous SharePoint and Office365 access must be disabled.","has an NA/conditional clause"

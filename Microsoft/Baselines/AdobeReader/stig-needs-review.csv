@@ -1,0 +1,5 @@
+"Id","Severity","StigId","Title","Reason"
+"V-213180","CAT3","ARDC-CN-000070","Adobe Reader DC must disable the Adobe Repair Installation.","unsupported registry hive"
+"V-213182","CAT3","ARDC-CN-000080","Adobe Reader DC must disable Acrobat Upsell.","unsupported registry hive"
+"V-213185","CAT2","ARDC-CN-000100","Adobe Reader DC must disable Online SharePoint Access.","has an NA/conditional clause"
+"V-213192","CAT1","ARDC-CN-000340","Adobe Reader DC must have the latest Security-related Software Updates installed.","not a registry rule (policy/audit/service/manual check)"

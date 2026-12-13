@@ -66,7 +66,7 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
 
     # collect (hive, path, name, type, value) tuples
     $tuples = @(); $hive = $null; $path = $null; $cur = $null
-    if ($text -match 'Registry Path') {
+    if ($text -match 'Registry Path' -or ($text -match '(?i)navigate to the following:' -and $text -match 'Value Name:')) {
         foreach ($line in ($text -split "`r?`n")) {
             $l = $line.Trim()
             if ($l -match '^Registry Hive:\s*(\S+)') {
@@ -78,6 +78,11 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
                 }
             }
             elseif ($l -match '^Registry Path:\s*(.+)$') { $path = $Matches[1].Trim() }
+            elseif ($l -match '(?i)navigate to the following:\s*(HKEY_LOCAL_MACHINE|HKLM|HKEY_CURRENT_USER|HKCU)(\\.+)$') {
+                $rawH = $Matches[1].ToUpperInvariant()
+                $hive = if ($rawH -in @('HKLM', 'HKEY_LOCAL_MACHINE')) { 'HKEY_LOCAL_MACHINE' } else { 'HKEY_CURRENT_USER' }
+                $path = $Matches[2].Trim().TrimEnd('.').TrimEnd('\')
+            }
             elseif ($l -match '^Value Name:\s*(.+)$') { $cur = @{ Hive = $hive; Path = $path; Name = $Matches[1].Trim() } }
             elseif ($l -match '^(?:Value )?Type:\s*(\S+)' -and $cur) { $cur.Type = $Matches[1] }
             elseif ($l -match '^Value:\s*(.*)$' -and $cur) { $cur.Value = $Matches[1].Trim(); $tuples += [pscustomobject]$cur; $cur = $null }

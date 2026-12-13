@@ -38,7 +38,7 @@
             Severity   = @('CAT1', 'CAT2')
             PolicyType = @('Audit', 'Account')
             RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange')
-            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer')
+            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer')
             AsrMode    = 'Audit'
         }
         Maximum = @{
@@ -49,7 +49,7 @@
             Severity   = @('CAT1', 'CAT2', 'CAT3')
             PolicyType = @('Audit', 'Account', 'Right')
             RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'LocalAccount', 'Script')
-            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer')
+            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'AdobeReader', 'AdobeAcrobat', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'DHCP', 'SqlServer')
             AsrMode    = 'Block'
         }
     }
@@ -98,7 +98,9 @@
         @{ Engine = 'Registry'; Set = 'SqlServer'; Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'Edge';     Risk = 'Low' }
         @{ Engine = 'Registry'; Set = 'Chrome';   Risk = 'Low' }
-        @{ Engine = 'Registry'; Set = 'Firefox';  Risk = 'Low' }
+        @{ Engine = 'Registry'; Set = 'Firefox';      Risk = 'Low' }
+        @{ Engine = 'Registry'; Set = 'AdobeReader';  Risk = 'Low' }
+        @{ Engine = 'Registry'; Set = 'AdobeAcrobat'; Risk = 'Low' }
         @{ Engine = 'Registry'; PathMatch = 'WindowsFirewall';  Risk = 'Medium' }
         @{ Engine = 'Registry'; PathMatch = 'Windows Defender'; Risk = 'Medium' }
 

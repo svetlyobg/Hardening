@@ -306,6 +306,34 @@ function Test-BaselineApplicability {
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
+        'AdobeReaderInstalled' {
+            if ($null -eq $Environment -or -not ($Environment.PSObject.Properties.Name -contains 'AdobeReaderInstalled') -or $null -eq $Environment.AdobeReaderInstalled) {
+                return [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+            if (-not [bool]$Environment.AdobeReaderInstalled) {
+                $reason = if ($Language -eq 'bg') {
+                    'Adobe Acrobat Reader DC не е инсталиран на тази машина.'
+                } else {
+                    'Adobe Acrobat Reader DC is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
+        'AdobeAcrobatInstalled' {
+            if ($null -eq $Environment -or -not ($Environment.PSObject.Properties.Name -contains 'AdobeAcrobatInstalled') -or $null -eq $Environment.AdobeAcrobatInstalled) {
+                return [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+            if (-not [bool]$Environment.AdobeAcrobatInstalled) {
+                $reason = if ($Language -eq 'bg') {
+                    'Adobe Acrobat Professional DC не е инсталиран на тази машина.'
+                } else {
+                    'Adobe Acrobat Professional DC is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
         default {
             $reason = if ($Language -eq 'bg') {
                 "Непозната проверка за приложимост на набор: '$Detect'."
@@ -328,10 +356,12 @@ function Resolve-InstalledSoftwareFromRegistryData {
     )
     if (-not $RegistryReadable) {
         return [pscustomobject]@{
-            EdgeInstalled    = $null
-            ChromeInstalled  = $null
-            FirefoxInstalled = $null
-            OfficeInstalled  = $null
+            EdgeInstalled         = $null
+            ChromeInstalled       = $null
+            FirefoxInstalled      = $null
+            OfficeInstalled       = $null
+            AdobeReaderInstalled  = $null
+            AdobeAcrobatInstalled = $null
         }
     }
 
@@ -354,16 +384,22 @@ function Resolve-InstalledSoftwareFromRegistryData {
     $officeFound = $ClickToRunPresent -or
         $appSet.Contains('winword.exe') -or $appSet.Contains('excel.exe') -or $appSet.Contains('powerpnt.exe') -or $appSet.Contains('outlook.exe') -or $appSet.Contains('msaccess.exe') -or
         (@($names | Where-Object { $_ -match '(?i)^Microsoft (365|Office)\b' }).Count -gt 0)
+    $adobeReaderFound = $appSet.Contains('AcroRd32.exe') -or
+        (@($names | Where-Object { $_ -match '(?i)^Adobe (Acrobat )?Reader\b' }).Count -gt 0)
+    $adobeAcrobatFound = $appSet.Contains('Acrobat.exe') -or
+        (@($names | Where-Object { $_ -match '(?i)^Adobe Acrobat\b' -and $_ -notmatch '(?i)\bReader\b' }).Count -gt 0)
 
     # If a per-user browser was not found anywhere AND per-user profile inspection was incomplete, return $null (fail-open)
     $chromeResult  = if ($chromeFound)  { $true } elseif (-not $PerUserScanComplete) { $null } else { $false }
     $firefoxResult = if ($firefoxFound) { $true } elseif (-not $PerUserScanComplete) { $null } else { $false }
 
     return [pscustomobject]@{
-        EdgeInstalled    = [bool]$edgeFound
-        ChromeInstalled  = $chromeResult
-        FirefoxInstalled = $firefoxResult
-        OfficeInstalled  = [bool]$officeFound
+        EdgeInstalled         = [bool]$edgeFound
+        ChromeInstalled       = $chromeResult
+        FirefoxInstalled      = $firefoxResult
+        OfficeInstalled       = [bool]$officeFound
+        AdobeReaderInstalled  = [bool]$adobeReaderFound
+        AdobeAcrobatInstalled = [bool]$adobeAcrobatFound
     }
 }
 
@@ -585,6 +621,8 @@ function Get-HardeningEnvironment {
         ChromeInstalled        = $software.ChromeInstalled
         FirefoxInstalled       = $software.FirefoxInstalled
         OfficeInstalled        = $software.OfficeInstalled
+        AdobeReaderInstalled   = $software.AdobeReaderInstalled
+        AdobeAcrobatInstalled  = $software.AdobeAcrobatInstalled
         DotNet4Installed       = $dotNet4Installed
     }
 }
