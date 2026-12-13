@@ -7,7 +7,7 @@
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory)][ValidateSet('Windows11', 'Server2025')][string]$TargetOS,
+    [Parameter(Mandatory)][ValidateSet('Windows10', 'Windows11', 'Server2016', 'Server2019', 'Server2022', 'Server2025')][string]$TargetOS,
     [Parameter(Mandatory)][string]$OsDir,
     [string]$ProfileName,
     [string]$ProfileFile,

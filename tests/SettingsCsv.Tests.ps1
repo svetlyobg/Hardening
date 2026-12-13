@@ -3,7 +3,11 @@
 BeforeDiscovery {
     $repoRoot = Split-Path -Parent $PSScriptRoot
     $osDirs = @(
+        (Join-Path $repoRoot 'Microsoft\Windows 10'),
         (Join-Path $repoRoot 'Microsoft\Windows 11'),
+        (Join-Path $repoRoot 'Microsoft\Windows Server 2016'),
+        (Join-Path $repoRoot 'Microsoft\Windows Server 2019'),
+        (Join-Path $repoRoot 'Microsoft\Windows Server 2022'),
         (Join-Path $repoRoot 'Microsoft\Windows Server 2025')
     )
 
@@ -266,7 +270,11 @@ Describe 'Settings CSV validation' {
             foreach ($r in $bRows) { [void]$bIdSet.Add($r.Id) }
 
             foreach ($osDir in @(
+                (Join-Path $RepoRoot 'Microsoft\Windows 10'),
                 (Join-Path $RepoRoot 'Microsoft\Windows 11'),
+                (Join-Path $RepoRoot 'Microsoft\Windows Server 2016'),
+                (Join-Path $RepoRoot 'Microsoft\Windows Server 2019'),
+                (Join-Path $RepoRoot 'Microsoft\Windows Server 2022'),
                 (Join-Path $RepoRoot 'Microsoft\Windows Server 2025')
             )) {
                 $osName = Split-Path -Leaf $osDir

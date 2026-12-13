@@ -9,24 +9,21 @@ BeforeAll {
 Describe 'Unified Invoke-Hardening (Auto-OS + Remote WinRM) and Intune Export' {
 
     Context 'Auto-OS detection (Resolve-TargetOsFromEnvironment)' {
-        It 'selects Windows11 for client build 22000+ and Server2025 for server build 20348+' {
-            $w11 = Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $false; Build = 26300 })
-            $w11.Supported | Should -BeTrue
-            $w11.TargetOS | Should -Be 'Windows11'
-            $w11.OsFolderName | Should -Be 'Windows 11'
+        It 'selects Windows 10/11 and Windows Server 2016/2019/2022/2025 by build number' {
+            (Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $false; Build = 26300 })).TargetOS | Should -Be 'Windows11'
+            (Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $false; Build = 19045 })).TargetOS | Should -Be 'Windows10'
+            (Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $true;  Build = 26100 })).TargetOS | Should -Be 'Server2025'
+            (Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $true;  Build = 20348 })).TargetOS | Should -Be 'Server2022'
+            (Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $true;  Build = 17763 })).TargetOS | Should -Be 'Server2019'
+            (Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $true;  Build = 14393 })).TargetOS | Should -Be 'Server2016'
 
-            $s25 = Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $true; Build = 26100 })
-            $s25.Supported | Should -BeTrue
-            $s25.TargetOS | Should -Be 'Server2025'
-            $s25.OsFolderName | Should -Be 'Windows Server 2025'
-
-            $oldClient = Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $false; Build = 19045 }) -Language en
+            $oldClient = Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $false; Build = 9600 }) -Language en
             $oldClient.Supported | Should -BeFalse
-            $oldClient.Reason | Should -Match '22000'
+            $oldClient.Reason | Should -Match '10240'
 
-            $oldSrv = Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $true; Build = 17763 }) -Language bg
+            $oldSrv = Resolve-TargetOsFromEnvironment -Environment ([pscustomobject]@{ IsServer = $true; Build = 9600 }) -Language bg
             $oldSrv.Supported | Should -BeFalse
-            $oldSrv.Reason | Should -Match '20348'
+            $oldSrv.Reason | Should -Match '14393'
         }
     }
 

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 PowerShell tooling that audits and hardens Windows machines against the DISA STIG. There is no build step or package step; `.github/workflows/test.yml` runs PSScriptAnalyzer and Pester 5 tests on `windows-latest` on push and pull requests, and `.github/workflows/release.yml` creates a GitHub Release when a `v*` tag is pushed.
 
-Only `Microsoft/Common/`, `Microsoft/Windows 11/` and `Microsoft/Windows Server 2025/` hold the current, data-driven automation. `Microsoft/Windows 10/`, `Windows Defender Antivirus/`, `MS Office/` (one `V-xxxxx.ps1`/`.bat` script per finding) and `files/` (STIG zips, STIG Viewer, LGPO, CIS-CAT, SCC) are older material, kept unchanged.
+Only `Microsoft/Common/`, `Microsoft/Baselines/`, `Microsoft/Windows 10/` (V3R6 data-driven CSVs + `Run-Hardening.ps1`), `Microsoft/Windows 11/`, and `Microsoft/Windows Server 2016|2019|2022|2025/` hold the current, data-driven automation. Legacy subfolders inside `Microsoft/Windows 10/`, `Windows Defender Antivirus/`, `MS Office/` (one `V-xxxxx.ps1`/`.bat` script per finding), and `files/` are kept unchanged.
 
 ## Running
 

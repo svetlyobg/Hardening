@@ -1,0 +1,7 @@
+"Id","Severity","Path","Name","Type","Value","Description","StigId"
+"DN4-REG-001","CAT2","HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319","SchUseStrongCrypto","DWord","1",".NET Framework 4.x (64-bit) must enable strong cryptography (TLS 1.2+).","APPNET0075"
+"DN4-REG-002","CAT2","HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319","SchUseStrongCrypto","DWord","1",".NET Framework 4.x (32-bit) must enable strong cryptography (TLS 1.2+).","APPNET0075"
+"DN4-REG-003","CAT2","HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319","SystemDefaultTlsVersions","DWord","1",".NET Framework 4.x (64-bit) must use OS default TLS versions.","APPNET0075"
+"DN4-REG-004","CAT2","HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319","SystemDefaultTlsVersions","DWord","1",".NET Framework 4.x (32-bit) must use OS default TLS versions.","APPNET0075"
+"DN4-REG-005","CAT2","HKLM\SOFTWARE\Microsoft\.NETFramework","OnlyUseLatestCLR","DWord","1",".NET Framework (64-bit) must use the latest installed CLR version.","APPNET0063"
+"DN4-REG-006","CAT2","HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework","OnlyUseLatestCLR","DWord","1",".NET Framework (32-bit) must use the latest installed CLR version.","APPNET0063"

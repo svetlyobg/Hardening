@@ -60,34 +60,36 @@ function Resolve-TargetOsFromEnvironment {
     $isServer = [bool]$Environment.IsServer
     $build = [int]$Environment.Build
     if ($isServer) {
+        if ($build -ge 26100) {
+            return [pscustomobject]@{ TargetOS = 'Server2025'; OsFolderName = 'Windows Server 2025'; Supported = $true; Reason = '' }
+        }
         if ($build -ge 20348) {
-            return [pscustomobject]@{
-                TargetOS     = 'Server2025'
-                OsFolderName = 'Windows Server 2025'
-                Supported    = $true
-                Reason       = ''
-            }
+            return [pscustomobject]@{ TargetOS = 'Server2022'; OsFolderName = 'Windows Server 2022'; Supported = $true; Reason = '' }
+        }
+        if ($build -ge 17763) {
+            return [pscustomobject]@{ TargetOS = 'Server2019'; OsFolderName = 'Windows Server 2019'; Supported = $true; Reason = '' }
+        }
+        if ($build -ge 14393) {
+            return [pscustomobject]@{ TargetOS = 'Server2016'; OsFolderName = 'Windows Server 2016'; Supported = $true; Reason = '' }
         }
         $reason = if ($Language -eq 'bg') {
-            "Неподдържана версия на Windows Server (build $build; изисква се 20348+)."
+            "Неподдържана версия на Windows Server (build $build; изисква се 14393+)."
         } else {
-            "Unsupported Windows Server version (build $build; requires 20348+)."
+            "Unsupported Windows Server version (build $build; requires 14393+)."
         }
         return [pscustomobject]@{ TargetOS = $null; OsFolderName = $null; Supported = $false; Reason = $reason }
     }
 
     if ($build -ge 22000) {
-        return [pscustomobject]@{
-            TargetOS     = 'Windows11'
-            OsFolderName = 'Windows 11'
-            Supported    = $true
-            Reason       = ''
-        }
+        return [pscustomobject]@{ TargetOS = 'Windows11'; OsFolderName = 'Windows 11'; Supported = $true; Reason = '' }
+    }
+    if ($build -ge 10240) {
+        return [pscustomobject]@{ TargetOS = 'Windows10'; OsFolderName = 'Windows 10'; Supported = $true; Reason = '' }
     }
     $reason = if ($Language -eq 'bg') {
-        "Неподдържана клиентска версия на Windows (build $build; изисква се Windows 11 build 22000+)."
+        "Неподдържана клиентска версия на Windows (build $build; изисква се Windows 10/11 build 10240+)."
     } else {
-        "Unsupported Windows client version (build $build; requires Windows 11 build 22000+)."
+        "Unsupported Windows client version (build $build; requires Windows 10/11 build 10240+)."
     }
     return [pscustomobject]@{ TargetOS = $null; OsFolderName = $null; Supported = $false; Reason = $reason }
 }
@@ -162,7 +164,7 @@ if ($remoteTargets.Count -eq 0) {
     if ($PSBoundParameters.ContainsKey('Baseline')) { $fwd.Baseline = $Baseline }
     if ($Severity)              { $fwd.Severity = $Severity }
     if ($Policy)                { $fwd.Policy = $true; $fwd.PolicyType = $PolicyType }
-    if ($osMatch.TargetOS -eq 'Server2025' -and $PSBoundParameters.ContainsKey('Role')) { $fwd.Role = $Role }
+    if ($osMatch.TargetOS -like 'Server*' -and $PSBoundParameters.ContainsKey('Role')) { $fwd.Role = $Role }
     if ($Modular)               { $fwd.Modular = $true }
     if ($RuleType)              { $fwd.RuleType = $RuleType }
     if ($Review)                { $fwd.Review = $true }
@@ -207,10 +209,18 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::Open($stageZip, [IO.Compression.ZipArchiveMode]::Create)
     try {
-        foreach ($sub in @('Common', 'Windows 11', 'Windows Server 2025', 'Baselines')) {
+        foreach ($sub in @('Common', 'Baselines')) {
             $subPath = Join-Path $microsoftRoot $sub
             if (-not (Test-Path -LiteralPath $subPath)) { continue }
             foreach ($f in (Get-ChildItem -LiteralPath $subPath -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psd1', '.csv' })) {
+                $rel = $f.FullName.Substring($microsoftRoot.Length + 1).Replace('\', '/')
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel)
+            }
+        }
+        foreach ($osSub in @('Windows 10', 'Windows 11', 'Windows Server 2016', 'Windows Server 2019', 'Windows Server 2022', 'Windows Server 2025')) {
+            $subPath = Join-Path $microsoftRoot $osSub
+            if (-not (Test-Path -LiteralPath $subPath)) { continue }
+            foreach ($f in (Get-ChildItem -LiteralPath $subPath -File | Where-Object { $_.Extension -in '.ps1', '.csv' })) {
                 $rel = $f.FullName.Substring($microsoftRoot.Length + 1).Replace('\', '/')
                 [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel)
             }

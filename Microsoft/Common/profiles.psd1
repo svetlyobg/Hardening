@@ -38,18 +38,18 @@
             Severity   = @('CAT1', 'CAT2')
             PolicyType = @('Audit', 'Account')
             RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange')
-            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS', 'Exchange')
+            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'SqlServer')
             AsrMode    = 'Audit'
         }
         Maximum = @{
             Description = @{
-                en = 'All CAT1-CAT3 rules, Firewall+Defender (ASR Block)+Browser+M365Apps+IIS+Exchange baselines, including opt-in types (Right, LocalAccount, Script)'
-                bg = 'Всички CAT1-CAT3 правила, набори Firewall+Defender (ASR Block)+браузъри+M365Apps+IIS+Exchange, вкл. opt-in типовете (Right, LocalAccount, Script)'
+                en = 'All CAT1-CAT3 rules, all overlay baselines (ASR Block), including opt-in types (Right, LocalAccount, Script)'
+                bg = 'Всички CAT1-CAT3 правила, всички наслагващи се набори (ASR Block), вкл. opt-in типовете (Right, LocalAccount, Script)'
             }
             Severity   = @('CAT1', 'CAT2', 'CAT3')
             PolicyType = @('Audit', 'Account', 'Right')
             RuleType   = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'LocalAccount', 'Script')
-            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS', 'Exchange')
+            Baselines  = @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'SqlServer')
             AsrMode    = 'Block'
         }
     }
@@ -77,6 +77,7 @@
         @{ Engine = 'Registry'; NameMatch = '^ExtensionInstallBlocklist$'; Value = '*'; Risk = 'High' }
         @{ Engine = 'Registry'; Name = 'DefaultCookiesSetting'; Value = '4'; Risk = 'High' }
         @{ Engine = 'Registry'; PathMatch = 'SCHANNEL\\Protocols'; Risk = 'High' }
+        @{ Engine = 'Registry'; Set = 'SqlServer'; NameMatch = '^(ForceEncryption|LoginMode)$'; Risk = 'High' }
 
         # Registry rules: Browser / Office Medium-risk rules (must precede Set catch-alls)
         @{ Engine = 'Registry'; NameMatch = '^(VBAWarnings|blockcontentexecutionfrominternet|macroruntimescanscope)$'; Risk = 'Medium' }
@@ -90,7 +91,10 @@
         @{ Engine = 'Registry'; Set = 'Defender'; Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'M365Apps'; Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'IIS';      Risk = 'Medium' }
-        @{ Engine = 'Registry'; Set = 'Exchange'; Risk = 'Medium' }
+        @{ Engine = 'Registry'; Set = 'Exchange';  Risk = 'Medium' }
+        @{ Engine = 'Registry'; Set = 'DotNet4';   Risk = 'Medium' }
+        @{ Engine = 'Registry'; Set = 'DNS';       Risk = 'Medium' }
+        @{ Engine = 'Registry'; Set = 'SqlServer'; Risk = 'Medium' }
         @{ Engine = 'Registry'; Set = 'Edge';     Risk = 'Low' }
         @{ Engine = 'Registry'; Set = 'Chrome';   Risk = 'Low' }
         @{ Engine = 'Registry'; Set = 'Firefox';  Risk = 'Low' }

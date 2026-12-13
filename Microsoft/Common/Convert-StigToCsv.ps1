@@ -192,7 +192,9 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
     if ($reason) { Add-Review $reason; continue }
 
     $rows = @()
+    $tupleIdx = 0
     foreach ($t in $tuples) {
+        $tupleIdx++
         $isProseString = ($t.PSObject.Properties.Name -contains 'FromProse') -and $t.FromProse -and ($t.Type -eq 'REG_SZ')
         if ($t.Type -eq 'String' -or $isProseString) {
             if ($t.Value -notmatch '^[^()]+$') { $reason = "complex string value: $($t.Value)"; break }
@@ -206,8 +208,9 @@ foreach ($g in $doc.SelectNodes('//x:Group', $ns)) {
             $val = $Matches[1]
         }
         $hivePrefix = if ($t.Hive -eq 'HKEY_CURRENT_USER') { 'HKCU' } else { 'HKLM' }
+        $rowId = if ($tuples.Count -gt 1) { "$vid-$tupleIdx" } else { $vid }
         $rows += [pscustomobject]@{
-            Id = $vid; Severity = $sev
+            Id = $rowId; Severity = $sev
             Path = $hivePrefix + ('\' + $t.Path.Trim('\'))
             Name = $t.Name; Type = $typeMap[$t.Type]; Value = $val
             Description = $title; StigId = $stigId

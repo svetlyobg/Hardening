@@ -85,10 +85,11 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
                 ChromeInstalled        = $false
                 FirefoxInstalled       = $false
                 OfficeInstalled        = $false
+                DotNet4Installed       = $false
             }
             $res = Resolve-RequestedBaseline -Requested @('Auto') -Available $script:avail -Environment $passiveEnv -Language 'en'
             @($res.Applicable.Name)   | Should -Be @('Edge', 'Firewall')
-            @($res.Inapplicable.Name) | Should -Be @('Chrome', 'Defender', 'Exchange', 'Firefox', 'IIS', 'M365Apps')
+            @($res.Inapplicable.Name) | Should -Be @('Chrome', 'Defender', 'DNS', 'DotNet4', 'Exchange', 'Firefox', 'IIS', 'M365Apps', 'SqlServer')
             ($res.Inapplicable | Where-Object Name -eq 'Defender').Reason | Should -Match 'Passive'
         }
 
@@ -118,11 +119,11 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
             $basic.AsrMode      | Should -BeNullOrEmpty
 
             $rec = Resolve-HardeningProfile -Config $script:config -ProfileName 'Recommended'
-            @($rec.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS', 'Exchange')
+            @($rec.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'SqlServer')
             $rec.AsrMode      | Should -Be 'Audit'
 
             $max = Resolve-HardeningProfile -Config $script:config -ProfileName 'Maximum'
-            @($max.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS', 'Exchange')
+            @($max.Baselines) | Should -Be @('Firewall', 'Defender', 'Edge', 'Chrome', 'Firefox', 'M365Apps', 'IIS', 'Exchange', 'DotNet4', 'DNS', 'SqlServer')
             $max.AsrMode      | Should -Be 'Block'
         }
 

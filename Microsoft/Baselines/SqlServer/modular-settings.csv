@@ -1,0 +1,2 @@
+"Type","Id","Severity","AppliesTo","Target","Property","Op","Value","Risk","Description","StigId"
+"Service","SQL-SVC-001","CAT2","Role:SqlServer","SQLBrowser","StartType","eq","Disabled","Medium","SQL Server Browser service must be disabled when not required.","SQL6-D0-004500"

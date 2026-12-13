@@ -179,5 +179,5 @@ Converter-ите да разпознават тези случаи в XCCDF и �
 5. IIS (т. 3) — **направено** (`Providers/IIS.ps1` + `Microsoft/Baselines/IIS/` по DISA IIS 10.0 Server V3R8 и Site V2R17, със site-by-site / app-pool проверки и `appcmd` backup).
 6. Отчети и `.cklb` (т. 7) — **направено** (`Export-HardeningReport.ps1` + `-ReportDir`/`-ReportFormat` за EN/BG HTML, JSON, STIG Viewer `.cklb` и multi-machine rollup `-MergeReports`).
 7. Отдалечено изпълнение, Intune/GPO експорт (т. 5) — **направено** (`Invoke-Hardening.ps1` с auto-OS + паралелен WinRM и централен rollup; `Export-HardeningIntune.ps1` + `-ExportIntune` за OMA-URI JSON и Intune Remediations / Azure Arc).
-8. Server 2016/2019/2022, Windows 10, AD/DNS/SQL (т. 4).
+8. Server 2016/2019/2022, Windows 10, AD/DNS/SQL (т. 4) — **направено** (Windows 10 V3R6, Server 2016 V2R10 / 2019 V3R9 / 2022 V2R11, `DotNet4` V2R9, `DNS` V2R6, `SqlServer` 2022, `Exchange` 2019/SE; AD Domain/Forest STIG остава по избор).
 9. GUI (т. 6) и Microsoft 365 tenant audit (т. 4).

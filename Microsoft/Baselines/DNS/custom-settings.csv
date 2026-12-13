@@ -1,0 +1,8 @@
+"Id","Severity","Path","Name","Type","Value","Description","StigId"
+"DNS-REG-001","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DNS\Parameters","EnableDnsSec","DWord","1","Windows Server DNS must enable DNSSEC validation support.","WSDN-00-000010"
+"DNS-REG-002","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DNS\Parameters","SecureResponses","DWord","1","Windows Server DNS must secure cache against pollution (SecureResponses=1).","WSDN-00-000015"
+"DNS-REG-003","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DNS\Parameters","CacheLockingPercent","DWord","100","Windows Server DNS cache locking percent must be set to 100.","WSDN-00-000016"
+"DNS-REG-004","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DNS\Parameters","SocketPoolSize","DWord","2500","Windows Server DNS socket pool size must be 2500 or greater.","WSDN-00-000017"
+"DNS-REG-005","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DNS\Parameters","EnableVersionQuery","DWord","0","Windows Server DNS must disable version query disclosure.","WSDN-00-000020"
+"DNS-REG-006","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DNS\Parameters","EventLogLevel","DWord","4","Windows Server DNS must log all events (EventLogLevel=4).","WSDN-00-000030"
+"DNS-REG-007","CAT2","HKLM\SYSTEM\CurrentControlSet\Services\DNS\Parameters","SendPort","DWord","0","Windows Server DNS must use randomized source ports (SendPort=0).","WSDN-00-000018"

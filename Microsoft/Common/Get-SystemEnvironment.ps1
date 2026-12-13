@@ -250,6 +250,48 @@ function Test-BaselineApplicability {
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
+        'DotNet4Installed' {
+            if ($null -eq $Environment -or -not ($Environment.PSObject.Properties.Name -contains 'DotNet4Installed') -or $null -eq $Environment.DotNet4Installed) {
+                return [pscustomobject]@{ Applicable = $true; Reason = '' }
+            }
+            if (-not [bool]$Environment.DotNet4Installed) {
+                $reason = if ($Language -eq 'bg') {
+                    'Microsoft .NET Framework 4.x не е инсталиран на тази машина.'
+                } else {
+                    'Microsoft .NET Framework 4.x is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
+        'DnsInstalled' {
+            $roles = if ($null -ne $Environment -and $Environment.PSObject.Properties.Name -contains 'InstalledRoles' -and $null -ne $Environment.InstalledRoles) {
+                @($Environment.InstalledRoles)
+            } else { @() }
+            if ($roles -notcontains 'DNS') {
+                $reason = if ($Language -eq 'bg') {
+                    'Ролята Windows Server DNS не е инсталирана на тази машина.'
+                } else {
+                    'Windows Server DNS role is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
+        'SqlServerInstalled' {
+            $roles = if ($null -ne $Environment -and $Environment.PSObject.Properties.Name -contains 'InstalledRoles' -and $null -ne $Environment.InstalledRoles) {
+                @($Environment.InstalledRoles)
+            } else { @() }
+            if ($roles -notcontains 'SqlServer') {
+                $reason = if ($Language -eq 'bg') {
+                    'Microsoft SQL Server не е инсталиран на тази машина.'
+                } else {
+                    'Microsoft SQL Server is not installed on this machine.'
+                }
+                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            }
+            return [pscustomobject]@{ Applicable = $true; Reason = '' }
+        }
         default {
             $reason = if ($Language -eq 'bg') {
                 "Непозната проверка за приложимост на набор: '$Detect'."
@@ -459,11 +501,12 @@ function Get-HardeningEnvironment {
 
     # Installed roles via read-only service presence (works on both Client & Server without elevation)
     $roleServiceMap = [ordered]@{
-        IIS      = @('W3SVC')
-        DNS      = @('DNS')
-        ADDS     = @('NTDS')
-        HyperV   = @('vmms')
-        Exchange = @('MSExchangeIS', 'MSExchangeTransport')
+        IIS       = @('W3SVC')
+        DNS       = @('DNS')
+        ADDS      = @('NTDS')
+        HyperV    = @('vmms')
+        Exchange  = @('MSExchangeIS', 'MSExchangeTransport')
+        SqlServer = @('MSSQLSERVER', 'MSSQL$*')
     }
     $installedRoles = @()
     foreach ($rName in $roleServiceMap.Keys) {
@@ -474,6 +517,7 @@ function Get-HardeningEnvironment {
             }
         }
     }
+    $dotNet4Installed = (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full')
 
     # Microsoft Defender Antivirus presence and running mode (read-only; fail-open on unreadable status)
     $defenderSvc = Get-Service -Name 'WinDefend' -ErrorAction SilentlyContinue
@@ -526,12 +570,13 @@ function Get-HardeningEnvironment {
         ChromeInstalled        = $software.ChromeInstalled
         FirefoxInstalled       = $software.FirefoxInstalled
         OfficeInstalled        = $software.OfficeInstalled
+        DotNet4Installed       = $dotNet4Installed
     }
 }
 
 function Test-HardeningCompatibility {
     param(
-        [Parameter(Mandatory)][ValidateSet('Windows11', 'Server2025')][string]$TargetOS,
+        [Parameter(Mandatory)][ValidateSet('Windows10', 'Windows11', 'Server2016', 'Server2019', 'Server2022', 'Server2025')][string]$TargetOS,
         [string]$Mode = 'Audit',
         [string]$Role = 'Member',
         [switch]$Policy,
@@ -548,7 +593,16 @@ function Test-HardeningCompatibility {
         Write-Host ("System: {0} | Edition: {1} | Release: {2} | Build: {3} | Role: {4} | Join: {5} | Platform: {6} | Roles: {7}" -f $envInfo.Caption, $envInfo.Edition, $envInfo.Release, $envInfo.FullBuild, $envInfo.RoleName, $envInfo.JoinType, $envInfo.Platform, $rolesLabel) -ForegroundColor DarkCyan
     }
 
-    if ($TargetOS -eq 'Windows11') {
+    if ($TargetOS -eq 'Windows10') {
+        if ($envInfo.IsServer -or $envInfo.Build -lt 10240 -or $envInfo.Build -ge 22000) {
+            $supported = $false
+            $warnings += if ($Language -eq 'bg') {
+                "НЕПОДДЪРЖАНА ВЕРСИЯ НА WINDOWS: Засечено е '$($envInfo.Caption)' (build $($envInfo.FullBuild)). Този набор правила е за Windows 10 (build 10240–21999)."
+            } else {
+                "UNSUPPORTED WINDOWS VERSION: Detected '$($envInfo.Caption)' (build $($envInfo.FullBuild)). This rule set targets Windows 10 (build 10240-21999)."
+            }
+        }
+    } elseif ($TargetOS -eq 'Windows11') {
         if ($envInfo.IsServer -or $envInfo.Build -lt 22000) {
             $supported = $false
             $warnings += if ($Language -eq 'bg') {
@@ -561,6 +615,23 @@ function Test-HardeningCompatibility {
                 "Засечен е Windows Home ($($envInfo.Edition)): скриптът работи през регистъра/auditpol/secedit, но някои ключове под '...\Policies\...' се прилагат само в Pro/Enterprise."
             } else {
                 "Windows Home ($($envInfo.Edition)) detected: registry/auditpol/secedit rules will run, but some '...\Policies\...' keys are only honored on Pro/Enterprise."
+            }
+        }
+    } elseif ($TargetOS -in 'Server2016', 'Server2019', 'Server2022') {
+        $minBuild = switch ($TargetOS) { 'Server2016' { 14393 } 'Server2019' { 17763 } 'Server2022' { 20348 } }
+        if (-not $envInfo.IsServer -or $envInfo.Build -lt $minBuild) {
+            $supported = $false
+            $warnings += if ($Language -eq 'bg') {
+                "НЕПОДДЪРЖАНА ВЕРСИЯ НА WINDOWS: Засечено е '$($envInfo.Caption)' (build $($envInfo.FullBuild)). Този набор правила е за $TargetOS (build $minBuild+)."
+            } else {
+                "UNSUPPORTED WINDOWS VERSION: Detected '$($envInfo.Caption)' (build $($envInfo.FullBuild)). This rule set targets $TargetOS (build $minBuild+)."
+            }
+        }
+        if ($Policy -and $envInfo.IsDC -and $Role -ne 'DC') {
+            $warnings += if ($Language -eq 'bg') {
+                "Тази машина е Domain Controller, но е избран -Role Member. Използвайте -Role DC за правилата за Domain Controller."
+            } else {
+                "This machine is a Domain Controller, but -Role Member is selected. Use -Role DC for Domain Controller rules."
             }
         }
     } elseif ($TargetOS -eq 'Server2025') {
