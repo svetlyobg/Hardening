@@ -12,7 +12,11 @@
 
 [Български](#български) · [English](#english)
 
-![Hardening Audit Output](docs/screenshot.png)
+| Audit (EN / BG) | Review & Risk Preview (`-Review`) |
+|---|---|
+| ![Hardening Audit Output](docs/screenshot.png) | ![Hardening Review and Risk Preview](docs/screenshot-review.png) |
+| **HTML Compliance Report (`-ReportDir`)** | **Microsoft Entra ID V1R2 Audit (`Invoke-EntraAudit.ps1`)** |
+| ![HTML Compliance Report](docs/screenshot-report.png) | ![Microsoft Entra ID STIG Audit](docs/screenshot-entra.png) |
 
 ---
 
