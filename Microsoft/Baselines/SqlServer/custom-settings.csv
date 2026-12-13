@@ -1,5 +1,0 @@
-"Id","Severity","Path","Name","Type","Value","Description","StigId"
-"SQL-REG-001","CAT1","HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQLServer\SuperSocketNetLib","ForceEncryption","DWord","1","SQL Server 2022 default instance must force TLS encryption for client connections.","SQL6-D0-004400"
-"SQL-REG-002","CAT2","HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQLServer\SuperSocketNetLib","HideInstance","DWord","1","SQL Server 2022 default instance must hide its instance name from SQL Browser discovery.","SQL6-D0-004500"
-"SQL-REG-003","CAT2","HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQLServer","AuditLevel","DWord","3","SQL Server 2022 default instance must audit both successful and failed logins (AuditLevel=3).","SQL6-D0-001400"
-"SQL-REG-004","CAT1","HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQLServer","LoginMode","DWord","1","SQL Server 2022 default instance must use Windows Authentication mode (LoginMode=1).","SQL6-D0-003800"

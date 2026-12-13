@@ -9,7 +9,7 @@ $script:AllowedPolicyTypes = @('Audit', 'Account', 'Right')
 $script:AllowedRisks       = @('Low', 'Medium', 'High')
 $script:AllowedAsrModes    = @('Block', 'Audit', 'Warn')
 $script:AsrModeValueMap    = @{ Block = '1'; Audit = '2'; Warn = '6' }
-$script:DefaultKnownRuleTypes = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'MySQL', 'LocalAccount', 'Script')
+$script:DefaultKnownRuleTypes = @('Service', 'Feature', 'Firewall', 'Defender', 'SecurityState', 'IIS', 'Exchange', 'MySQL', 'SqlServer', 'LocalAccount', 'Script')
 $script:AuditOnlyRuleTypes = @('SecurityState', 'Script')
 
 function Get-AvailableBaseline {
@@ -748,6 +748,13 @@ function ConvertTo-CanonicalModularCurrent {
         'MySQL' {
             if (Get-Command 'Format-MySQLCurrentValue' -ErrorAction SilentlyContinue) {
                 return (Format-MySQLCurrentValue -Current $Current)
+            }
+            if ($Current.PSObject.Properties.Name -contains 'Value') { return "$($Current.Value)" }
+            return "$Current"
+        }
+        'SqlServer' {
+            if (Get-Command 'Format-SqlServerCurrentValue' -ErrorAction SilentlyContinue) {
+                return (Format-SqlServerCurrentValue -Current $Current)
             }
             if ($Current.PSObject.Properties.Name -contains 'Value') { return "$($Current.Value)" }
             return "$Current"
