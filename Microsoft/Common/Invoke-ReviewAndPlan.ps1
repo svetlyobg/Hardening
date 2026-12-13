@@ -21,6 +21,8 @@ param(
     [switch]$NoPrompt,
     [string]$SavePlan,
     [string]$ApplyPlan,
+    [string]$ReportDir,
+    [ValidateSet('Html', 'Json', 'Cklb')][string[]]$ReportFormat = @('Html', 'Json', 'Cklb'),
     [switch]$SkipRestorePoint,
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
@@ -354,6 +356,12 @@ $profCfg = Import-HardeningProfileConfig -Path $profPath -Language $Language
 
 $planItems = [System.Collections.Generic.List[object]]::new()
 $displayItems = [System.Collections.Generic.List[object]]::new()
+$allAuditRows = [System.Collections.Generic.List[object]]::new()
+$needsReviewFiles = [System.Collections.Generic.List[object]]::new()
+foreach ($nrName in @('stig-needs-review.csv', 'policy-needs-review.csv')) {
+    $nrPath = Join-Path $OsDir $nrName
+    if (Test-Path -LiteralPath $nrPath) { $needsReviewFiles.Add([pscustomobject]@{ Set = 'OS'; Path = $nrPath }) }
+}
 
 # 1. Registry Audit (OS + requested applicable baselines)
 $osRegFiles = @('stig-settings.csv', 'custom-settings.csv' | ForEach-Object { Join-Path $OsDir $_ } | Where-Object { Test-Path -LiteralPath $_ })
@@ -374,6 +382,8 @@ if ($Baseline -and $Baseline.Count -gt 0) {
         if ($ab.CsvFiles.Count -gt 0) {
             $regSets += @{ Set = $ab.Name; Files = $ab.CsvFiles }
         }
+        $bNr = Join-Path $ab.Folder 'stig-needs-review.csv'
+        if (Test-Path -LiteralPath $bNr) { $needsReviewFiles.Add([pscustomobject]@{ Set = $ab.Name; Path = $bNr }) }
     }
 }
 
@@ -381,6 +391,7 @@ if ($regSets.Count -gt 0) {
     $regSplat = @{ SettingsSets = $regSets; Mode = 'Audit'; AsrMode = $AsrMode; Quiet = $true; PassThru = $true; Language = $Language }
     if ($Severity) { $regSplat.Severity = $Severity }
     $regAudit = & (Join-Path $PSScriptRoot 'Invoke-RegistryHardening.ps1') @regSplat
+    foreach ($rAll in @($regAudit.Rows)) { $allAuditRows.Add($rAll) }
     foreach ($row in @($regAudit.Rows | Where-Object { $_.State -eq 'DIFF' })) {
         $risk = Get-RuleRiskLevel -Rule $row.Rule -Engine 'Registry' -Config $profCfg
         $rowSet = if ($row.PSObject.Properties.Name -contains 'Set' -and $row.Set) { "$($row.Set)" } else { 'OS' }
@@ -422,6 +433,7 @@ if (Test-Path -LiteralPath $polCsv) {
         $polSplat = @{ PolicyFile = $polCsv; Mode = 'Audit'; Type = $PolicyType; Role = $Role; Quiet = $true; PassThru = $true; Language = $Language }
         if ($Severity) { $polSplat.Severity = $Severity }
         $polAudit = & (Join-Path $PSScriptRoot 'Invoke-PolicyHardening.ps1') @polSplat
+        foreach ($pAll in @($polAudit.Rows)) { $allAuditRows.Add($pAll) }
         foreach ($row in @($polAudit.Rows | Where-Object { $_.State -eq 'DIFF' })) {
             $risk = Get-RuleRiskLevel -Rule $row.Rule -Engine 'Policy' -Config $profCfg
             $planItems.Add([ordered]@{
@@ -475,6 +487,7 @@ if ($modFiles.Count -gt 0) {
         Write-Warning (Format-ModularNeedsAdminWarning -Ids $needsAdminIds -Language $Language)
     }
     foreach ($row in @($modAudit.Rows)) {
+        $allAuditRows.Add($row)
         if ($null -ne $row.Rule -and $managedAsrGuids.Count -gt 0) {
             $asrDup = Test-ModularAsrManagedByBaseline -Item $row.Rule -ManagedAsrGuids $managedAsrGuids -AsrMode $AsrMode -Language $Language
             if ($asrDup.IsManaged) {
@@ -537,6 +550,22 @@ $planDoc = [pscustomobject]@{
         JoinType     = $envInfo.JoinType
     }
     Items         = @($planItems)
+}
+
+if ($ReportDir) {
+    $repSplat = @{
+        Rows             = @($allAuditRows)
+        NeedsReviewFiles = @($needsReviewFiles)
+        OutDir           = $ReportDir
+        Format           = $ReportFormat
+        TargetOS         = $TargetOS
+        ProfileName      = $ProfileName
+        Mode             = 'Audit'
+        HostName         = $env:COMPUTERNAME
+        Environment      = $envInfo
+        Language         = $Language
+    }
+    & (Join-Path $PSScriptRoot 'Export-HardeningReport.ps1') @repSplat
 }
 
 if ($planItems.Count -eq 0 -and $displayItems.Count -eq 0) {

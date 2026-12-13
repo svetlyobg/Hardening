@@ -3,6 +3,7 @@ Microsoft/Common/backup-*.json
 Microsoft/Common/policy-backup-*/
 Microsoft/Common/modular-backup-*/
 Microsoft/Common/gpo-export-*/
+Microsoft/Common/report-*/
 
 # STIG update check reports, baseline and downloads (Get-StigUpdates.ps1)
 Microsoft/Common/stig-updates/

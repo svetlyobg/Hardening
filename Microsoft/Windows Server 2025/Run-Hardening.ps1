@@ -37,6 +37,8 @@ param(
     [switch]$SkipRestorePoint,
     [ValidateSet('Combined', 'PerRule')][string]$ExportGpo,
     [string]$ExportDir,
+    [string]$ReportDir,
+    [ValidateSet('Html', 'Json', 'Cklb')][string[]]$ReportFormat = @('Html', 'Json', 'Cklb'),
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 $ErrorActionPreference = 'Stop'
@@ -127,6 +129,7 @@ if ($Review -or $ApplyPlan) {
     if ($NoPrompt)                      { $splat.NoPrompt = $true }
     if ($SavePlan)                      { $splat.SavePlan = $SavePlan }
     if ($ApplyPlan)                     { $splat.ApplyPlan = $ApplyPlan }
+    if ($ReportDir)                     { $splat.ReportDir = $ReportDir; $splat.ReportFormat = $ReportFormat }
     if ($SkipRestorePoint)              { $splat.SkipRestorePoint = $true }
     if ($WhatIfPreference)              { $splat.WhatIf = $true }
     & (Join-Path $PSScriptRoot '..\Common\Invoke-ReviewAndPlan.ps1') @splat
@@ -166,7 +169,11 @@ if ($Modular) {
     if ($BackupDir)        { $splat.BackupDir = $BackupDir }
     if ($SkipRestorePoint) { $splat.SkipRestorePoint = $true }
     if ($WhatIfPreference) { $splat.WhatIf = $true }
-    & (Join-Path $PSScriptRoot '..\Common\Invoke-ModularHardening.ps1') @splat
+    if ($ReportDir)        { $splat.PassThru = $true }
+    $modRes = & (Join-Path $PSScriptRoot '..\Common\Invoke-ModularHardening.ps1') @splat
+    if ($ReportDir -and $modRes) {
+        & (Join-Path $PSScriptRoot '..\Common\Export-HardeningReport.ps1') -Rows @($modRes.Rows) -OutDir $ReportDir -Format $ReportFormat -TargetOS 'Server2025' -ProfileName $HardeningProfile -Mode $Mode -Environment $compat.Environment -Language $Language
+    }
     return
 }
 
@@ -176,7 +183,13 @@ if ($Policy) {
     if ($BackupDir) { $splat.BackupDir = $BackupDir }
     if ($SkipRestorePoint) { $splat.SkipRestorePoint = $true }
     if ($WhatIfPreference) { $splat.WhatIf = $true }
-    & (Join-Path $PSScriptRoot '..\Common\Invoke-PolicyHardening.ps1') @splat
+    if ($ReportDir)        { $splat.PassThru = $true }
+    $polRes = & (Join-Path $PSScriptRoot '..\Common\Invoke-PolicyHardening.ps1') @splat
+    if ($ReportDir -and $polRes) {
+        $polNr = Join-Path $PSScriptRoot 'policy-needs-review.csv'
+        $nrList = if (Test-Path -LiteralPath $polNr) { @([pscustomobject]@{ Set = 'OS'; Path = $polNr }) } else { @() }
+        & (Join-Path $PSScriptRoot '..\Common\Export-HardeningReport.ps1') -Rows @($polRes.Rows) -NeedsReviewFiles $nrList -OutDir $ReportDir -Format $ReportFormat -TargetOS 'Server2025' -ProfileName $HardeningProfile -Mode $Mode -Environment $compat.Environment -Language $Language
+    }
     return
 }
 
@@ -187,4 +200,15 @@ if ($Severity)         { $splat.Severity = $Severity }
 if ($BackupFile)       { $splat.BackupFile = $BackupFile }
 if ($SkipRestorePoint) { $splat.SkipRestorePoint = $true }
 if ($WhatIfPreference) { $splat.WhatIf = $true }
-& (Join-Path $PSScriptRoot '..\Common\Invoke-RegistryHardening.ps1') @splat
+if ($ReportDir)        { $splat.PassThru = $true }
+$regRes = & (Join-Path $PSScriptRoot '..\Common\Invoke-RegistryHardening.ps1') @splat
+if ($ReportDir -and $regRes) {
+    $nrList = [System.Collections.Generic.List[object]]::new()
+    $osNr = Join-Path $PSScriptRoot 'stig-needs-review.csv'
+    if (Test-Path -LiteralPath $osNr) { $nrList.Add([pscustomobject]@{ Set = 'OS'; Path = $osNr }) }
+    foreach ($ab in @($resolvedBaselines.Applicable)) {
+        $bNr = Join-Path $ab.Folder 'stig-needs-review.csv'
+        if (Test-Path -LiteralPath $bNr) { $nrList.Add([pscustomobject]@{ Set = $ab.Name; Path = $bNr }) }
+    }
+    & (Join-Path $PSScriptRoot '..\Common\Export-HardeningReport.ps1') -Rows @($regRes.Rows) -NeedsReviewFiles @($nrList) -OutDir $ReportDir -Format $ReportFormat -TargetOS 'Server2025' -ProfileName $HardeningProfile -Mode $Mode -Environment $compat.Environment -Language $Language
+}
