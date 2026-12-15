@@ -41,17 +41,26 @@ read-only "before" Audit, so you can check the setup anywhere first.
    ```
 4. Run the matrix row's command below. Use the console, not RDP/WinRM, for Firewall-related
    rows: High-risk Firewall changes are skipped on purpose while a remote session is active.
+   A Hyper-V **Enhanced Session** is an RDP session too: switch the VM window to Basic Session
+   (**View** → untick **Enhanced Session**). `qwinsta` must show `>console` as the active session.
 5. Attach `roundtrip-summary.md` to issue #4 and tick the row. On FAIL, also attach the
    `<Engine>\*\hardening-report.json` files and `transcript.txt`, then revert the VM checkpoint.
 
 `-IgnoreId <Id,...>` excludes rows whose values change by themselves (for example a service
 that Windows restarts). Write down every ignored Id and the reason in the issue.
 
+Known rows that change by themselves:
+- `V-213431` (Defender `DisableAutoExclusions`): on Windows 11 the value was written and verified
+  by Apply, then gone in the next Audit, and later present again without any Apply. Defender
+  (Tamper Protection) manages its own policy values. Rollback was still exact.
+
 ## Test matrix
 
 ### 1. Windows 11 (Basic / Recommended, System Restore, HKCU M365Apps)
 
-VM: Windows 11 Pro, Microsoft 365 Apps installed, at least one local user who has signed in once.
+VM: Windows 11 Pro, Microsoft 365 Apps installed, a second local user who has signed in once
+(`net user testuser <password> /add`, sign in, sign out), and System Restore turned on
+(`Enable-ComputerRestore -Drive "C:\"`; it is often off on VMs, and the restore point check then fails).
 
 ```powershell
 .\tests\vm\Invoke-VmRoundTrip.ps1 -Engine Registry -Profile Basic
@@ -63,7 +72,18 @@ Also check by hand:
 - [ ] A restore point "Hardening ..." exists after the first Apply (`Get-ComputerRestorePoint`).
 - [ ] M365Apps HKCU rows: Apply wrote both the signed-in user's hive and `C:\Users\Default\NTUSER.DAT`.
       After the run, `reg query HKU` shows no leftover `Hardening_DefaultUser_*` hive.
-- [ ] Sign out the second user before Rollback once, so that the offline-profile hive branch is used.
+- [ ] Rollback for a user who signed out after Apply (offline-profile hive branch). Apply only
+      writes the hives of users who are signed in, and the round-trip script runs Rollback seconds
+      after Apply, so this check is manual. From the checkpoint:
+      1. As the first user: Start → user icon → **Switch user** → sign in as the second user, then
+         switch back. Leave the second user signed in.
+      2. In `Microsoft\Windows 11`, as Administrator:
+         `.\Run-Hardening.ps1 -Mode Apply -Baseline M365Apps -SkipRestorePoint`
+         The new `backup-*.json` must contain `UserProfile` entries for **both** user SIDs.
+      3. Sign the second user out (Task Manager → **Users** → right-click → **Sign out**).
+      4. `.\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-<timestamp>.json`
+         It must finish without `Rollback INCOMPLETE`, and `reg query HKU` must show no leftover
+         `Hardening_*` hive.
 
 ### 2. Windows Server 2025 (OS + Policy + Modular)
 
