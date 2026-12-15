@@ -52,7 +52,7 @@ OS-independent STIGs in `Microsoft/Baselines/<Name>/`. Select them with `-Baseli
 | `AdobeAcrobat` | Adobe Acrobat Pro DC Continuous V2R1 | Acrobat installed |
 | `DotNet4` | Microsoft .NET Framework 4.0 V2R9 | .NET 4 present |
 | `IIS` | IIS 10.0 Server V3R8 + Site V2R17 | IIS role installed |
-| `Exchange` | Exchange 2019/SE Mailbox V2R4 + Edge V2R3 | Exchange installed |
+| `Exchange` | Exchange 2019/SE Mailbox V2R4 + Edge V2R3 (unit tests only, no live VM test yet: [#15](https://github.com/svetlyobg/Hardening/issues/15)) | Exchange installed |
 | `DNS` | Windows Server DNS V2R6 | DNS role installed |
 | `DHCP` | DHCP Server hardening overlay | DHCP role installed |
 | `SqlServer` | SQL Server 2022 Instance V1R4 + Database V1R3 (works on 2016–2025) | SQL Server installed |
