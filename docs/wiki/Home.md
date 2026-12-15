@@ -12,6 +12,8 @@ PowerShell tooling that **audits and hardens Windows against the DISA STIG**: Wi
 | Page | What you find there |
 |---|---|
 | [Quick Start](Quick-Start) | Audit → Review → Rollback in three steps (EN / BG) |
+| [Parameters](Parameters) | every `Run-Hardening.ps1` parameter, examples, what cannot be combined |
+| [Folder Structure](Folder-Structure) | what is in each folder, where backups and reports go |
 | [Supported Systems and Baselines](Supported-Systems-and-Baselines) | OS rule sets, the 16 overlay baselines, Entra ID |
 | [Profiles and Risk Levels](Profiles-and-Risk-Levels) | `Basic` / `Recommended` / `Maximum`, `RiskRules`, plans, lockout guards |
 | [Reporting and STIG Viewer](Reporting-and-STIG-Viewer) | HTML / JSON reports, `.cklb` checklists, `-MergeReports` |

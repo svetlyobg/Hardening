@@ -5,6 +5,8 @@
 - [Бърз старт (БГ)](Quick-Start#бърз-старт-бг)
 
 **Reference**
+- [Parameters](Parameters)
+- [Folder Structure](Folder-Structure)
 - [Supported Systems and Baselines](Supported-Systems-and-Baselines)
 - [Profiles and Risk Levels](Profiles-and-Risk-Levels)
 - [Reporting and STIG Viewer](Reporting-and-STIG-Viewer)

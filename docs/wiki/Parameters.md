@@ -1,0 +1,65 @@
+# Parameters
+
+> **БГ:** Всички параметри на `Run-Hardening.ps1` с примери. Скриптът е еднакъв във всяка OS папка; само сървърните версии имат `-Role`. Пускайте го като Администратор за `-Policy`, `Apply` и `Rollback`.
+
+Run `Run-Hardening.ps1` from the folder of your OS (`Microsoft\Windows 11`, `Microsoft\Windows Server 2025`, ...). The six wrappers are the same except for the target OS and the Server `-Role` parameter. To have the OS detected for you, or to run against other machines over WinRM, use `Microsoft\Common\Invoke-Hardening.ps1` instead (see [Remote, Intune and GPO](Remote-Intune-and-GPO)).
+
+## Examples
+
+```powershell
+cd "Microsoft\Windows 11"
+.\Run-Hardening.ps1                                                    # registry rules, audit only
+.\Run-Hardening.ps1 -Language bg                                       # audit with Bulgarian output
+.\Run-Hardening.ps1 -Profile Recommended -ReportDir ..\..\report       # audit + HTML / JSON / .cklb report
+.\Run-Hardening.ps1 -Policy                                            # audit policy + account policy, audit only
+.\Run-Hardening.ps1 -Policy -Mode Apply -PolicyType Audit -WhatIf      # preview changes
+.\Run-Hardening.ps1 -Policy -Mode Apply -PolicyType Audit              # apply (saves a backup first)
+.\Run-Hardening.ps1 -Review -Profile Recommended                       # all engines, Risk table, Y/N prompt
+.\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-YYYYMMDD-HHMMSS.json
+```
+
+If script execution is blocked by the ExecutionPolicy (this affects only the current PowerShell window):
+
+```powershell
+Set-ExecutionPolicy Bypass -Scope Process
+.\Run-Hardening.ps1
+```
+
+Or as a one-off run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1
+```
+
+## `Run-Hardening.ps1` parameters
+
+| Parameter | Values | Default | Description |
+|---|---|---|---|
+| `-Mode` | `Audit`, `Apply`, `Rollback` | `Audit` | Read-only audit, apply changes, or restore from a backup. |
+| `-Profile` | name from `profiles.psd1` | — | Preset or custom profile (`Basic`, `Recommended`, `Maximum`, ...). See [Profiles and Risk Levels](Profiles-and-Risk-Levels). |
+| `-ProfileFile` | path to `.psd1` | `..\Common\profiles.psd1` | Your own profiles and risk rules file. |
+| `-Baseline` | baseline names, `Auto`, `None` | from the profile (none without a profile) | Overlay STIGs from `Microsoft/Baselines/` (`Firewall`, `Defender`, `Edge`, `Chrome`, `Firefox`, `M365Apps`, `IIS`, `Exchange`, `SqlServer`, ...). An explicit `-Baseline` wins over `-Profile`. See [Supported Systems and Baselines](Supported-Systems-and-Baselines). |
+| `-Severity` | `CAT1`, `CAT2`, `CAT3` | all | Filter rules by STIG severity (wins over `-Profile`). |
+| `-BackupFile` | path to `.json` | — | Registry backup used with `-Mode Rollback`. |
+| `-Policy` | switch | off | Runs the policy engine (`auditpol` + `secedit`) instead of the registry engine. Needs elevation even to audit. |
+| `-PolicyType` | `Audit`, `Account`, `Right` | `Audit`, `Account` | Policy types with `-Policy` (wins over `-Profile`). `Right` only when selected explicitly or with `-Profile Maximum`. |
+| `-Role` | `Member`, `DC` | `Member` | Windows Server only: member / standalone server or domain controller. |
+| `-Modular` | switch | off | Runs the modular providers on `modular-settings.csv` (Rollback with `-BackupDir`). |
+| `-RuleType` | provider names | the default providers | Filter modular rule types (`Service`, `Feature`, `Firewall`, `Defender`, `SecurityState`, `LocalAccount`, `Script`, `IIS`, `Exchange`, `SqlServer`, `MySQL`). |
+| `-Review` | switch | off | Audit of all engines, one table with a Risk column, then a `Y/N` prompt (default `N`) before `Apply`. |
+| `-NoPrompt` | switch | off | With `-Review` only: print the table (and write `-SavePlan`) and exit without asking. |
+| `-SavePlan` | path to `.json` | — | With `-Review` only: save the reviewed changes to a plan file. |
+| `-ApplyPlan` | path to `.json` | — | Apply only the rows in the plan. Refuses a plan from another host / OS / schema and skips rows whose live value or rule changed. |
+| `-BackupDir` | folder path | — | Policy or modular backup folder used with `-Mode Rollback`. |
+| `-SkipRestorePoint` | switch | off | Do not create a Windows System Restore point before `Apply` (client Windows only; Server has none). |
+| `-ExportGpo` | `Combined`, `PerRule` | — | Export GPO artifacts (`lgpo-registry.txt`, `GptTmpl.inf`, `audit.csv`) as one package or one folder per rule. |
+| `-ExportIntune` | switch | off | Export an Intune OMA-URI JSON profile plus `Detect-Hardening.ps1` / `Remediate-Hardening.ps1`. |
+| `-ExportDir` | folder path | automatic | Output folder for `-ExportGpo` / `-ExportIntune`. |
+| `-ReportDir` | folder path | — | Write a compliance report for this run. See [Reporting and STIG Viewer](Reporting-and-STIG-Viewer). |
+| `-ReportFormat` | `Html`, `Json`, `Cklb` | all three | Report formats for `-ReportDir`. |
+| `-Language` | `en`, `bg` | `en` | Console output language. |
+| `-WhatIf` | switch | off | Show the planned changes without applying them. |
+
+**Cannot be combined:** `-Review`, `-ApplyPlan`, `-Mode Rollback`, `-ExportGpo` and `-ExportIntune` are mutually exclusive. `-SavePlan` and `-NoPrompt` need `-Review`. `-Review` and `-ApplyPlan` decide by themselves whether to apply, so do not add `-Mode Apply`. Use `-Policy` or `-Modular` one at a time, or `-Review` for a combined run.
+
+More per-OS detail (including `-Role DC`) is in the `README.md` of each OS folder.
