@@ -12,7 +12,7 @@ PowerShell tooling that audits and hardens Windows against the DISA STIG. No bui
 | `Microsoft/Baselines/<Name>/` | OS-independent overlay STIGs (Firewall, Defender, browsers, Office, IIS, SQL, ...) | `Microsoft/Baselines/CLAUDE.md` |
 | `Microsoft/EntraID/` | standalone read-only Entra ID STIG V1R2 audit (`Invoke-EntraAudit.ps1` + `entra-stig-rules.csv`: 10 rules `ENTR-ID-000030`–`ENTR-ID-003350`, `Invoke-MgGraphRequest` with read-only scopes, `-ReportDir` → `Common/Export-HardeningReport.ps1`) | - |
 | `tests/` | Pester 5 unit tests; `tests/vm/` live VM round trip | `tests/CLAUDE.md` |
-| `docs/` | screenshots, `VM-TESTING.md` | - |
+| `docs/` | screenshots, `VM-TESTING.md`, `wiki/` (GitHub Wiki source: edit here, then publish to the wiki repo) | - |
 | `files/` | official DISA STIG zips (`U_*_VxRy_*.zip`) | - |
 
 Legacy, keep unchanged: per-finding `V-xxxxx.ps1`/`.bat` subfolders in `Microsoft/Windows 10/`, `Windows Defender Antivirus/`, `MS Office/`.

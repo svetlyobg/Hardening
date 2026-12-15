@@ -11,7 +11,7 @@
 ![Twitter Follow](https://img.shields.io/twitter/follow/svkosev?style=social)
 [![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2)](https://www.linkedin.com/in/svetlozar-kosev-m-sc-it-278058144/)
 
-[Български](#български) · [English](#english)
+[Български](#български) · [English](#english) · 📖 [Wiki](https://github.com/svetlyobg/Hardening/wiki): [Quick Start](https://github.com/svetlyobg/Hardening/wiki/Quick-Start) · [Profiles & Risk](https://github.com/svetlyobg/Hardening/wiki/Profiles-and-Risk-Levels) · [Troubleshooting & Rollback](https://github.com/svetlyobg/Hardening/wiki/Troubleshooting-and-Rollback)
 
 | Audit (EN / BG) | HTML Compliance Report (`-ReportDir`) |
 |---|---|
@@ -92,7 +92,7 @@ PowerShell инструменти и скриптове за одит и втв�
 ```text
 Hardening/
 ├── .github/workflows/                      GitHub Actions CI (PSScriptAnalyzer + Pester 5) и releases
-├── docs/                                   екранни снимки, ресурси и `VM-TESTING.md` (VM чеклист)
+├── docs/                                   екранни снимки, `VM-TESTING.md` (VM чеклист), `wiki/` (източник на Wiki)
 ├── files/                                  STIG Viewer, LGPO, CIS-CAT, официални STIG/SCAP архиви
 ├── Microsoft/
 │   ├── Baselines/                          наслагващи се набори (общи за всички ОС; baseline.psd1 + CSV)
@@ -322,7 +322,7 @@ You do not need to know Group Policy or the Windows Registry — the tool detect
 ```text
 Hardening/
 ├── .github/workflows/                      GitHub Actions CI (PSScriptAnalyzer + Pester 5) and releases
-├── docs/                                   screenshots, assets and `VM-TESTING.md` (VM checklist)
+├── docs/                                   screenshots, `VM-TESTING.md` (VM checklist), `wiki/` (Wiki source)
 ├── files/                                  STIG Viewer, LGPO, CIS-CAT, official STIG/SCAP archives
 ├── Microsoft/
 │   ├── Baselines/                          overlay baselines (shared across all OSes; baseline.psd1 + CSVs)

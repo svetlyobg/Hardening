@@ -1,0 +1,56 @@
+# Troubleshooting and Rollback
+
+> **БГ:** Как да върнете промените (Rollback) и как да решите най-честите проблеми.
+
+## Undo changes (Rollback)
+
+Every `Apply` writes a backup **before** it changes anything and prints the exact `Rollback` command at the end. Run it in an **Administrator** PowerShell window from the OS folder (for example `Microsoft\Windows 11`).
+
+| Engine | Backup | Rollback command |
+|---|---|---|
+| Registry | `Microsoft/Common/backup-<timestamp>.json` | `.\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-YYYYMMDD-HHMMSS.json` |
+| Policy | `Microsoft/Common/policy-backup-<timestamp>/` | `.\Run-Hardening.ps1 -Policy -Mode Rollback -BackupDir ..\Common\policy-backup-YYYYMMDD-HHMMSS` |
+| Modular | `Microsoft/Common/modular-backup-<timestamp>/` | `.\Run-Hardening.ps1 -Modular -Mode Rollback -BackupDir ..\Common\modular-backup-YYYYMMDD-HHMMSS` |
+
+- Add `-WhatIf` to see what Rollback would restore.
+- Registry Rollback restores the original value **and type**, and deletes values that did not exist before. `HKCU` rules are restored in each user profile, including offline profiles and the Default User.
+- Policy and Modular Rollback read every setting back afterwards and stop with `Rollback INCOMPLETE` / `Rollback е НЕПЪЛЕН` if anything does not match.
+- A `-Review` or `-ApplyPlan` run may use several engines: it prints one summary with every backup and command.
+- Remote runs (`-ComputerName`) keep backups **on each target**: run Rollback there.
+- Last resort: **Windows System Restore** (client Windows creates one restore point per run unless `-SkipRestorePoint`) or your **VM checkpoint** (recommended on Windows Server).
+
+Backups contain machine-specific settings and are git-ignored: keep them until you are sure, and do not publish them.
+
+## Common problems
+
+| Symptom | Cause and fix |
+|---|---|
+| `...cannot be loaded because running scripts is disabled` | Run `Set-ExecutionPolicy Bypass -Scope Process`, or start with `powershell -NoProfile -ExecutionPolicy Bypass -File ...`. |
+| `-Policy` fails even in Audit | `auditpol` and `secedit` need elevation: open PowerShell as Administrator. |
+| Many rows show `NEEDS_ADMIN` | Modular checks such as BitLocker, TPM or Credential Guard need elevation. Run as Administrator. |
+| A baseline shows one `NOT_APPLICABLE` row | The product is not installed (or Defender is not the active antivirus). This is expected. |
+| `PENDING_REBOOT` after Apply | A Windows feature changed and needs a restart. |
+| Firewall rows `SKIPPED` | You are connected over RDP or WinRM. Apply Firewall rules from the console, or use GPO / Intune. |
+| ASR rows `SKIPPED` | The `Defender` baseline already manages that ASR rule, so the modular duplicate is skipped. |
+| `-ApplyPlan` refuses the plan | The plan was made on another computer, for another OS or with an older schema. Run `-Review -SavePlan` again on this machine. |
+| `-ApplyPlan` skips rows | The rule or the live value changed after the review. Review again. |
+| Browser / Office setting not active | Restart the browser or Office app after `Apply`. |
+| Setting reverts after a while | Domain Group Policy or Intune overwrites local changes. Deploy with [GPO or Intune](Remote-Intune-and-GPO) instead. |
+| Entra audit: `Microsoft.Graph.Authentication module is not installed` | `Install-Module Microsoft.Graph.Authentication -Scope CurrentUser` |
+| Garbled Bulgarian text | Use a UTF-8 capable console (Windows Terminal) or PowerShell 7. |
+
+## What can break after hardening
+
+STIG settings are strict. The most common side effects:
+
+- **Old NAS devices or SMB shares stop working:** SMB signing and NTLMv2-only authentication.
+- **Users get locked out:** account lockout after 3 failed logons, minimum password length 14.
+- **Old software or scripts fail:** disabled legacy protocols (SCHANNEL), UAC, FIPS mode.
+- **Office macros or add-ins are blocked:** M365Apps baseline.
+- **Remote access is lost:** Firewall default inbound block (guarded during remote sessions), user rights (`Maximum` only).
+
+Always run `Audit` first, use `-Review` to see the `Risk` column, and test `Apply` on a VM. The repository has a full VM round-trip check: [`docs/VM-TESTING.md`](https://github.com/svetlyobg/Hardening/blob/main/docs/VM-TESTING.md).
+
+## Reporting a bug
+
+Open an [issue](https://github.com/svetlyobg/Hardening/issues) with your Windows version (`winver`), PowerShell version (`$PSVersionTable.PSVersion`), the command you ran and the error. Remove computer names, user names and other private data from the output first.
