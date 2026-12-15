@@ -303,6 +303,57 @@ Describe 'Modular hardening engine & providers' {
 
             $ok = Resolve-ModularPlanPrecondition -IsPlanRow $true -IsApplicable $true -NeedsAdmin $false -PendingReboot $false -Language 'en'
             $ok.Stop | Should -BeFalse
+
+            # A provider's pending-restart reason is carried into both the Audit row and the plan SKIPPED reason
+            $audSvc = Resolve-ModularPlanPrecondition -IsPlanRow $false -IsApplicable $true -NeedsAdmin $false -PendingReboot $true -PendingReason 'restart X' -Language 'en'
+            $audSvc.State | Should -Be 'PENDING_REBOOT'; $audSvc.Reason | Should -Be 'restart X'
+            $planSvc = Resolve-ModularPlanPrecondition -IsPlanRow $true -IsApplicable $true -NeedsAdmin $false -PendingReboot $true -PendingReason 'restart X' -Language 'en'
+            $planSvc.State | Should -Be 'SKIPPED'; $planSvc.Reason | Should -Be 'restart X'
+        }
+
+        It 'reports a value that is written but needs a service restart as PENDING_REBOOT, not APPLIED or FAILED' {
+            $o = Resolve-ModularApplyOutcome -OkAfter $true -RestartNeeded $false -RestartReason '' -PendingReason $null
+            $o.State | Should -Be 'APPLIED'
+            $o = Resolve-ModularApplyOutcome -OkAfter $false -RestartNeeded $false -RestartReason '' -PendingReason $null
+            $o.State | Should -Be 'FAILED'
+            # InstanceReg: registry reads back compliant, but the service reads it only at startup
+            $o = Resolve-ModularApplyOutcome -OkAfter $true -RestartNeeded $true -RestartReason 'restart MSSQL$X' -PendingReason $null
+            $o.State | Should -Be 'PENDING_REBOOT'; $o.Reason | Should -Be 'restart MSSQL$X'
+            # static sp_configure option: value_in_use unchanged until restart, configured value compliant
+            $o = Resolve-ModularApplyOutcome -OkAfter $false -RestartNeeded $false -RestartReason 'r' -PendingReason 'pending MSSQL$X'
+            $o.State | Should -Be 'PENDING_REBOOT'; $o.Reason | Should -Be 'pending MSSQL$X'
+        }
+
+        It 'asks only providers with a Get-<Type>PendingRestart hook for a pending-restart reason' {
+            $rule = [pscustomobject]@{ Target = 'SpConfigure'; Property = 'remote access'; Op = 'eq'; Value = '0' }
+            $pending = [pscustomobject]@{
+                InstancesFound = $true; Exists = $true; Value = 1; Error = $null; NeedsAdmin = $false
+                Instances = @([pscustomobject]@{ InstanceName = 'SQLEXPRESS'; Exists = $true; Value = 1; ConfiguredValue = 0; Error = $null })
+            }
+            Get-ModularPendingRestartReason -ProviderName 'SqlServer' -Rule $rule -Current $pending -Language 'en' | Should -Match 'MSSQL\$SQLEXPRESS'
+            $inUse = [pscustomobject]@{
+                InstancesFound = $true; Exists = $true; Value = 0; Error = $null; NeedsAdmin = $false
+                Instances = @([pscustomobject]@{ InstanceName = 'SQLEXPRESS'; Exists = $true; Value = 0; ConfiguredValue = 0; Error = $null })
+            }
+            Get-ModularPendingRestartReason -ProviderName 'SqlServer' -Rule $rule -Current $inUse | Should -BeNullOrEmpty
+            Get-ModularPendingRestartReason -ProviderName 'Service' -Rule $rule -Current $pending | Should -BeNullOrEmpty
+        }
+
+        It 'verifies a SqlServer rollback against configured values, so a restart-pending restore is not a mismatch' {
+            $entry = [pscustomobject]@{
+                Provider      = 'SqlServer'
+                Target        = 'SpConfigure'
+                Property      = 'remote access'
+                PreviousState = [pscustomobject]@{ InstancesFound = $true; FormattedValue = '1' }
+            }
+            # restored configured value 1, still 0 in use until the service restarts
+            $cur = [pscustomobject]@{
+                InstancesFound = $true; Exists = $true; Value = 0; Error = $null; NeedsAdmin = $false
+                Instances = @([pscustomobject]@{ InstanceName = 'SQLEXPRESS'; Exists = $true; Value = 0; ConfiguredValue = 1; Error = $null })
+            }
+            Test-RollbackEntryRestored -Entry $entry -Current $cur | Should -BeTrue
+            $cur.Instances[0].ConfiguredValue = 0
+            Test-RollbackEntryRestored -Entry $entry -Current $cur | Should -BeFalse
         }
 
         It 'verifies rollback restoration across providers' {

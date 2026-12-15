@@ -29,7 +29,7 @@ Report folders under `Microsoft/Common/` (`report-*`) are git-ignored: they desc
 | `FAILED` / `НЕУСПЕШНО` | the change or the check failed; see the `Reason` column |
 | `NOT_APPLICABLE` / `НЕПРИЛОЖИМО` | the rule or baseline does not apply to this machine |
 | `NEEDS_ADMIN` / `НУЖНИ_ПРАВА` | the check needs an elevated window |
-| `PENDING_REBOOT` / `ИЗИСКВА_РЕСТАРТ` | a Windows feature change waits for a restart |
+| `PENDING_REBOOT` / `ИЗИСКВА_РЕСТАРТ` | a Windows feature change waits for a reboot, or a SQL Server setting waits for a service restart (the service is named in Reason) |
 | `SKIPPED` | deliberately not changed (lockout guard, duplicate ASR rule, drifted plan row) |
 
 ## STIG Viewer (`.cklb`)

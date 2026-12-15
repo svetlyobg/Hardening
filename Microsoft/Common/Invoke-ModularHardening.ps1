@@ -200,7 +200,9 @@ function Test-RollbackEntryRestored {
                 "$($prev.FormattedValue)"
             } else { $null }
             if ($null -ne $prevFmt) {
-                return ((Format-SqlServerCurrentValue -Current $Current) -ieq $prevFmt)
+                # Compare the configured values: a restored static sp_configure option keeps the
+                # Apply value in value_in_use until the SQL Server service restarts.
+                return ((Format-SqlServerCurrentValue -Current (Get-SqlServerConfiguredState -Current $Current)) -ieq $prevFmt)
             }
             return $true
         }
@@ -268,12 +270,52 @@ function Format-ModularCurrentValue {
     }
 }
 
+function Get-ModularPendingRestartReason {
+    # Optional provider hook Get-<Type>PendingRestart -Rule -Current -Language: returns a reason when
+    # the rule's configured value is compliant but not in use until a service restart; otherwise $null.
+    param(
+        [Parameter(Mandatory)][string]$ProviderName,
+        $Rule,
+        $Current,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if ($ProviderName -eq 'Feature') { return $null }
+    $hook = "Get-${ProviderName}PendingRestart"
+    if (-not (Get-Command $hook -CommandType Function -ErrorAction SilentlyContinue)) { return $null }
+    $r = & $hook -Rule $Rule -Current $Current -Language $Language
+    if ([string]::IsNullOrWhiteSpace("$r")) { return $null }
+    return "$r"
+}
+
+function Resolve-ModularApplyOutcome {
+    # State after Apply for providers other than Feature/Firewall-GPO: a value that is written but
+    # only takes effect after a service restart is PENDING_REBOOT with the provider's reason, not
+    # APPLIED (not yet in effect) or FAILED (the write did succeed).
+    param(
+        [bool]$OkAfter,
+        [bool]$RestartNeeded,
+        [string]$RestartReason,
+        [string]$PendingReason
+    )
+    if (-not [string]::IsNullOrWhiteSpace($PendingReason)) {
+        return [pscustomobject]@{ State = 'PENDING_REBOOT'; Reason = $PendingReason }
+    }
+    if ($OkAfter -and $RestartNeeded) {
+        return [pscustomobject]@{ State = 'PENDING_REBOOT'; Reason = "$RestartReason" }
+    }
+    if ($OkAfter) {
+        return [pscustomobject]@{ State = 'APPLIED'; Reason = '' }
+    }
+    return [pscustomobject]@{ State = 'FAILED'; Reason = '' }
+}
+
 function Resolve-ModularPlanPrecondition {
     param(
         [bool]$IsPlanRow,
         [bool]$IsApplicable,
         [bool]$NeedsAdmin,
         [bool]$PendingReboot,
+        [string]$PendingReason,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
     if (-not $IsApplicable) {
@@ -292,10 +334,11 @@ function Resolve-ModularPlanPrecondition {
     }
     if ($PendingReboot) {
         if ($IsPlanRow) {
-            $r = if ($Language -eq 'bg') { 'Компонентът изисква рестарт преди промяна.' } else { 'Feature has a pending reboot.' }
+            $r = if (-not [string]::IsNullOrWhiteSpace($PendingReason)) { $PendingReason }
+                 elseif ($Language -eq 'bg') { 'Компонентът изисква рестарт преди промяна.' } else { 'Feature has a pending reboot.' }
             return [pscustomobject]@{ Stop = $true; State = 'SKIPPED'; Reason = $r }
         }
-        return [pscustomobject]@{ Stop = $true; State = 'PENDING_REBOOT'; Reason = '' }
+        return [pscustomobject]@{ Stop = $true; State = 'PENDING_REBOOT'; Reason = "$PendingReason" }
     }
     return [pscustomobject]@{ Stop = $false; State = $null; Reason = '' }
 }
@@ -366,6 +409,7 @@ if ($Mode -eq 'Rollback') {
 
     $restored = 0
     $failed = @()
+    $restartNotes = [System.Collections.Generic.List[string]]::new()
     # Shared across entries: lets a provider restore its own backup files once (IIS config snapshot).
     $rbCtx = [pscustomobject]@{
         Language        = $Language
@@ -381,10 +425,19 @@ if ($Mode -eq 'Rollback') {
             continue
         }
         try {
-            if ($restoreInfo.Parameters.ContainsKey('Context')) {
+            $restoreOut = @(if ($restoreInfo.Parameters.ContainsKey('Context')) {
                 & $restoreCmd -Entry $entry -Context $rbCtx -WhatIf:$WhatIfPreference
             } else {
                 & $restoreCmd -Entry $entry -WhatIf:$WhatIfPreference
+            })
+            foreach ($o in $restoreOut) {
+                if ($o -is [hashtable] -and $o.ContainsKey('RestartNeeded')) {
+                    if ([bool]$o.RestartNeeded -and -not $WhatIfPreference) {
+                        $restartNotes.Add(("{0} ({1}/{2}): {3}" -f $entry.Id, $provName, $entry.Target, $o.RestartReason))
+                    }
+                } else {
+                    $o
+                }
             }
             if (-not $WhatIfPreference) {
                 $getCmd = "Get-${provName}State"
@@ -409,6 +462,7 @@ if ($Mode -eq 'Rollback') {
         }
     }
 
+    foreach ($n in $restartNotes) { Write-Warning $n }
     if ($failed.Count -gt 0) {
         throw ($msg.RollbackPartial -f ($failed -join "`n - "))
     }
@@ -497,8 +551,9 @@ foreach ($r in $rows) {
             $canonCur = ConvertTo-CanonicalModularCurrent -ProviderName $provName -Rule $r -Current $cur
 
             $needsAdmin = ($null -ne $cur -and $cur.PSObject.Properties.Name -contains 'NeedsAdmin' -and [bool]$cur.NeedsAdmin)
-            $pendingReboot = ($provName -eq 'Feature' -and (Test-FeaturePendingReboot -Rule $r -Current $cur))
-            $pre = Resolve-ModularPlanPrecondition -IsPlanRow $isPlanRow -IsApplicable $true -NeedsAdmin $needsAdmin -PendingReboot $pendingReboot -Language $Language
+            $pendingReason = if ($needsAdmin) { $null } else { Get-ModularPendingRestartReason -ProviderName $provName -Rule $r -Current $cur -Language $Language }
+            $pendingReboot = (($provName -eq 'Feature' -and (Test-FeaturePendingReboot -Rule $r -Current $cur)) -or $null -ne $pendingReason)
+            $pre = Resolve-ModularPlanPrecondition -IsPlanRow $isPlanRow -IsApplicable $true -NeedsAdmin $needsAdmin -PendingReboot $pendingReboot -PendingReason $pendingReason -Language $Language
 
             if ($pre.Stop) {
                 $state = $pre.State
@@ -572,14 +627,16 @@ foreach ($r in $rows) {
                         $restartNeeded = ($setResult -and $setResult.ContainsKey('RestartNeeded') -and [bool]$setResult.RestartNeeded)
                         if ($provName -eq 'Feature' -and ($restartNeeded -or (Test-FeaturePendingReboot -Rule $r -Current $curAfter))) {
                             $state = 'PENDING_REBOOT'
-                        } elseif ($okAfter) {
-                            $state = 'APPLIED'
-                        } elseif ($provName -eq 'Firewall' -and (Test-FirewallGpoOverride -Rule $r -Current $curAfter)) {
+                        } elseif (-not $okAfter -and $provName -eq 'Firewall' -and (Test-FirewallGpoOverride -Rule $r -Current $curAfter)) {
                             $state = 'FAILED'
                             $reason = $msg.GpoOverride -f "$($curAfter.Value)"
                             Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
                         } else {
-                            $state = 'FAILED'
+                            $restartReason = if ($setResult -and $setResult.ContainsKey('RestartReason')) { "$($setResult.RestartReason)" } else { '' }
+                            $pendingAfter = Get-ModularPendingRestartReason -ProviderName $provName -Rule $r -Current $curAfter -Language $Language
+                            $outcome = Resolve-ModularApplyOutcome -OkAfter ([bool]$okAfter) -RestartNeeded $restartNeeded -RestartReason $restartReason -PendingReason $pendingAfter
+                            $state = $outcome.State
+                            if ($outcome.Reason) { $reason = $outcome.Reason }
                         }
                     }
                 }

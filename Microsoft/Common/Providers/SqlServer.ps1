@@ -47,6 +47,71 @@ function Resolve-SqlServerInstanceRegKey {
     return $Instance.RegBasePath
 }
 
+function Get-SqlServerServiceName {
+    param([Parameter(Mandatory)][string]$InstanceName)
+    if ($InstanceName -ieq 'MSSQLSERVER') { return 'MSSQLSERVER' }
+    return ('MSSQL$' + $InstanceName)
+}
+
+function Get-SqlServerRestartReason {
+    # Bilingual reason for a setting that is stored but only takes effect after the
+    # instance's database engine service restarts (registry settings, static sp_configure options).
+    param(
+        [string[]]$InstanceName,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $svc = (@($InstanceName | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+        ForEach-Object { Get-SqlServerServiceName -InstanceName $_ }) -join ', ')
+    if ($Language -eq 'bg') {
+        return "Зададено; влиза в сила след рестарт на услугата на SQL Server ($svc)."
+    }
+    return "Set; takes effect after restarting the SQL Server service ($svc)."
+}
+
+function Get-SqlServerConfiguredState {
+    # Projects a Get-SqlServerState result onto the configured (stored) values:
+    # sys.configurations.value instead of value_in_use. Static sp_configure options keep the
+    # old value_in_use until the service restarts, so this is what Apply/Rollback actually wrote.
+    param($Current)
+    if ($null -eq $Current -or -not ($Current.PSObject.Properties.Name -contains 'Instances') -or $null -eq $Current.Instances) {
+        return $Current
+    }
+    $projected = @(foreach ($it in @($Current.Instances)) {
+        $copy = $it.PSObject.Copy()
+        if ($it.PSObject.Properties.Name -contains 'ConfiguredValue' -and $null -ne $it.ConfiguredValue) {
+            $copy.Value = $it.ConfiguredValue
+        }
+        $copy
+    })
+    $result = $Current.PSObject.Copy()
+    $result.Instances = $projected
+    if ($result.PSObject.Properties.Name -contains 'Value') {
+        $result.Value = if ($projected.Count -eq 1) { $projected[0].Value } else { $null }
+    }
+    return $result
+}
+
+function Get-SqlServerPendingRestart {
+    # Engine hook: returns a reason when the rule is not compliant in use but its configured
+    # value is (a static sp_configure option waiting for a service restart); otherwise $null.
+    param(
+        [Parameter(Mandatory)]$Rule,
+        $Current,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if ("$($Rule.Target)".Trim() -ine 'SpConfigure') { return $null }
+    if ($null -eq $Current) { return $null }
+    if (Test-SqlServerCompliant -Rule $Rule -Current $Current) { return $null }
+    if (-not (Test-SqlServerCompliant -Rule $Rule -Current (Get-SqlServerConfiguredState -Current $Current))) { return $null }
+    $pendingNames = @(foreach ($it in @($Current.Instances)) {
+        if ($it.PSObject.Properties.Name -contains 'ConfiguredValue' -and $null -ne $it.ConfiguredValue -and
+            "$($it.ConfiguredValue)" -ne "$($it.Value)") {
+            $it.InstanceName
+        }
+    })
+    return (Get-SqlServerRestartReason -InstanceName $pendingNames -Language $Language)
+}
+
 function Get-SqlServerSecurityCheckQuery {
     param([Parameter(Mandatory)][string]$CheckName)
     switch ($CheckName.Trim()) {
@@ -322,12 +387,16 @@ function Get-SqlServerState {
                     $val = Invoke-SqlServerScalarQuery -ServerTarget $inst.ServerTarget -Query $q -Parameters @{ optName = $prop }
                     if ($null -ne $val) {
                         $anyExists = $true
+                        # Configured value: differs from value_in_use while a static option waits for a restart.
+                        $qCfg = 'SELECT CAST(value AS INT) FROM sys.configurations WHERE LOWER(name) = LOWER(@cfgOptName)'
+                        $cfgVal = Invoke-SqlServerScalarQuery -ServerTarget $inst.ServerTarget -Query $qCfg -Parameters @{ cfgOptName = $prop }
                         $perInst.Add([pscustomobject]@{
-                            InstanceName = $inst.InstanceName
-                            ServerTarget = $inst.ServerTarget
-                            Exists       = $true
-                            Value        = [int]$val
-                            Error        = $null
+                            InstanceName    = $inst.InstanceName
+                            ServerTarget    = $inst.ServerTarget
+                            Exists          = $true
+                            Value           = [int]$val
+                            ConfiguredValue = if ($null -ne $cfgVal) { [int]$cfgVal } else { [int]$val }
+                            Error           = $null
                         })
                     } else {
                         # Option does not exist in this SQL Server version/edition (e.g. Polybase/Hadoop)
@@ -495,6 +564,7 @@ function Set-SqlServerState {
         elseif ($Context.PSObject.Properties.Name -contains 'Language') { "$($Context.Language)" }
         else { 'en' }
     } else { 'en' }
+    if ($lang -notin 'en', 'bg') { $lang = 'en' }
 
     $target = "$($Rule.Target)".Trim()
     $prop = "$($Rule.Property)".Trim()
@@ -519,12 +589,14 @@ function Set-SqlServerState {
     }
 
     $wantedInt = [int]"$($Rule.Value)".Trim()
+    $changed = [System.Collections.Generic.List[string]]::new()
 
     foreach ($inst in $instances) {
         if ($target -ieq 'InstanceReg') {
             $regPath = Resolve-SqlServerInstanceRegKey -Instance $inst -Property $prop
             if ($PSCmdlet.ShouldProcess("$($inst.InstanceName) ($regPath)", "Set $prop = $wantedInt")) {
                 Set-SqlServerRegistryValue -RegPath $regPath -Name $prop -Value $wantedInt
+                $changed.Add("$($inst.InstanceName)")
             }
         } elseif ($target -ieq 'SpConfigure') {
             # Skip instances where option is not present (e.g. Polybase on Express)
@@ -537,13 +609,20 @@ function Set-SqlServerState {
             }
             if ($PSCmdlet.ShouldProcess($inst.ServerTarget, "EXEC sp_configure '$prop', $wantedInt; RECONFIGURE WITH OVERRIDE")) {
                 Invoke-SqlServerSpConfigureSet -ServerTarget $inst.ServerTarget -OptionName $prop -Value $wantedInt
+                $changed.Add("$($inst.InstanceName)")
             }
         } else {
             throw "Unsupported SqlServer target: '$target'"
         }
     }
 
-    return @{ Skipped = $false }
+    # The service reads InstanceReg values only at startup. Static sp_configure options are
+    # detected by the engine through Get-SqlServerPendingRestart (value <> value_in_use).
+    return @{
+        Skipped       = $false
+        RestartNeeded = ($target -ieq 'InstanceReg' -and $changed.Count -gt 0)
+        RestartReason = if ($changed.Count -gt 0) { Get-SqlServerRestartReason -InstanceName @($changed) -Language $lang } else { '' }
+    }
 }
 
 function Restore-SqlServerState {
@@ -552,12 +631,18 @@ function Restore-SqlServerState {
         [Parameter(Mandatory)]$Entry,
         $Context
     )
-    $null = $Context
+    $lang = if ($null -ne $Context) {
+        if ($Context -is [hashtable] -and $Context.ContainsKey('Language')) { "$($Context['Language'])" }
+        elseif ($Context.PSObject.Properties.Name -contains 'Language') { "$($Context.Language)" }
+        else { 'en' }
+    } else { 'en' }
+    if ($lang -notin 'en', 'bg') { $lang = 'en' }
     $prev = $Entry.PreviousState
     if ($null -eq $prev) { return }
     $target = "$($Entry.Target)".Trim()
     $prop = "$($Entry.Property)".Trim()
     if ($target -ieq 'SecurityCheck') { return }
+    $restartFor = [System.Collections.Generic.List[string]]::new()
 
     $instList = @(if ($prev -is [System.Collections.IDictionary] -and $prev.Contains('Instances')) {
         @($prev['Instances'])
@@ -577,17 +662,27 @@ function Restore-SqlServerState {
             if (-not $existed -or $null -eq $oldVal) {
                 if ($PSCmdlet.ShouldProcess("$instName ($regPath)", "Remove $prop (did not exist before Apply)")) {
                     Set-SqlServerRegistryValue -RegPath $regPath -Name $prop -Remove
+                    $restartFor.Add($instName)
                 }
             } else {
                 if ($PSCmdlet.ShouldProcess("$instName ($regPath)", "Restore $prop = $oldVal")) {
                     Set-SqlServerRegistryValue -RegPath $regPath -Name $prop -Value ([int]$oldVal)
+                    $restartFor.Add($instName)
                 }
             }
         } elseif ($target -ieq 'SpConfigure') {
             if (-not $existed -or $null -eq $oldVal -or "$oldVal" -ieq 'NotPresent') { continue }
             if ($PSCmdlet.ShouldProcess($srvTarget, "Restore sp_configure '$prop' = $oldVal")) {
                 Invoke-SqlServerSpConfigureSet -ServerTarget $srvTarget -OptionName $prop -Value ([int]$oldVal)
+                # A static option keeps the old value_in_use until the service restarts.
+                $q = 'SELECT CASE WHEN value <> value_in_use THEN 1 ELSE 0 END FROM sys.configurations WHERE LOWER(name) = LOWER(@pendOptName)'
+                $pend = Invoke-SqlServerScalarQuery -ServerTarget $srvTarget -Query $q -Parameters @{ pendOptName = $prop }
+                if ($null -ne $pend -and [int]$pend -eq 1) { $restartFor.Add($instName) }
             }
         }
+    }
+
+    if ($restartFor.Count -gt 0) {
+        return @{ RestartNeeded = $true; RestartReason = (Get-SqlServerRestartReason -InstanceName @($restartFor) -Language $lang) }
     }
 }

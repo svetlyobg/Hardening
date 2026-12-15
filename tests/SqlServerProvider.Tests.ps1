@@ -183,6 +183,119 @@ Describe 'SqlServer Modular Provider' {
         Format-SqlServerCurrentValue -Current $restored | Should -Be '1'
     }
 
+    It 'names the database engine service per instance and builds EN/BG restart reasons' {
+        Get-SqlServerServiceName -InstanceName 'MSSQLSERVER' | Should -Be 'MSSQLSERVER'
+        Get-SqlServerServiceName -InstanceName 'SQLEXPRESS' | Should -Be 'MSSQL$SQLEXPRESS'
+        Get-SqlServerRestartReason -InstanceName @('MSSQLSERVER', 'PROD') -Language 'en' |
+            Should -Be 'Set; takes effect after restarting the SQL Server service (MSSQLSERVER, MSSQL$PROD).'
+        Get-SqlServerRestartReason -InstanceName @('SQLEXPRESS') -Language 'bg' | Should -Match 'рестарт.*MSSQL\$SQLEXPRESS'
+    }
+
+    Context 'service restart handling' {
+        BeforeEach {
+            $script:inst = [pscustomobject]@{
+                InstanceName = 'SQLEXPRESS'; InstanceId = 'MSSQL17.SQLEXPRESS'; ServerTarget = 'localhost\SQLEXPRESS'
+                RegBasePath = 'MOCK:\Reg'; SuperSocketPath = 'MOCK:\Reg\SuperSocketNetLib'
+            }
+            $script:SqlServerInstancesOverride = @($script:inst)
+            # sys.configurations mock: value (configured), value_in_use, is_dynamic
+            $script:cfg = @{
+                'show advanced options' = @{ Value = 0; InUse = 0; Dynamic = $true }
+                'remote access'         = @{ Value = 1; InUse = 1; Dynamic = $false }
+                'xp_cmdshell'           = @{ Value = 1; InUse = 1; Dynamic = $true }
+            }
+            $script:SqlServerQueryRunner = {
+                param($srv, $q, $p)
+                $null = $srv
+                if ($q -match "LOWER\(name\) = 'show advanced options'") { return $script:cfg['show advanced options'].InUse }
+                if ($q -match "EXEC sp_configure '([^']+)',\s*(-?\d+)") {
+                    $o = $script:cfg[$Matches[1].ToLowerInvariant()]
+                    $o.Value = [int]$Matches[2]
+                    if ($o.Dynamic) { $o.InUse = $o.Value }
+                    return $null
+                }
+                $name = "$(@($p.Values)[0])".ToLowerInvariant()
+                if (-not $script:cfg.ContainsKey($name)) { return $null }
+                $o = $script:cfg[$name]
+                if ($q -match 'value <> value_in_use') { return [int]($o.Value -ne $o.InUse) }
+                if ($q -match 'value_in_use AS INT') { return $o.InUse }
+                if ($q -match 'CAST\(value AS INT\)') { return $o.Value }
+                return $null
+            }
+        }
+
+        It 'reports a static sp_configure option as pending restart after Apply, then compliant after the restart' {
+            $rule = [pscustomobject]@{ Id = 'SQL-CFG-005'; Target = 'SpConfigure'; Property = 'Remote Access'; Op = 'eq'; Value = '0' }
+            $before = Get-SqlServerState -Rule $rule
+            Get-SqlServerPendingRestart -Rule $rule -Current $before | Should -BeNullOrEmpty
+            $bak = ConvertTo-SqlServerBackupEntry -Rule $rule -Current $before
+
+            $res = Set-SqlServerState -Rule $rule -Current $before -Context @{ Language = 'en' }
+            $res.RestartNeeded | Should -BeFalse   # sp_configure: the engine asks Get-SqlServerPendingRestart
+            $after = Get-SqlServerState -Rule $rule
+            $after.Instances[0].Value | Should -Be 1
+            $after.Instances[0].ConfiguredValue | Should -Be 0
+            Test-SqlServerCompliant -Rule $rule -Current $after | Should -BeFalse
+            Test-SqlServerCompliant -Rule $rule -Current (Get-SqlServerConfiguredState -Current $after) | Should -BeTrue
+            Get-SqlServerPendingRestart -Rule $rule -Current $after -Language 'en' | Should -Match 'MSSQL\$SQLEXPRESS'
+            Get-SqlServerPendingRestart -Rule $rule -Current $after -Language 'bg' | Should -Match 'рестарт'
+
+            # service restart
+            $script:cfg['remote access'].InUse = $script:cfg['remote access'].Value
+            $restarted = Get-SqlServerState -Rule $rule
+            Test-SqlServerCompliant -Rule $rule -Current $restarted | Should -BeTrue
+            Get-SqlServerPendingRestart -Rule $rule -Current $restarted | Should -BeNullOrEmpty
+
+            # Rollback writes the old configured value and says a restart is needed
+            $rb = Restore-SqlServerState -Entry $bak -Context @{ Language = 'en' }
+            $rb.RestartNeeded | Should -BeTrue
+            $rb.RestartReason | Should -Match 'MSSQL\$SQLEXPRESS'
+            $rolled = Get-SqlServerState -Rule $rule
+            Format-SqlServerCurrentValue -Current $rolled | Should -Be '0'
+            Format-SqlServerCurrentValue -Current (Get-SqlServerConfiguredState -Current $rolled) | Should -Be '1'
+        }
+
+        It 'does not report a dynamic sp_configure option as pending' {
+            $rule = [pscustomobject]@{ Id = 'SQL-CFG-001'; Target = 'SpConfigure'; Property = 'xp_cmdshell'; Op = 'eq'; Value = '0' }
+            $before = Get-SqlServerState -Rule $rule
+            $bak = ConvertTo-SqlServerBackupEntry -Rule $rule -Current $before
+            $null = Set-SqlServerState -Rule $rule -Current $before -Context @{ Language = 'en' }
+            $after = Get-SqlServerState -Rule $rule
+            Test-SqlServerCompliant -Rule $rule -Current $after | Should -BeTrue
+            Get-SqlServerPendingRestart -Rule $rule -Current $after | Should -BeNullOrEmpty
+            Restore-SqlServerState -Entry $bak -Context @{ Language = 'en' } | Should -BeNullOrEmpty
+        }
+
+        It 'reports InstanceReg changes as needing a restart, but not under -WhatIf' {
+            $mockReg = @{ 'MOCK:\Reg\SuperSocketNetLib|ForceEncryption' = 0 }
+            $script:SqlServerRegReader = {
+                param($path, $name)
+                $k = "$path|$name"
+                if ($mockReg.ContainsKey($k)) { return [pscustomobject]@{ Exists = $true; Value = $mockReg[$k] } }
+                return [pscustomobject]@{ Exists = $false; Value = $null }
+            }
+            $script:SqlServerRegWriter = {
+                param($path, $name, $val, $remove)
+                if ($remove) { $null = $mockReg.Remove("$path|$name") } else { $mockReg["$path|$name"] = [int]$val }
+            }
+            $rule = [pscustomobject]@{ Id = 'SQL-REG-001'; Target = 'InstanceReg'; Property = 'ForceEncryption'; Op = 'eq'; Value = '1' }
+            $before = Get-SqlServerState -Rule $rule
+            $bak = ConvertTo-SqlServerBackupEntry -Rule $rule -Current $before
+
+            $dry = Set-SqlServerState -Rule $rule -Current $before -Context @{ Language = 'en' } -WhatIf
+            $dry.RestartNeeded | Should -BeFalse
+            $mockReg['MOCK:\Reg\SuperSocketNetLib|ForceEncryption'] | Should -Be 0
+
+            $res = Set-SqlServerState -Rule $rule -Current $before -Context @{ Language = 'bg' }
+            $res.RestartNeeded | Should -BeTrue
+            $res.RestartReason | Should -Match 'MSSQL\$SQLEXPRESS'
+            Get-SqlServerPendingRestart -Rule $rule -Current (Get-SqlServerState -Rule $rule) | Should -BeNullOrEmpty
+
+            $rb = Restore-SqlServerState -Entry $bak -Context @{ Language = 'en' }
+            $rb.RestartNeeded | Should -BeTrue
+        }
+    }
+
     It 'treats missing SpConfigure options as compliant when expected value is 0 (disabled)' {
         $inst = [pscustomobject]@{
             InstanceName = 'SQLEXPRESS'; InstanceId = 'MSSQL16.SQLEXPRESS'; ServerTarget = 'localhost\SQLEXPRESS'
