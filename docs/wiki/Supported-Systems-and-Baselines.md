@@ -51,7 +51,7 @@ OS-independent STIGs in `Microsoft/Baselines/<Name>/`. Select them with `-Baseli
 | `AdobeReader` | Adobe Acrobat Reader DC Continuous V2R1 | Reader installed |
 | `AdobeAcrobat` | Adobe Acrobat Pro DC Continuous V2R1 | Acrobat installed |
 | `DotNet4` | Microsoft .NET Framework 4.0 V2R9 | .NET 4 present |
-| `IIS` | IIS 10.0 Server V3R8 + Site V2R17 | IIS role installed |
+| `IIS` | IIS 10.0 Server V3R8 + Site V2R17 (live Apply/Rollback tested on Server 2025) | IIS role installed |
 | `Exchange` | Exchange 2019/SE Mailbox V2R4 + Edge V2R3 (unit tests only, no live VM test yet: [#15](https://github.com/svetlyobg/Hardening/issues/15)) | Exchange installed |
 | `DNS` | Windows Server DNS V2R6 | DNS role installed |
 | `DHCP` | DHCP Server hardening overlay | DHCP role installed |
@@ -63,6 +63,7 @@ How applicability works:
 - Applicability is checked again when a saved plan is applied (`-ApplyPlan`).
 - `HKCU\...` rules (Office, some browser settings) are audited in every loaded user profile; `Apply` and `Rollback` also update the Default User profile, so new users get the settings.
 - After `Apply` on a browser or Office baseline, restart that app for the change to take effect.
+- Modular rules for a server role (IIS, Exchange, SQL Server) carry `AppliesTo = Role:<X>` and run only when that role is detected; otherwise they report `NOT_APPLICABLE`.
 
 ## Microsoft Entra ID (cloud)
 

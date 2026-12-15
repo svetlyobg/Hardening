@@ -15,6 +15,7 @@ Every `Apply` writes a backup **before** it changes anything and prints the exac
 - Add `-WhatIf` to see what Rollback would restore.
 - Registry Rollback restores the original value **and type**, and deletes values that did not exist before. `HKCU` rules are restored in each user profile, including offline profiles and the Default User.
 - Every engine reads every restored setting back afterwards and stops with `Rollback INCOMPLETE` / `Rollback е НЕПЪЛЕН` (listing each value that does not match) if anything differs from the backup. Registry Rollback checks user profiles before it unloads their hives, and on success prints how many values it verified.
+- IIS: before its first change, a modular `Apply` copies every IIS config file it can write (`applicationHost.config`, the .NET root `web.config` and each site's `web.config`) to `<backup>\iis-config\`. Rollback puts those files back exactly and deletes site `web.config` files that `Apply` created.
 - A `-Review` or `-ApplyPlan` run may use several engines: it prints one summary with every backup and command.
 - Remote runs (`-ComputerName`) keep backups **on each target**: run Rollback there.
 - Last resort: **Windows System Restore** (client Windows creates one restore point per run unless `-SkipRestorePoint`) or your **VM checkpoint** (recommended on Windows Server).
@@ -31,6 +32,7 @@ Backups contain machine-specific settings and are git-ignored: keep them until y
 | A baseline shows one `NOT_APPLICABLE` row | The product is not installed (or Defender is not the active antivirus). This is expected. |
 | `PENDING_REBOOT` after Apply | A Windows feature changed and needs a restart. |
 | Firewall rows `SKIPPED` | You are connected over RDP or WinRM. Apply Firewall rules from the console, or use GPO / Intune. |
+| IIS-SITE-008 `SKIPPED` | Audit-only on purpose: blocking unlisted file extensions with no allow list makes every page return HTTP 404.7. Add the site's extensions under `requestFiltering/fileExtensions` in IIS Manager, then set `allowUnlisted` to `false` by hand. |
 | ASR rows `SKIPPED` | The `Defender` baseline already manages that ASR rule, so the modular duplicate is skipped. |
 | `-ApplyPlan` refuses the plan | The plan was made on another computer, for another OS or with an older schema. Run `-Review -SavePlan` again on this machine. |
 | `-ApplyPlan` skips rows | The rule or the live value changed after the review. Review again. |
