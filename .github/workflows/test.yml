@@ -3,21 +3,26 @@ name: Test
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    name: PSScriptAnalyzer & Pester
+  analyze:
+    name: PSScriptAnalyzer
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Install Pester 5 and PSScriptAnalyzer
+      - name: Install PSScriptAnalyzer
         shell: pwsh
         run: |
-          if (-not (Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version -ge [version]'5.0.0' })) {
-            Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -SkipPublisherCheck -Scope CurrentUser
-          }
           if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
             Install-Module -Name PSScriptAnalyzer -Force -Scope CurrentUser
           }
@@ -28,7 +33,12 @@ jobs:
           Import-Module PSScriptAnalyzer
           $paths = @(
             'Microsoft/Common',
+            'Microsoft/EntraID',
+            'Microsoft/Windows 10',
             'Microsoft/Windows 11',
+            'Microsoft/Windows Server 2016',
+            'Microsoft/Windows Server 2019',
+            'Microsoft/Windows Server 2022',
             'Microsoft/Windows Server 2025',
             'tests'
           )
@@ -39,18 +49,70 @@ jobs:
             $results | Format-Table -AutoSize RuleName, Severity, ScriptName, Line, Message
           }
           $errors = @($results | Where-Object { $_.Severity -eq 'Error' })
+          $warnings = @($results | Where-Object { $_.Severity -eq 'Warning' })
+          "## PSScriptAnalyzer`n`nErrors: **$($errors.Count)** | Warnings: **$($warnings.Count)**" |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if ($errors.Count -gt 0) {
             throw "PSScriptAnalyzer found $($errors.Count) error(s)."
           }
 
-      - name: Run Pester 5 tests
-        shell: pwsh
+  pester:
+    name: Pester (${{ matrix.name }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: PowerShell 7
+            shell: pwsh
+          - name: Windows PowerShell 5.1
+            shell: powershell
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Pester 5
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+          if (-not (Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version -ge [version]'5.0.0' })) {
+            Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          }
+          Get-Module -ListAvailable -Name Pester | Select-Object Name, Version, ModuleBase | Format-Table -AutoSize
+
+      - name: Run Pester tests
         run: |
           Import-Module Pester -MinimumVersion 5.0.0
           $config = New-PesterConfiguration
           $config.Run.Path = 'tests'
-          $config.Run.Exit = $true
+          $config.Run.PassThru = $true
           $config.TestRegistry.Enabled = $false
-          $config.TestDrive.Enabled = $false
           $config.Output.Verbosity = 'Detailed'
-          Invoke-Pester -Configuration $config
+          $result = Invoke-Pester -Configuration $config
+
+          $title = '${{ matrix.name }}'
+          $lines = @(
+            "## Pester - $title",
+            '',
+            "PowerShell $($PSVersionTable.PSVersion) | Pester $((Get-Module Pester).Version)",
+            '',
+            '| Passed | Failed | Skipped | Total | Duration |',
+            '|---:|---:|---:|---:|---:|',
+            "| $($result.PassedCount) | $($result.FailedCount) | $($result.SkippedCount) | $($result.TotalCount) | $([math]::Round($result.Duration.TotalSeconds, 1)) s |"
+          )
+          if ($result.FailedCount -gt 0) {
+            $lines += ''
+            $lines += '### Failed tests'
+            $lines += ''
+            foreach ($t in $result.Failed) {
+              $msg = if ($t.ErrorRecord) { ("$($t.ErrorRecord[0].Exception.Message)" -split "`r?`n")[0] } else { '' }
+              $lines += "- ``$($t.ExpandedPath)`` - $msg"
+            }
+          }
+          $lines -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+          if ($result.Result -ne 'Passed') {
+            throw "Pester: $($result.FailedCount) failed test(s), result '$($result.Result)'."
+          }

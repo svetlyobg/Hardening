@@ -135,9 +135,9 @@ function Format-SqlServerCurrentValue {
     if ($Current.PSObject.Properties.Name -contains 'Error' -and -not [string]::IsNullOrWhiteSpace("$($Current.Error)")) {
         return "Error: $($Current.Error)"
     }
-    $items = if ($Current.PSObject.Properties.Name -contains 'Instances' -and $null -ne $Current.Instances) {
+    $items = @(if ($Current.PSObject.Properties.Name -contains 'Instances' -and $null -ne $Current.Instances) {
         @($Current.Instances)
-    } else { @() }
+    } else { @() })
     if ($items.Count -eq 0) {
         if ($Current.PSObject.Properties.Name -contains 'Value' -and $null -ne $Current.Value) {
             return "$($Current.Value)"
@@ -399,9 +399,9 @@ function Test-SqlServerCompliance {
     if ($Current.PSObject.Properties.Name -contains 'InstancesFound' -and -not [bool]$Current.InstancesFound) {
         return $false
     }
-    $items = if ($Current.PSObject.Properties.Name -contains 'Instances' -and $null -ne $Current.Instances) {
+    $items = @(if ($Current.PSObject.Properties.Name -contains 'Instances' -and $null -ne $Current.Instances) {
         @($Current.Instances)
-    } else { @() }
+    } else { @() })
     if ($items.Count -eq 0) { return $false }
 
     $target = "$($Rule.Target)".Trim()
@@ -559,11 +559,11 @@ function Restore-SqlServerState {
     $prop = "$($Entry.Property)".Trim()
     if ($target -ieq 'SecurityCheck') { return }
 
-    $instList = if ($prev -is [System.Collections.IDictionary] -and $prev.Contains('Instances')) {
+    $instList = @(if ($prev -is [System.Collections.IDictionary] -and $prev.Contains('Instances')) {
         @($prev['Instances'])
     } elseif ($prev.PSObject.Properties.Name -contains 'Instances') {
         @($prev.Instances)
-    } else { @() }
+    } else { @() })
 
     foreach ($snap in $instList) {
         $instName = "$($snap.InstanceName)"

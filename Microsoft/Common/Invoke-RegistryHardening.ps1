@@ -617,7 +617,7 @@ if ($SettingsSets -and $SettingsSets.Count -gt 0) {
     }
 }
 
-$mergedRows = Merge-RegistryRuleSet -InputRows @($rows) -Language $Language
+$mergedRows = @(Merge-RegistryRuleSet -InputRows @($rows) -Language $Language)
 if ($Severity) { $mergedRows = @($mergedRows | Where-Object { $Severity -contains $_.Severity }) }
 
 $planById = @{}

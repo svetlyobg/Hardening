@@ -197,7 +197,7 @@ if ($Policy) {
     $polRes = & (Join-Path $PSScriptRoot '..\Common\Invoke-PolicyHardening.ps1') @splat
     if ($ReportDir -and $polRes) {
         $polNr = Join-Path $PSScriptRoot 'policy-needs-review.csv'
-        $nrList = if (Test-Path -LiteralPath $polNr) { @([pscustomobject]@{ Set = 'OS'; Path = $polNr }) } else { @() }
+        $nrList = @(if (Test-Path -LiteralPath $polNr) { @([pscustomobject]@{ Set = 'OS'; Path = $polNr }) } else { @() })
         & (Join-Path $PSScriptRoot '..\Common\Export-HardeningReport.ps1') -Rows @($polRes.Rows) -NeedsReviewFiles $nrList -OutDir $ReportDir -Format $ReportFormat -TargetOS 'Server2025' -ProfileName $HardeningProfile -Mode $Mode -Environment $compat.Environment -Language $Language
     }
     return

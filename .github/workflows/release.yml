@@ -1,19 +1,29 @@
-# Name of the workflow
 name: Release
 
-# Run on every commit tag which begins with "v" (e.g., "v0.1.4")
+# Runs when a tag starting with "v" is pushed (for example v2.1.0).
+# Tags with a hyphen (for example v2.1.0-rc1) are published as pre-releases.
 on:
   push:
     tags:
       - "v*"
 
-# Automatically create a GitHub Release, with release details specified (the relevant commits)
+permissions:
+  contents: write
+
 jobs:
   release:
-    name: "Release"
-    runs-on: "ubuntu-latest"
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
     steps:
-      - uses: "marvinpinto/action-automatic-releases@latest"
+      - name: Checkout repository
+        uses: actions/checkout@v5
         with:
-          repo_token: "${{ secrets.GITHUB_TOKEN }}"
-          prerelease: false
+          fetch-depth: 0
+
+      - name: Create release with generated notes
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}

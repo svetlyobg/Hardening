@@ -72,7 +72,7 @@ function ConvertTo-EntraSettingMap {
     foreach ($obj in @($SettingsObjects)) {
         if ($null -eq $obj) { continue }
         $displayName = if ($obj.PSObject.Properties.Name -contains 'displayName') { "$($obj.displayName)" } else { '' }
-        $values = if ($obj.PSObject.Properties.Name -contains 'values') { @($obj.values) } else { @() }
+        $values = @(if ($obj.PSObject.Properties.Name -contains 'values') { @($obj.values) } else { @() })
         if ($displayName -ieq 'Password Rule Settings' -or ($values | Where-Object { $_.name -in 'LockoutThreshold', 'LockoutDurationInSeconds', 'EnableBannedPasswordCheck', 'BannedPasswordList' })) {
             foreach ($v in $values) {
                 if ($null -ne $v -and -not [string]::IsNullOrWhiteSpace("$($v.name)")) {
@@ -121,7 +121,7 @@ function Test-EntraStigRule {
 
     switch ($Rule.CheckName) {
         'SessionInactivityTimeout' {
-            $policies = if ($Snapshot.PSObject.Properties.Name -contains 'ActivityTimeoutPolicies') { @($Snapshot.ActivityTimeoutPolicies) } else { @() }
+            $policies = @(if ($Snapshot.PSObject.Properties.Name -contains 'ActivityTimeoutPolicies') { @($Snapshot.ActivityTimeoutPolicies) } else { @() })
             $bestMinutes = $null
             foreach ($p in $policies) {
                 if ($null -eq $p) { continue }
@@ -174,7 +174,7 @@ function Test-EntraStigRule {
                     "$($Snapshot.SignInActivityError)"
                 } else { $current }
             } else {
-                $users = if ($Snapshot.PSObject.Properties.Name -contains 'EnabledUsers') { @($Snapshot.EnabledUsers) } else { @() }
+                $users = @(if ($Snapshot.PSObject.Properties.Name -contains 'EnabledUsers') { @($Snapshot.EnabledUsers) } else { @() })
                 $cutoff = $ReferenceDate.AddDays(-$InactivityDays)
                 $stale = [System.Collections.Generic.List[string]]::new()
                 foreach ($u in $users) {
@@ -260,7 +260,7 @@ function Test-EntraStigRule {
                     'Verify Entra admin center -> Monitoring & health -> Diagnostic settings (SignInLogs + AuditLogs forwarded to SIEM).'
                 }
             } else {
-                $diags = if ($Snapshot.PSObject.Properties.Name -contains 'DiagnosticSettings') { @($Snapshot.DiagnosticSettings) } else { @() }
+                $diags = @(if ($Snapshot.PSObject.Properties.Name -contains 'DiagnosticSettings') { @($Snapshot.DiagnosticSettings) } else { @() })
                 $hasSignIn = $false
                 $hasAudit = $false
                 $names = [System.Collections.Generic.List[string]]::new()
@@ -292,7 +292,7 @@ function Test-EntraStigRule {
 
         'MfaEnforced' {
             $secDef = if ($Snapshot.PSObject.Properties.Name -contains 'SecurityDefaultsEnabled') { [bool]$Snapshot.SecurityDefaultsEnabled } else { $false }
-            $caPolicies = if ($Snapshot.PSObject.Properties.Name -contains 'ConditionalAccessPolicies') { @($Snapshot.ConditionalAccessPolicies) } else { @() }
+            $caPolicies = @(if ($Snapshot.PSObject.Properties.Name -contains 'ConditionalAccessPolicies') { @($Snapshot.ConditionalAccessPolicies) } else { @() })
             $mfaPolicies = [System.Collections.Generic.List[string]]::new()
             foreach ($p in $caPolicies) {
                 if ($null -eq $p) { continue }
@@ -300,14 +300,14 @@ function Test-EntraStigRule {
                 $gc = $p.grantControls
                 $requiresMfa = $false
                 if ($null -ne $gc) {
-                    $builtIn = if ($gc.PSObject.Properties.Name -contains 'builtInControls') { @($gc.builtInControls) } else { @() }
+                    $builtIn = @(if ($gc.PSObject.Properties.Name -contains 'builtInControls') { @($gc.builtInControls) } else { @() })
                     if ($builtIn -contains 'mfa') { $requiresMfa = $true }
                     if ($gc.PSObject.Properties.Name -contains 'authenticationStrength' -and $null -ne $gc.authenticationStrength) { $requiresMfa = $true }
                 }
                 if (-not $requiresMfa) { continue }
                 $cond = $p.conditions
-                $incUsers = if ($null -ne $cond -and $null -ne $cond.users) { @($cond.users.includeUsers) } else { @() }
-                $incApps  = if ($null -ne $cond -and $null -ne $cond.applications) { @($cond.applications.includeApplications) } else { @() }
+                $incUsers = @(if ($null -ne $cond -and $null -ne $cond.users) { @($cond.users.includeUsers) } else { @() })
+                $incApps  = @(if ($null -ne $cond -and $null -ne $cond.applications) { @($cond.applications.includeApplications) } else { @() })
                 if (($incUsers -contains 'All') -and ($incApps -contains 'All')) {
                     $mfaPolicies.Add("$($p.displayName)")
                 }
@@ -325,7 +325,7 @@ function Test-EntraStigRule {
         }
 
         'MaxPasswordLifetime180Days' {
-            $domains = if ($Snapshot.PSObject.Properties.Name -contains 'Domains') { @($Snapshot.Domains) } else { @() }
+            $domains = @(if ($Snapshot.PSObject.Properties.Name -contains 'Domains') { @($Snapshot.Domains) } else { @() })
             $managed = @($domains | Where-Object {
                 $null -ne $_ -and
                 [bool]$_.isVerified -and
@@ -364,7 +364,7 @@ function Test-EntraStigRule {
                 $state = 'MANUAL_REVIEW'
                 $current = if ($Language -eq 'bg') { 'PIM политиките са недостъпни (изисква Entra ID P2 + RoleManagementPolicy.Read.Directory)' } else { 'PIM policies unavailable (requires Entra ID P2 + RoleManagementPolicy.Read.Directory)' }
             } else {
-                $policies = if ($Snapshot.PSObject.Properties.Name -contains 'PimRolePolicies') { @($Snapshot.PimRolePolicies) } else { @() }
+                $policies = @(if ($Snapshot.PSObject.Properties.Name -contains 'PimRolePolicies') { @($Snapshot.PimRolePolicies) } else { @() })
                 $notifyingCount = 0
                 foreach ($pol in $policies) {
                     if ($null -eq $pol) { continue }
@@ -402,7 +402,7 @@ function Test-EntraStigRule {
                 $state = 'MANUAL_REVIEW'
                 $current = if ($Language -eq 'bg') { 'PIM графиците са недостъпни (изисква Entra ID P2 + RoleManagement.Read.Directory)' } else { 'PIM schedules unavailable (requires Entra ID P2 + RoleManagement.Read.Directory)' }
             } else {
-                $elig = if ($Snapshot.PSObject.Properties.Name -contains 'PimEligibilitySchedules') { @($Snapshot.PimEligibilitySchedules) } else { @() }
+                $elig = @(if ($Snapshot.PSObject.Properties.Name -contains 'PimEligibilitySchedules') { @($Snapshot.PimEligibilitySchedules) } else { @() })
                 if ($elig.Count -gt 0) {
                     $state = 'OK'
                     $current = "$($elig.Count) PIM eligible role assignments configured"
@@ -503,7 +503,7 @@ function Get-EntraTenantSnapshot {
     $tenantId = ''
     $tenantName = 'EntraID'
     try {
-        $orgs = Invoke-EntraGraphGetAll -Uri '/v1.0/organization?$select=id,displayName,verifiedDomains' -GraphInvoker $GraphInvoker
+        $orgs = @(Invoke-EntraGraphGetAll -Uri '/v1.0/organization?$select=id,displayName,verifiedDomains' -GraphInvoker $GraphInvoker)
         if ($orgs.Count -gt 0) {
             $tenantId = "$($orgs[0].id)"
             $tenantName = "$($orgs[0].displayName)"
@@ -515,7 +515,7 @@ function Get-EntraTenantSnapshot {
     # Activity-based timeout policies
     $timeoutPolicies = @()
     try {
-        $timeoutPolicies = Invoke-EntraGraphGetAll -Uri '/v1.0/policies/activityBasedTimeoutPolicies' -GraphInvoker $GraphInvoker
+        $timeoutPolicies = @(Invoke-EntraGraphGetAll -Uri '/v1.0/policies/activityBasedTimeoutPolicies' -GraphInvoker $GraphInvoker)
     } catch {
         Write-Verbose "ActivityBasedTimeoutPolicies lookup failed: $($_.Exception.Message)"
     }
@@ -525,7 +525,7 @@ function Get-EntraTenantSnapshot {
     $signInReadable = $false
     $signInError = ''
     try {
-        $enabledUsers = Invoke-EntraGraphGetAll -Uri '/v1.0/users?$filter=accountEnabled eq true&$select=id,userPrincipalName,accountEnabled,createdDateTime,signInActivity&$top=999' -GraphInvoker $GraphInvoker
+        $enabledUsers = @(Invoke-EntraGraphGetAll -Uri '/v1.0/users?$filter=accountEnabled eq true&$select=id,userPrincipalName,accountEnabled,createdDateTime,signInActivity&$top=999' -GraphInvoker $GraphInvoker)
         $signInReadable = $true
     } catch {
         $signInReadable = $false
@@ -535,10 +535,10 @@ function Get-EntraTenantSnapshot {
     # Directory settings (Password Rule Settings: Smart Lockout + Banned Password List)
     $dirSettings = @()
     try {
-        $dirSettings = Invoke-EntraGraphGetAll -Uri '/beta/settings' -GraphInvoker $GraphInvoker
+        $dirSettings = @(Invoke-EntraGraphGetAll -Uri '/beta/settings' -GraphInvoker $GraphInvoker)
     } catch {
         try {
-            $dirSettings = Invoke-EntraGraphGetAll -Uri '/v1.0/groupSettings' -GraphInvoker $GraphInvoker
+            $dirSettings = @(Invoke-EntraGraphGetAll -Uri '/v1.0/groupSettings' -GraphInvoker $GraphInvoker)
         } catch {
             Write-Verbose "Directory settings lookup failed: $($_.Exception.Message)"
         }
@@ -566,7 +566,7 @@ function Get-EntraTenantSnapshot {
     # Conditional Access policies
     $caPolicies = @()
     try {
-        $caPolicies = Invoke-EntraGraphGetAll -Uri '/v1.0/identity/conditionalAccess/policies' -GraphInvoker $GraphInvoker
+        $caPolicies = @(Invoke-EntraGraphGetAll -Uri '/v1.0/identity/conditionalAccess/policies' -GraphInvoker $GraphInvoker)
     } catch {
         Write-Verbose "Conditional Access policies lookup failed: $($_.Exception.Message)"
     }
@@ -574,7 +574,7 @@ function Get-EntraTenantSnapshot {
     # Domains (passwordValidityPeriodInDays)
     $domains = @()
     try {
-        $domains = Invoke-EntraGraphGetAll -Uri '/v1.0/domains' -GraphInvoker $GraphInvoker
+        $domains = @(Invoke-EntraGraphGetAll -Uri '/v1.0/domains' -GraphInvoker $GraphInvoker)
     } catch {
         Write-Verbose "Domains lookup failed: $($_.Exception.Message)"
     }
@@ -583,7 +583,7 @@ function Get-EntraTenantSnapshot {
     $pimPolicies = @()
     $pimPoliciesReadable = $false
     try {
-        $pimPolicies = Invoke-EntraGraphGetAll -Uri "/v1.0/policies/roleManagementPolicies?`$filter=scopeId eq '/' and scopeType eq 'Directory'&`$expand=rules" -GraphInvoker $GraphInvoker
+        $pimPolicies = @(Invoke-EntraGraphGetAll -Uri "/v1.0/policies/roleManagementPolicies?`$filter=scopeId eq '/' and scopeType eq 'Directory'&`$expand=rules" -GraphInvoker $GraphInvoker)
         $pimPoliciesReadable = $true
     } catch {
         $pimPoliciesReadable = $false
@@ -593,7 +593,7 @@ function Get-EntraTenantSnapshot {
     $pimSchedules = @()
     $pimSchedulesReadable = $false
     try {
-        $pimSchedules = Invoke-EntraGraphGetAll -Uri '/v1.0/roleManagement/directory/roleEligibilitySchedules' -GraphInvoker $GraphInvoker
+        $pimSchedules = @(Invoke-EntraGraphGetAll -Uri '/v1.0/roleManagement/directory/roleEligibilitySchedules' -GraphInvoker $GraphInvoker)
         $pimSchedulesReadable = $true
     } catch {
         $pimSchedulesReadable = $false

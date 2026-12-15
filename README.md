@@ -1,5 +1,6 @@
 # Hardening
 
+[![Test](https://github.com/svetlyobg/Hardening/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/svetlyobg/Hardening/actions/workflows/test.yml)
 ![License](https://img.shields.io/github/license/svetlyobg/Hardening)
 ![GitHub all releases](https://img.shields.io/github/downloads/svetlyobg/Hardening/total?logo=GitHub&style=flat-square)
 ![GitHub repo size](https://img.shields.io/github/repo-size/svetlyobg/Hardening)
@@ -234,7 +235,7 @@ Install-Module Pester -MinimumVersion 5.0.0 -Scope CurrentUser -Force -SkipPubli
 Invoke-Pester -Path .\tests -Output Detailed
 ```
 
-При всеки push и pull request GitHub Actions (`.github/workflows/test.yml`) автоматично стартира `PSScriptAnalyzer` и Pester тестовете на `windows-latest`.
+При всеки push и pull request GitHub Actions (`.github/workflows/test.yml`) автоматично стартира `PSScriptAnalyzer` и Pester тестовете на `windows-latest` под PowerShell 7 и Windows PowerShell 5.1 (с обобщение в Job Summary). При push на таг `v*` (напр. `v2.1.0`) `.github/workflows/release.yml` създава GitHub Release с автоматично генерирани бележки.
 
 ### Полезни връзки (STIG & SCAP)
 
@@ -458,7 +459,7 @@ Install-Module Pester -MinimumVersion 5.0.0 -Scope CurrentUser -Force -SkipPubli
 Invoke-Pester -Path .\tests -Output Detailed
 ```
 
-On every push and pull request, GitHub Actions (`.github/workflows/test.yml`) automatically runs `PSScriptAnalyzer` and the Pester suite on `windows-latest`.
+On every push and pull request, GitHub Actions (`.github/workflows/test.yml`) automatically runs `PSScriptAnalyzer` and the Pester suite on `windows-latest` under both PowerShell 7 and Windows PowerShell 5.1 (with a Job Summary). Pushing a `v*` tag (e.g. `v2.1.0`) makes `.github/workflows/release.yml` create a GitHub Release with generated notes.
 
 ### Reference Links (STIG & SCAP)
 

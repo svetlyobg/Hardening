@@ -257,7 +257,7 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
                 [pscustomobject]@{ Id = 'V-2'; Set = 'Firewall'; Path = 'HKLM\SOFTWARE\Test'; Name = 'Val'; Type = 'DWord'; Value = '1' }
             )
             $warns = @()
-            $merged = Merge-RegistryRuleSet -InputRows $inputRows -Language 'en' -WarningVariable warns 3>$null
+            $merged = @(Merge-RegistryRuleSet -InputRows $inputRows -Language 'en' -WarningVariable warns 3>$null)
             $merged.Count | Should -Be 1
             $merged[0].Id | Should -Be 'V-1'
             $warns.Count  | Should -Be 0
@@ -269,7 +269,7 @@ Describe 'Overlay Baselines, ASR rewriting, RiskRules, Conflict Merge, and Locko
                 [pscustomobject]@{ Id = 'V-BL-2'; Set = 'Defender'; Path = 'HKLM\SOFTWARE\Test'; Name = 'Val'; Type = 'DWord'; Value = '0' }
             )
             $warnsEn = @()
-            $mergedEn = Merge-RegistryRuleSet -InputRows $inputRows -Language 'en' -WarningVariable warnsEn 3>$null
+            $mergedEn = @(Merge-RegistryRuleSet -InputRows $inputRows -Language 'en' -WarningVariable warnsEn 3>$null)
             $mergedEn.Count | Should -Be 1
             $mergedEn[0].Id | Should -Be 'V-OS-1'
             $warnsEn.Count  | Should -Be 1
