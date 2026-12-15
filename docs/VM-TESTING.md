@@ -160,9 +160,17 @@ cd Microsoft\Common
 ```
 
 - [ ] Both hosts ran in parallel. The per-host reports and the combined rollup report were written locally.
-- [ ] The temporary staging folder was removed on each target, and the backups stayed on the target.
-- [ ] On each target, run Rollback with the backup path shown in the Apply output, then repeat the
-      Audit. It must match `fleet-before` (or run the round-trip script locally on each VM).
+- [ ] Apply changed both hosts (the `fleet-apply` reports say `Mode: Apply`, compliance went up).
+- [ ] The temporary staging folder (`%TEMP%\HardeningRemote_*`) was removed on each target, and the
+      backups are in `C:\ProgramData\Hardening\Backups` (Administrators and SYSTEM only).
+- [ ] Roll back each target with the backup path shown in the Apply output, then repeat the Audit.
+      It must match `fleet-before`:
+      ```powershell
+      .\Invoke-Hardening.ps1 -ComputerName VM1 -Mode Rollback -BackupFile C:\ProgramData\Hardening\Backups\backup-<timestamp>.json
+      .\Invoke-Hardening.ps1 -ComputerName VM1,VM2 -Mode Audit -Profile Recommended -ReportDir .\fleet-after
+      ```
+- [ ] A Windows client target with the default `Restricted` execution policy also runs (the remote
+      process uses `Bypass` for itself only).
 
 ### 7. Rollback restores the exact original state
 

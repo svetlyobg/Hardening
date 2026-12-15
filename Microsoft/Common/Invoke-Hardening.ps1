@@ -47,9 +47,26 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# Dot-sourcing a script that has its own param() block resets same-named variables here:
+# Export-HardeningReport.ps1 declares $Mode, $Language and $PassThru, which turned every
+# -Mode Apply into an Audit. Keep this script's parameters across the dot-sourcing.
+$ownParams = @{}
+foreach ($pn in $MyInvocation.MyCommand.Parameters.Keys) {
+    $pv = Get-Variable -Name $pn -Scope Local -ErrorAction SilentlyContinue
+    if ($pv) { $ownParams[$pn] = $pv.Value }
+}
 . (Join-Path $PSScriptRoot 'Get-SystemEnvironment.ps1')
 . (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
 . (Join-Path $PSScriptRoot 'Export-HardeningReport.ps1')
+foreach ($pn in $ownParams.Keys) {
+    # Only what the dot-sourcing changed: re-assigning an unbound [ValidateSet] parameter its
+    # empty value would fail validation.
+    $now = Get-Variable -Name $pn -Scope Local -ValueOnly -ErrorAction SilentlyContinue
+    if (("$now" -cne "$($ownParams[$pn])") -or ($null -eq $now) -ne ($null -eq $ownParams[$pn])) {
+        Set-Variable -Name $pn -Value $ownParams[$pn] -Scope Local
+    }
+}
+Remove-Variable -Name ownParams, pn, pv, now -ErrorAction SilentlyContinue
 
 # ---------- pure helpers (unit-testable; dot-source guard below) ----------
 function Resolve-TargetOsFromEnvironment {
@@ -119,6 +136,58 @@ function Resolve-RemoteTargetList {
     return @($targets)
 }
 
+# Backup artifacts the engines write next to their scripts (Common\). On a remote target that is a
+# temporary staging folder, so the remote block moves them to $env:ProgramData\Hardening\Backups.
+$script:HardeningBackupNamePattern = '^(backup-\d{8}-\d{6}\.json|policy-backup-\d{8}-\d{6}|modular-backup-\d{8}-\d{6})$'
+
+function Test-HardeningBackupArtifactName {
+    param([string]$Name)
+    return ("$Name" -match $script:HardeningBackupNamePattern)
+}
+
+function Test-RemoteStageExcludedPath {
+    <#
+      True for files under generated, git-ignored folders of Microsoft\ (backups, reports, exports,
+      round-trip results) that must not be copied to remote targets. RelativePath is relative to
+      Microsoft\ with / or \ separators; only folder names are checked, not the file name.
+    #>
+    param([Parameter(Mandatory)][string]$RelativePath)
+    $segments = @($RelativePath -split '[\\/]' | Where-Object { $_ })
+    if ($segments.Count -le 1) { return $false }
+    foreach ($s in $segments[0..($segments.Count - 2)]) {
+        if ($s -match '^(report-|vm-roundtrip-|policy-backup-|modular-backup-|gpo-export-|intune-export-|fleet-|stig-updates$)') { return $true }
+    }
+    return $false
+}
+
+function Get-RemoteModeError {
+    <# Bilingual error for a remote request the remote path cannot run; $null when it is valid. #>
+    param(
+        [Parameter(Mandatory)][string]$Mode,
+        [int]$TargetCount,
+        [string]$BackupFile,
+        [string]$BackupDir,
+        [bool]$Unsupported,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $bg = ($Language -eq 'bg')
+    if ($Unsupported) {
+        if ($bg) { return 'Отдалеченото изпълнение (-ComputerName/-Session) поддържа -Mode Audit, Apply (с -WhatIf) и Rollback. Използвайте -Review, -ApplyPlan, -ExportGpo и -ExportIntune локално.' }
+        return 'Remote execution (-ComputerName/-Session) supports -Mode Audit, Apply (with -WhatIf) and Rollback. Run -Review, -ApplyPlan, -ExportGpo and -ExportIntune locally.'
+    }
+    if ($Mode -eq 'Rollback') {
+        if ($TargetCount -ne 1) {
+            if ($bg) { return 'Отдалечен Rollback работи с точно една машина: архивът е различен на всяка машина.' }
+            return 'Remote Rollback works on exactly one target: each machine has its own backup.'
+        }
+        if ([string]::IsNullOrWhiteSpace($BackupFile) -and [string]::IsNullOrWhiteSpace($BackupDir)) {
+            if ($bg) { return 'Отдалечен Rollback изисква -BackupFile или -BackupDir с пътя на целевата машина (показан след Apply).' }
+            return 'Remote Rollback needs -BackupFile or -BackupDir with the path on the target (shown after Apply).'
+        }
+    }
+    return $null
+}
+
 function ConvertTo-RemoteExecutionSummary {
     param(
         [object[]]$HostResults,
@@ -144,7 +213,7 @@ function ConvertTo-RemoteExecutionSummary {
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests
 
 $microsoftRoot = Split-Path -Parent $PSScriptRoot
-$remoteTargets = Resolve-RemoteTargetList -ComputerName $ComputerName -Session $Session
+$remoteTargets = @(Resolve-RemoteTargetList -ComputerName $ComputerName -Session $Session)   # @(): one target has no .Count in 5.1
 
 # ---------- LOCAL EXECUTION (auto-detect OS) ----------
 if ($remoteTargets.Count -eq 0) {
@@ -185,14 +254,9 @@ if ($remoteTargets.Count -eq 0) {
 }
 
 # ---------- REMOTE WINRM EXECUTION ----------
-if ($Review -or $ApplyPlan -or $ExportGpo -or $ExportIntune) {
-    $errMsg = if ($Language -eq 'bg') {
-        'Отдалеченото изпълнение (-ComputerName/-Session) поддържа -Mode Audit или -Mode Apply (с -WhatIf). Използвайте локален експорт за -ExportGpo/-ExportIntune.'
-    } else {
-        'Remote execution (-ComputerName/-Session) supports -Mode Audit or -Mode Apply (with -WhatIf). Run -ExportGpo/-ExportIntune locally.'
-    }
-    throw $errMsg
-}
+$remoteErr = Get-RemoteModeError -Mode $Mode -TargetCount $remoteTargets.Count -BackupFile $BackupFile -BackupDir $BackupDir `
+    -Unsupported ([bool]($Review -or $ApplyPlan -or $ExportGpo -or $ExportIntune)) -Language $Language
+if ($remoteErr) { throw $remoteErr }
 
 if ([string]::IsNullOrWhiteSpace($ReportDir)) {
     $ReportDir = Join-Path $PSScriptRoot ("report-fleet-{0}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -206,14 +270,17 @@ $createdSessions = [System.Collections.Generic.List[object]]::new()
 $hostResults = [System.Collections.Generic.List[object]]::new()
 
 try {
+    # Windows PowerShell 5.1 does not load System.IO.Compression (ZipArchiveMode) with FileSystem.
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::Open($stageZip, [IO.Compression.ZipArchiveMode]::Create)
+    $zip =[IO.Compression.ZipFile]::Open($stageZip, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($sub in @('Common', 'Baselines')) {
             $subPath = Join-Path $microsoftRoot $sub
             if (-not (Test-Path -LiteralPath $subPath)) { continue }
             foreach ($f in (Get-ChildItem -LiteralPath $subPath -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psd1', '.csv' })) {
                 $rel = $f.FullName.Substring($microsoftRoot.Length + 1).Replace('\', '/')
+                if (Test-RemoteStageExcludedPath -RelativePath $rel) { continue }   # local backups/reports stay here
                 [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel)
             }
         }
@@ -258,11 +325,17 @@ try {
             $tmpRoot = Join-Path $env:TEMP ("HardeningRemote_{0}" -f [guid]::NewGuid().ToString('N'))
             $zipFile = "$tmpRoot.zip"
             $outRep  = Join-Path $tmpRoot 'out-report'
+            $result = $null
+            $kept = @()
+            $keepError = ''
             try {
                 [IO.File]::WriteAllBytes($zipFile, $ZipBytes)
                 Add-Type -AssemblyName System.IO.Compression.FileSystem
                 [IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $tmpRoot)
 
+                # Client Windows defaults to Restricted: allow the staged scripts for this remote
+                # process only (a policy set by GPO still wins and is reported as the error).
+                try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction Stop } catch { $null = $_ }
                 $invPath = Join-Path $tmpRoot 'Common\Invoke-Hardening.ps1'
                 $splat = @{
                     Mode         = $RunArgs.Mode
@@ -277,27 +350,61 @@ try {
                 if ($RunArgs.Modular)    { $splat.Modular = $true }
                 if ($RunArgs.RuleType)   { $splat.RuleType = $RunArgs.RuleType }
                 if ($RunArgs.WhatIf)     { $splat.WhatIf = $true }
+                if ($RunArgs.BackupFile) { $splat.BackupFile = $RunArgs.BackupFile }
+                if ($RunArgs.BackupDir)  { $splat.BackupDir = $RunArgs.BackupDir }
 
                 & $invPath @splat 6>$null
                 $jsonFile = Join-Path $outRep 'hardening-report.json'
                 $jsonRaw = if (Test-Path -LiteralPath $jsonFile) { Get-Content -LiteralPath $jsonFile -Raw -Encoding UTF8 } else { $null }
-                return [pscustomobject]@{
+                $result = [pscustomobject]@{
                     ComputerName = $env:COMPUTERNAME
                     Succeeded    = $true
                     Error        = ''
                     ReportJson   = $jsonRaw
                 }
             } catch {
-                return [pscustomobject]@{
+                $result = [pscustomobject]@{
                     ComputerName = $env:COMPUTERNAME
                     Succeeded    = $false
                     Error        = $_.Exception.Message
                     ReportJson   = $null
                 }
             } finally {
+                # The engines wrote their backups next to their scripts, inside $tmpRoot: keep them
+                # (also after a failed Apply) in a folder only Administrators and SYSTEM can touch,
+                # because Rollback writes a registry backup's values back into HKLM.
+                $deleteStage = $true
+                try {
+                    $found = @(Get-ChildItem -LiteralPath (Join-Path $tmpRoot 'Common') -Force -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Name -match $RunArgs.BackupPattern })
+                    if ($found.Count -gt 0) {
+                        $keepRoot = Join-Path $env:ProgramData 'Hardening\Backups'
+                        New-Item -ItemType Directory -Force -Path $keepRoot | Out-Null
+                        $null = & icacls.exe $keepRoot /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
+                        if ($LASTEXITCODE -ne 0) { throw "icacls $keepRoot failed (exit $LASTEXITCODE)" }
+                        $kept = @(foreach ($f in $found) {
+                            $dest = Join-Path $keepRoot $f.Name
+                            if (Test-Path -LiteralPath $dest) { $dest = Join-Path $keepRoot ('{0}-{1}' -f $f.Name, [guid]::NewGuid().ToString('N').Substring(0, 8)) }
+                            Move-Item -LiteralPath $f.FullName -Destination $dest -ErrorAction Stop
+                            # A move keeps the staging folder's ACL: take the folder's instead.
+                            $null = & icacls.exe $dest /reset /T /Q
+                            $dest
+                        })
+                    }
+                } catch {
+                    $deleteStage = $false
+                    $keepError = if ($RunArgs.Language -eq 'bg') {
+                        "Архивите не бяха преместени ($($_.Exception.Message)); остават в $tmpRoot\Common"
+                    } else {
+                        "Backups could not be moved ($($_.Exception.Message)); they are still in $tmpRoot\Common"
+                    }
+                }
                 Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
-                Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+                if ($deleteStage) { Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
             }
+            $result | Add-Member -NotePropertyName BackupPaths -NotePropertyValue @($kept)
+            $result | Add-Member -NotePropertyName BackupError -NotePropertyValue $keepError
+            return $result
         }
 
         $runArgs = @{
@@ -311,6 +418,9 @@ try {
             RuleType   = $RuleType
             WhatIf     = [bool]$WhatIfPreference
             Language   = $Language
+            BackupFile = $BackupFile
+            BackupDir  = $BackupDir
+            BackupPattern = $script:HardeningBackupNamePattern
         }
 
         $rawRes = Invoke-Command -Session @($activeSessions) -ScriptBlock $remoteBlock -ArgumentList $stageBytes, $runArgs -ThrottleLimit $ThrottleLimit
@@ -334,6 +444,8 @@ try {
                 Error          = "$($rr.Error)"
                 ReportDocument = $doc
                 ReportPath     = $savedPath
+                BackupPaths    = @($rr.BackupPaths | Where-Object { $_ })
+                BackupError    = "$($rr.BackupError)"
             })
         }
     }
@@ -365,6 +477,19 @@ foreach ($hr in $summary.HostResults) {
     } else {
         Write-Host "  [FAIL] $($hr.ComputerName): $($hr.Error)" -ForegroundColor Red
     }
+    $bkLabel = if ($Language -eq 'bg') { 'архив на машината' } else { 'backup on the target' }
+    foreach ($bp in @($hr.BackupPaths | Where-Object { $_ })) {
+        Write-Host "      $bkLabel`: $bp" -ForegroundColor Yellow
+    }
+    if ($hr.BackupError) { Write-Host "      $($hr.BackupError)" -ForegroundColor Red }
+}
+if ($Mode -eq 'Apply' -and @($summary.HostResults | Where-Object { @($_.BackupPaths).Count -gt 0 }).Count -gt 0) {
+    $rbHint = if ($Language -eq 'bg') {
+        'Rollback за една машина: -ComputerName <машина> -Mode Rollback -BackupFile <backup-*.json> (или -Policy/-Modular -BackupDir <папка>)'
+    } else {
+        'Rollback one machine: -ComputerName <host> -Mode Rollback -BackupFile <backup-*.json> (or -Policy/-Modular -BackupDir <folder>)'
+    }
+    Write-Host $rbHint -ForegroundColor Cyan
 }
 
 if ($PassThru) { return $summary }

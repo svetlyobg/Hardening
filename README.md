@@ -69,7 +69,7 @@ PowerShell инструменти за одит и втвърдяване (harde
 - **Резервно копие, System Restore точка и `Rollback`**, който препрочита всяка възстановена настройка и спира с грешка, ако нещо не съвпада. За IIS `Rollback` връща точните конфигурационни файлове (`applicationHost.config`, основния .NET и сайтовите `web.config`). Правилото за неразрешени разширения (IIS-SITE-008) е само за одит, защото без списък с разрешени разширения сайтът спира да отговаря (HTTP 404.7).
 - **Защита срещу заключване:** рисковите правила за Firewall се пропускат при RDP/WinRM сесия, а локалните акаунти никога не изключват текущия потребител или последния администратор. MySQL настройки, с които инсталираният сървър не би стартирал, се пропускат (проверка с `mysqld --validate-config`).
 - **Отчети** в HTML и JSON и STIG Viewer `.cklb` чеклисти, включително обобщен отчет за много машини.
-- **Отдалечено изпълнение през WinRM**, експорт за **Intune** (OMA-URI + Proactive Remediations) и **GPO**.
+- **Отдалечено изпълнение през WinRM** (архивите остават на всяка машина в `C:\ProgramData\Hardening\Backups`, `Rollback` машина по машина), експорт за **Intune** (OMA-URI + Proactive Remediations) и **GPO**.
 - **Двуезичен изход** (`-Language en|bg`) и правила, генерирани директно от официалния DISA STIG XML.
 
 ### Изисквания
@@ -154,7 +154,7 @@ You do not need to know Group Policy or the Windows Registry — the tool detect
 - **Backup, System Restore point and `Rollback`**, which reads every restored setting back and stops with an error if anything does not match. For IIS, Rollback puts back the exact config files (`applicationHost.config`, .NET root and site `web.config`). The unlisted-extensions rule (IIS-SITE-008) is audit-only, because without a list of allowed extensions the site stops serving (HTTP 404.7).
 - **Lockout protection:** high-risk Firewall rules are skipped during RDP/WinRM sessions, and local account rules never disable the current user or the last administrator. MySQL settings the installed server would not start with are skipped (checked with `mysqld --validate-config`).
 - **Reports** in HTML and JSON and STIG Viewer `.cklb` checklists, including a multi-machine rollup.
-- **Remote execution over WinRM**, **Intune** export (OMA-URI + Proactive Remediations) and **GPO** export.
+- **Remote execution over WinRM** (backups stay on each target in `C:\ProgramData\Hardening\Backups`, Rollback one target at a time), **Intune** export (OMA-URI + Proactive Remediations) and **GPO** export.
 - **Bilingual output** (`-Language en|bg`) and rules generated directly from the official DISA STIG XML.
 
 ### Requirements

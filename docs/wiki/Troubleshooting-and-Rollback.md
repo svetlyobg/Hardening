@@ -19,7 +19,7 @@ Every `Apply` writes a backup **before** it changes anything and prints the exac
 - SQL Server: Rollback checks the restored *configured* values (a static `sp_configure` option such as `remote access` keeps its old `value_in_use` until the service restarts) and prints a warning naming each SQL Server service to restart (for example `MSSQL$SQLEXPRESS`), also for the `InstanceReg` registry values. Until that restart, an Audit shows such an option as `DIFF` with Current `<in use> -> <configured>` (for example `0 -> 1`).
 - MySQL: Rollback writes the previous values back into `my.ini` (same encoding and line endings, so the file is byte-identical after a full round trip) and warns to restart the MySQL service (for example `MySQL84`); mysqld reads `my.ini` only at startup.
 - A `-Review` or `-ApplyPlan` run may use several engines: it prints one summary with every backup and command.
-- Remote runs (`-ComputerName`) keep backups **on each target**: run Rollback there.
+- Remote runs (`-ComputerName`) keep backups **on each target** in `C:\ProgramData\Hardening\Backups`: roll back one target at a time with `-ComputerName <host> -Mode Rollback -BackupFile <path>` (or `-Policy` / `-Modular` with `-BackupDir`).
 - Last resort: **Windows System Restore** (client Windows creates one restore point per run unless `-SkipRestorePoint`) or your **VM checkpoint** (recommended on Windows Server).
 
 Backups contain machine-specific settings and are git-ignored: keep them until you are sure, and do not publish them.

@@ -61,6 +61,50 @@ Describe 'Unified Invoke-Hardening (Auto-OS + Remote WinRM) and Intune Export' {
         }
     }
 
+    Context 'Remote backups, staging and Rollback requests' {
+        It 'recognizes the backup artifacts of all three engines and nothing else' {
+            foreach ($n in 'backup-20261215-230743.json', 'policy-backup-20261215-230743', 'modular-backup-20261215-230743') {
+                Test-HardeningBackupArtifactName -Name $n | Should -BeTrue
+            }
+            foreach ($n in 'backup-2026.json', 'hardening-report.json', 'modular-backup-20261215-230743.zip', 'report-fleet-20261215-230743', 'Run-Hardening.ps1') {
+                Test-HardeningBackupArtifactName -Name $n | Should -BeFalse
+            }
+        }
+
+        It 'keeps generated local folders out of the files staged to remote targets' {
+            Test-RemoteStageExcludedPath -RelativePath 'Common/policy-backup-20261215-120000/audit.csv' | Should -BeTrue
+            Test-RemoteStageExcludedPath -RelativePath 'Common\modular-backup-20261215-120000\iis-config\x.csv' | Should -BeTrue
+            Test-RemoteStageExcludedPath -RelativePath 'Common/vm-roundtrip-20261215-120000/Modular/a.csv' | Should -BeTrue
+            Test-RemoteStageExcludedPath -RelativePath 'Common/report-fleet-20261215-120000/x.psd1' | Should -BeTrue
+            Test-RemoteStageExcludedPath -RelativePath 'Common/fleet-before/x.csv' | Should -BeTrue
+            Test-RemoteStageExcludedPath -RelativePath 'Common/Providers/MySQL.ps1' | Should -BeFalse
+            Test-RemoteStageExcludedPath -RelativePath 'Baselines/MySQL/modular-settings.csv' | Should -BeFalse
+            Test-RemoteStageExcludedPath -RelativePath 'Common/profiles.psd1' | Should -BeFalse
+        }
+
+        It 'accepts Audit/Apply on many targets and Rollback only for one target with a backup path' {
+            Get-RemoteModeError -Mode Audit -TargetCount 2 | Should -BeNullOrEmpty
+            Get-RemoteModeError -Mode Apply -TargetCount 2 | Should -BeNullOrEmpty
+            Get-RemoteModeError -Mode Rollback -TargetCount 1 -BackupFile 'C:\ProgramData\Hardening\Backups\backup-20261215-230743.json' | Should -BeNullOrEmpty
+            Get-RemoteModeError -Mode Rollback -TargetCount 1 -BackupDir 'C:\ProgramData\Hardening\Backups\modular-backup-20261215-230743' | Should -BeNullOrEmpty
+            Get-RemoteModeError -Mode Rollback -TargetCount 2 -BackupFile 'x.json' | Should -Match 'exactly one target'
+            Get-RemoteModeError -Mode Rollback -TargetCount 1 | Should -Match '-BackupFile or -BackupDir'
+            Get-RemoteModeError -Mode Rollback -TargetCount 1 -Language bg | Should -Match 'BackupDir'
+            Get-RemoteModeError -Mode Audit -TargetCount 1 -Unsupported $true | Should -Match 'Run -Review'
+        }
+
+        It 'keeps -Mode and -Language when it dot-sources Export-HardeningReport.ps1 (same-named params)' {
+            # Before the fix every -Mode became Audit and -Language en, so no error was raised here
+            # and Apply never ran. The check throws before any connection is attempted.
+            $inv = Join-Path $script:repoRoot 'Microsoft\Common\Invoke-Hardening.ps1'
+            { & $inv -ComputerName 'host-a.invalid', 'host-b.invalid' -Mode Rollback } | Should -Throw '*exactly one target*'
+            $bgErr = $null
+            try { & $inv -ComputerName 'host-a.invalid', 'host-b.invalid' -Mode Rollback -Language bg } catch { $bgErr = $_.Exception.Message }
+            $bgErr | Should -Not -BeNullOrEmpty
+            $bgErr | Should -Not -Match 'exactly one target'
+        }
+    }
+
     Context 'Intune OMA-URI mapping, Graph profile JSON, and Remediation scripts' {
         It 'maps Edge, Chrome, Defender ASR, Firewall, Office HKCU, and Windows Policies to OMA-URI and flags non-CSP keys as unmapped' {
             $edge = ConvertTo-IntuneOmaUriEntry -Row ([pscustomobject]@{ Id = 'E1'; Severity = 'CAT2'; Path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'; Name = 'InPrivateModeAvailability'; Type = 'DWord'; Value = '1'; Description = 'Edge' })

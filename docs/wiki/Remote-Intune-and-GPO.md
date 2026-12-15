@@ -13,12 +13,17 @@
 
 - `-ComputerName` or `-Session` (existing `PSSession` objects), `-ThrottleLimit` (default 8).
 - Each target detects its own OS, so a mix of Windows 11 and Server 2016–2025 is fine.
-- The script copies the read-only rule data to the target, runs there, then removes the temporary files.
-- **Backups stay on each target.** Run `Rollback` on that machine, with the path printed in its results.
-- Per-host reports plus a rollup (`rollup-report.html` / `.json`) are written locally under `-ReportDir`.
-- All other parameters (`-Mode`, `-Profile`, `-Baseline`, `-Policy`, `-Modular`, `-Review`, `-Language`, ...) are passed through.
+- The script copies the read-only rule data to the target (never this machine's own backups or reports), runs there with `ExecutionPolicy Bypass` for that process only, then removes the temporary files.
+- **Backups stay on each target**, in `C:\ProgramData\Hardening\Backups` (Administrators and SYSTEM only). The results print each path. Roll back one machine at a time:
 
-Requirements: WinRM enabled on the targets, an account that is Administrator there, and the targets in the same domain or listed in `TrustedHosts`.
+  ```powershell
+  .\Microsoft\Common\Invoke-Hardening.ps1 -ComputerName SRV01 -Mode Rollback -BackupFile C:\ProgramData\Hardening\Backups\backup-20261215-120000.json
+  .\Microsoft\Common\Invoke-Hardening.ps1 -ComputerName SRV01 -Modular -Mode Rollback -BackupDir C:\ProgramData\Hardening\Backups\modular-backup-20261215-120000
+  ```
+- Per-host reports plus a rollup (`rollup-report.html` / `.json`) are written locally under `-ReportDir`.
+- `-Mode Audit|Apply|Rollback`, `-WhatIf`, `-Profile`, `-Baseline`, `-Severity`, `-Policy`, `-Modular`, `-RuleType` and `-Language` are passed through. `-Review`, `-ApplyPlan`, `-ExportGpo` and `-ExportIntune` run only locally.
+
+Requirements: WinRM enabled on the targets, an account that is Administrator there, and the targets in the same domain or listed in `TrustedHosts`. In a workgroup, a local account other than the built-in Administrator also needs `LocalAccountTokenFilterPolicy = 1` on the target (set it back afterwards).
 
 > High-risk Firewall changes are skipped while a WinRM connection is active (lockout guard). Apply those from the console or with Intune / GPO. See [Profiles and Risk Levels](Profiles-and-Risk-Levels#lockout-guards).
 
