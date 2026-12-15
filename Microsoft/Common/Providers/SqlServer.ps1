@@ -191,6 +191,17 @@ function Test-SqlServerValueMatch {
     }
 }
 
+function Format-SqlServerInstanceValue {
+    # "<in use>" or, while a static sp_configure option waits for a restart, "<in use> -> <configured>".
+    param($Item)
+    $v = "$($Item.Value)"
+    if ($Item.PSObject.Properties.Name -contains 'ConfiguredValue' -and $null -ne $Item.ConfiguredValue -and
+        "$($Item.ConfiguredValue)" -ne $v) {
+        return "$v -> $($Item.ConfiguredValue)"
+    }
+    return $v
+}
+
 function Format-SqlServerCurrentValue {
     param($Current)
     if ($null -eq $Current) { return '' }
@@ -213,12 +224,12 @@ function Format-SqlServerCurrentValue {
         $it = $items[0]
         if (-not [string]::IsNullOrWhiteSpace("$($it.Error)")) { return "$($it.InstanceName):Error" }
         if (-not [bool]$it.Exists) { return 'NotSet' }
-        return "$($it.Value)"
+        return (Format-SqlServerInstanceValue -Item $it)
     }
     $parts = foreach ($it in $items) {
         $v = if (-not [string]::IsNullOrWhiteSpace("$($it.Error)")) { 'Error' }
              elseif (-not [bool]$it.Exists) { 'NotSet' }
-             else { "$($it.Value)" }
+             else { Format-SqlServerInstanceValue -Item $it }
         "$($it.InstanceName)=$v"
     }
     return ($parts -join '; ')
@@ -490,6 +501,12 @@ function Test-SqlServerCompliant {
         if (-not (Test-SqlServerValueMatch -ActualValue $it.Value -Op $op -WantedValue $wanted)) {
             return $false
         }
+        # A static option can be compliant in use while its configured value already differs:
+        # it becomes non-compliant at the next service restart, so it is not compliant now.
+        if ($it.PSObject.Properties.Name -contains 'ConfiguredValue' -and $null -ne $it.ConfiguredValue -and
+            -not (Test-SqlServerValueMatch -ActualValue $it.ConfiguredValue -Op $op -WantedValue $wanted)) {
+            return $false
+        }
     }
     return $true
 }
@@ -506,8 +523,9 @@ function ConvertTo-SqlServerBackupEntry {
                 InstanceName = $it.InstanceName
                 ServerTarget = $it.ServerTarget
                 RegPath      = if ($it.PSObject.Properties.Name -contains 'RegPath') { $it.RegPath } else { $null }
-                Exists       = [bool]$it.Exists
-                Value        = $it.Value
+                Exists          = [bool]$it.Exists
+                Value           = $it.Value
+                ConfiguredValue = if ($it.PSObject.Properties.Name -contains 'ConfiguredValue') { $it.ConfiguredValue } else { $null }
             }
         })
     }
@@ -515,7 +533,8 @@ function ConvertTo-SqlServerBackupEntry {
     $prev = [ordered]@{
         InstancesFound = if ($Current) { [bool]$Current.InstancesFound } else { $false }
         Instances      = $instSnaps
-        FormattedValue = Format-SqlServerCurrentValue -Current $Current
+        # Configured values: what Rollback restores and verifies (value_in_use follows at restart).
+        FormattedValue = Format-SqlServerCurrentValue -Current (Get-SqlServerConfiguredState -Current $Current)
     }
 
     [ordered]@{
@@ -671,6 +690,9 @@ function Restore-SqlServerState {
                 }
             }
         } elseif ($target -ieq 'SpConfigure') {
+            # Restore the configured value (older backups have only the in-use Value).
+            $hasCfg = if ($snap -is [System.Collections.IDictionary]) { $snap.Contains('ConfiguredValue') } else { $snap.PSObject.Properties.Name -contains 'ConfiguredValue' }
+            if ($hasCfg -and $null -ne $snap.ConfiguredValue) { $oldVal = $snap.ConfiguredValue }
             if (-not $existed -or $null -eq $oldVal -or "$oldVal" -ieq 'NotPresent') { continue }
             if ($PSCmdlet.ShouldProcess($srvTarget, "Restore sp_configure '$prop' = $oldVal")) {
                 Invoke-SqlServerSpConfigureSet -ServerTarget $srvTarget -OptionName $prop -Value ([int]$oldVal)

@@ -251,8 +251,45 @@ Describe 'SqlServer Modular Provider' {
             $rb.RestartNeeded | Should -BeTrue
             $rb.RestartReason | Should -Match 'MSSQL\$SQLEXPRESS'
             $rolled = Get-SqlServerState -Rule $rule
-            Format-SqlServerCurrentValue -Current $rolled | Should -Be '0'
+            Format-SqlServerCurrentValue -Current $rolled | Should -Be '0 -> 1'
             Format-SqlServerCurrentValue -Current (Get-SqlServerConfiguredState -Current $rolled) | Should -Be '1'
+
+            # Compliant in use but configured back to 1: DIFF now (not OK, not pending), so Audit
+            # warns before the restart and Apply sets the configured value again.
+            Test-SqlServerCompliant -Rule $rule -Current $rolled | Should -BeFalse
+            Get-SqlServerPendingRestart -Rule $rule -Current $rolled | Should -BeNullOrEmpty
+        }
+
+        It 'backs up and restores the configured value of an option that is pending a restart' {
+            $rule = [pscustomobject]@{ Id = 'SQL-CFG-005'; Target = 'SpConfigure'; Property = 'Remote Access'; Op = 'eq'; Value = '0' }
+            # in use 0, configured 1 (e.g. after a Rollback, before the restart)
+            $script:cfg['remote access'].Value = 1
+            $script:cfg['remote access'].InUse = 0
+            $before = Get-SqlServerState -Rule $rule
+            $bak = ConvertTo-SqlServerBackupEntry -Rule $rule -Current $before
+            $bak.PreviousState.FormattedValue | Should -Be '1'
+            $bak.PreviousState.Instances[0].ConfiguredValue | Should -Be 1
+
+            $null = Set-SqlServerState -Rule $rule -Current $before -Context @{ Language = 'en' }
+            $after = Get-SqlServerState -Rule $rule
+            Test-SqlServerCompliant -Rule $rule -Current $after | Should -BeTrue
+            $script:cfg['remote access'].Value | Should -Be 0
+
+            $null = Restore-SqlServerState -Entry $bak -Context @{ Language = 'en' }
+            $script:cfg['remote access'].Value | Should -Be 1
+        }
+
+        It 'restores the in-use Value from backups written before ConfiguredValue existed' {
+            $entry = [pscustomobject]@{
+                Provider = 'SqlServer'; Id = 'SQL-CFG-005'; Target = 'SpConfigure'; Property = 'Remote Access'
+                PreviousState = [pscustomobject]@{
+                    InstancesFound = $true; FormattedValue = '1'
+                    Instances = @([pscustomobject]@{ InstanceName = 'SQLEXPRESS'; ServerTarget = 'localhost\SQLEXPRESS'; RegPath = $null; Exists = $true; Value = 1 })
+                }
+            }
+            $script:cfg['remote access'].Value = 0
+            $null = Restore-SqlServerState -Entry $entry -Context @{ Language = 'en' }
+            $script:cfg['remote access'].Value | Should -Be 1
         }
 
         It 'does not report a dynamic sp_configure option as pending' {
