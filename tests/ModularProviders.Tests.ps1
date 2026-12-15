@@ -14,6 +14,27 @@ Describe 'Modular hardening engine & providers' {
             }
         }
 
+        It 'discovers every provider file in Providers\' {
+            $files = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'Microsoft\Common\Providers') -Filter '*.ps1')
+            $script:Providers.Count | Should -Be $files.Count
+        }
+
+        It 'every provider defines the functions the engine calls by name' {
+            # Invoke-ModularHardening.ps1 builds these names from the provider's Name
+            # ("Get-${provName}State", "Test-${provName}Compliant", ...). A typo in a
+            # provider is invisible to its own unit tests, so check the contract here.
+            $missing = foreach ($name in $script:Providers.Keys) {
+                $required = @("Get-${name}State", "Test-${name}Compliant")
+                if ($script:Providers[$name].SupportsApply) {
+                    $required += @("Set-${name}State", "Restore-${name}State", "ConvertTo-${name}BackupEntry")
+                }
+                foreach ($cmd in $required) {
+                    if (-not (Get-Command $cmd -CommandType Function -ErrorAction SilentlyContinue)) { "$name -> $cmd" }
+                }
+            }
+            @($missing) | Should -BeNullOrEmpty
+        }
+
         It 'marks SecurityState and Script as audit-only with no Set/Restore functions' {
             $script:Providers['SecurityState'].SupportsApply | Should -BeFalse
             $script:Providers['Script'].SupportsApply        | Should -BeFalse

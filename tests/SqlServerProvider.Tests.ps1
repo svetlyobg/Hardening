@@ -65,7 +65,7 @@ Describe 'SqlServer Modular Provider' {
         $st = Get-SqlServerState -Rule $rule
         $st.InstancesFound | Should -BeFalse
         Format-SqlServerCurrentValue -Current $st | Should -Be 'NotInstalled'
-        Test-SqlServerCompliance -Rule $rule -Current $st | Should -BeFalse
+        Test-SqlServerCompliant -Rule $rule -Current $st | Should -BeFalse
     }
 
     It 'supports multi-instance InstanceReg Audit, Apply, Backup, and verified Rollback' {
@@ -108,7 +108,7 @@ Describe 'SqlServer Modular Provider' {
 
         # 1. Audit before Apply
         $before = Get-SqlServerState -Rule $rule
-        Test-SqlServerCompliance -Rule $rule -Current $before | Should -BeFalse
+        Test-SqlServerCompliant -Rule $rule -Current $before | Should -BeFalse
         Format-SqlServerCurrentValue -Current $before | Should -Be 'MSSQLSERVER=0; PROD=NotSet'
 
         # 2. Backup + Apply
@@ -118,7 +118,7 @@ Describe 'SqlServer Modular Provider' {
 
         # 3. Verify compliant across both instances
         $after = Get-SqlServerState -Rule $rule
-        Test-SqlServerCompliance -Rule $rule -Current $after | Should -BeTrue
+        Test-SqlServerCompliant -Rule $rule -Current $after | Should -BeTrue
         Format-SqlServerCurrentValue -Current $after | Should -Be 'MSSQLSERVER=1; PROD=1'
 
         # 4. Rollback and verify exact original state (0 on MSSQLSERVER, removed on PROD)
@@ -165,7 +165,7 @@ Describe 'SqlServer Modular Provider' {
 
         $rule = [pscustomobject]@{ Id = 'SQL-CFG-001'; Target = 'SpConfigure'; Property = 'xp_cmdshell'; Op = 'eq'; Value = '0' }
         $before = Get-SqlServerState -Rule $rule
-        Test-SqlServerCompliance -Rule $rule -Current $before | Should -BeFalse
+        Test-SqlServerCompliant -Rule $rule -Current $before | Should -BeFalse
         Format-SqlServerCurrentValue -Current $before | Should -Be '1'
 
         $bak = ConvertTo-SqlServerBackupEntry -Rule $rule -Current $before
@@ -175,7 +175,7 @@ Describe 'SqlServer Modular Provider' {
         # show advanced options must be restored to 0 after Apply
         $cfgStore['show advanced options'] | Should -Be 0
         $after = Get-SqlServerState -Rule $rule
-        Test-SqlServerCompliance -Rule $rule -Current $after | Should -BeTrue
+        Test-SqlServerCompliant -Rule $rule -Current $after | Should -BeTrue
 
         # Rollback restores xp_cmdshell=1
         Restore-SqlServerState -Entry $bak -Context @{ Language = 'en' }
@@ -193,10 +193,10 @@ Describe 'SqlServer Modular Provider' {
 
         $ruleDisable = [pscustomobject]@{ Id = 'SQL-CFG-014'; Target = 'SpConfigure'; Property = 'Hadoop Connectivity'; Op = 'eq'; Value = '0' }
         $st = Get-SqlServerState -Rule $ruleDisable
-        Test-SqlServerCompliance -Rule $ruleDisable -Current $st | Should -BeTrue
+        Test-SqlServerCompliant -Rule $ruleDisable -Current $st | Should -BeTrue
 
         $ruleEnable = [pscustomobject]@{ Id = 'SQL-CFG-018'; Target = 'SpConfigure'; Property = 'default trace enabled'; Op = 'eq'; Value = '1' }
-        Test-SqlServerCompliance -Rule $ruleEnable -Current $st | Should -BeFalse
+        Test-SqlServerCompliant -Rule $ruleEnable -Current $st | Should -BeFalse
     }
 
     It 'evaluates SecurityCheck rules and skips Apply as audit-only in EN and BG' {
@@ -216,11 +216,11 @@ Describe 'SqlServer Modular Provider' {
 
         $rSa = [pscustomobject]@{ Id = 'SQL-SEC-001'; Target = 'SecurityCheck'; Property = 'SaDisabled'; Op = 'eq'; Value = 'True' }
         $stSa = Get-SqlServerState -Rule $rSa
-        Test-SqlServerCompliance -Rule $rSa -Current $stSa | Should -BeTrue
+        Test-SqlServerCompliant -Rule $rSa -Current $stSa | Should -BeTrue
 
         $rAud = [pscustomobject]@{ Id = 'SQL-SEC-003'; Target = 'SecurityCheck'; Property = 'ServerAuditEnabled'; Op = 'ge'; Value = '1' }
         $stAud = Get-SqlServerState -Rule $rAud
-        Test-SqlServerCompliance -Rule $rAud -Current $stAud | Should -BeTrue
+        Test-SqlServerCompliant -Rule $rAud -Current $stAud | Should -BeTrue
 
         $skipEn = Set-SqlServerState -Rule $rSa -Current $stSa -Context @{ Language = 'en' }
         $skipEn.Skipped | Should -BeTrue
@@ -243,7 +243,7 @@ Describe 'SqlServer Modular Provider' {
         $st = Get-SqlServerState -Rule $rule
         $st.NeedsAdmin | Should -BeTrue
         $st.Error | Should -Match 'Login failed'
-        Test-SqlServerCompliance -Rule $rule -Current $st | Should -BeFalse
+        Test-SqlServerCompliant -Rule $rule -Current $st | Should -BeFalse
     }
 
     It 'validates Microsoft/Baselines/SqlServer/modular-settings.csv has valid targets and properties' {

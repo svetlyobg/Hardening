@@ -390,7 +390,7 @@ function Get-SqlServerState {
     }
 }
 
-function Test-SqlServerCompliance {
+function Test-SqlServerCompliant {
     param(
         [Parameter(Mandatory)]$Rule,
         $Current
