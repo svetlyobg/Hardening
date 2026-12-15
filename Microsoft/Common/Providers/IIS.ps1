@@ -193,6 +193,109 @@ function Resolve-IisRuleTarget {
     return [pscustomobject]@{ Scope = 'Server'; Section = $t; SiteFilter = $null }
 }
 
+function Resolve-IisConfigPath {
+    <#
+      Config path an IIS rule reads and writes. ASP.NET sections (system.web/...) live in the
+      .NET root web.config at server level: applicationHost.config has no section declaration for
+      them, so writing them there stops every worker process. Site-level paths write to the site's
+      own web.config.
+    #>
+    param(
+        [Parameter(Mandatory)][ValidateSet('Server', 'Site')][string]$Scope,
+        [Parameter(Mandatory)][string]$Section,
+        [string]$SiteName
+    )
+    if ($Scope -eq 'Site') { return "MACHINE/WEBROOT/APPHOST/$SiteName" }
+    if ($Section.Trim() -imatch '^system\.web(/|$)') { return 'MACHINE/WEBROOT' }
+    return 'MACHINE/WEBROOT/APPHOST'
+}
+
+function Get-IisConfigFileList {
+    <# Every file an IIS Apply can write: IIS server config, .NET root web.config (64/32-bit), each site's web.config. #>
+    param(
+        [Parameter(Mandatory)][string]$SystemRoot,
+        [string[]]$SitePhysicalPaths = @()
+    )
+    $list = [System.Collections.Generic.List[string]]::new()
+    foreach ($f in 'applicationHost.config', 'administration.config', 'redirection.config') {
+        $list.Add((Join-Path $SystemRoot "System32\inetsrv\config\$f"))
+    }
+    foreach ($fw in 'Framework64', 'Framework') {
+        $list.Add((Join-Path $SystemRoot "Microsoft.NET\$fw\v4.0.30319\Config\web.config"))
+    }
+    foreach ($p in @($SitePhysicalPaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
+        $list.Add((Join-Path $p.TrimEnd('\') 'web.config'))
+    }
+    $seen = @{}
+    return @($list | Where-Object { $k = $_.ToLowerInvariant(); if ($seen.ContainsKey($k)) { $false } else { $seen[$k] = $true; $true } })
+}
+
+function Save-IisConfigFileSnapshot {
+    <#
+      Copies every listed file to <BackupDir>\iis-config\ and writes index.json, recording files that
+      do not exist yet so that Rollback can delete what Apply created. Index is written last (atomic).
+    #>
+    param(
+        [Parameter(Mandatory)][string[]]$Paths,
+        [Parameter(Mandatory)][string]$BackupDir
+    )
+    $dir = Join-Path $BackupDir 'iis-config'
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $items = [System.Collections.Generic.List[object]]::new()
+    $n = 0
+    foreach ($p in $Paths) {
+        $n++
+        if (Test-Path -LiteralPath $p -PathType Leaf) {
+            $copyName = '{0:D2}-{1}' -f $n, (Split-Path -Leaf $p)
+            Copy-Item -LiteralPath $p -Destination (Join-Path $dir $copyName) -Force
+            $items.Add([ordered]@{ Path = $p; Existed = $true; Copy = $copyName })
+        } else {
+            $items.Add([ordered]@{ Path = $p; Existed = $false; Copy = $null })
+        }
+    }
+    $index = Join-Path $dir 'index.json'
+    $tmp = "$index.tmp"
+    [ordered]@{ CreatedAt = (Get-Date).ToString('o'); Files = @($items) } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $tmp -Encoding UTF8
+    Move-Item -LiteralPath $tmp -Destination $index -Force
+    return $index
+}
+
+function Get-IisFileRestoreAction {
+    <# Pure: turns a snapshot index into Copy (file existed) / Delete (Apply created it) actions. #>
+    param(
+        [Parameter(Mandatory)]$Index,
+        [Parameter(Mandatory)][string]$SnapshotDir
+    )
+    @(foreach ($f in @($Index.Files)) {
+        if ($null -eq $f -or [string]::IsNullOrWhiteSpace("$($f.Path)")) { continue }
+        if ([bool]$f.Existed) {
+            [pscustomobject]@{ Action = 'Copy'; Path = "$($f.Path)"; Source = (Join-Path $SnapshotDir "$($f.Copy)") }
+        } else {
+            [pscustomobject]@{ Action = 'Delete'; Path = "$($f.Path)"; Source = $null }
+        }
+    })
+}
+
+function Restore-IisConfigFileSnapshot {
+    <# Puts every snapshotted file back byte for byte and deletes files that did not exist before Apply. #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([Parameter(Mandatory)][string]$BackupDir)
+    $dir = Join-Path $BackupDir 'iis-config'
+    $index = Get-Content -LiteralPath (Join-Path $dir 'index.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($a in @(Get-IisFileRestoreAction -Index $index -SnapshotDir $dir)) {
+        if ($a.Action -eq 'Copy') {
+            if (-not (Test-Path -LiteralPath $a.Source)) { throw "IIS config snapshot is missing: $($a.Source)" }
+            if ($PSCmdlet.ShouldProcess($a.Path, 'Restore IIS config file from snapshot')) {
+                Copy-Item -LiteralPath $a.Source -Destination $a.Path -Force -ErrorAction Stop
+            }
+        } elseif (Test-Path -LiteralPath $a.Path) {
+            if ($PSCmdlet.ShouldProcess($a.Path, 'Remove IIS config file created by Apply')) {
+                Remove-Item -LiteralPath $a.Path -Force -ErrorAction Stop
+            }
+        }
+    }
+}
+
 function Test-IisAclNonAdminWrite {
     param([object[]]$AccessRules)
     $nonAdminWrite = [System.Collections.Generic.List[string]]::new()
@@ -318,7 +421,7 @@ function Get-IISState {
 
     try {
         if ($parsed.Scope -eq 'Server') {
-            $r = Read-IisWebConfigProperty -Section $parsed.Section -Property $Rule.Property
+            $r = Read-IisWebConfigProperty -Section $parsed.Section -Property $Rule.Property -Location (Resolve-IisConfigPath -Scope Server -Section $parsed.Section)
             return [pscustomobject]@{
                 Exists     = $r.Exists
                 Scope      = 'Server'
@@ -340,7 +443,7 @@ function Get-IISState {
                     if ($v -is [TimeSpan]) { $v = $v.ToString() }
                     $siteList.Add([pscustomobject]@{ Name = $s.Name; Exists = ($null -ne $v); Value = if ($null -ne $v) { "$v" } else { $null } })
                 } else {
-                    $loc = "MACHINE/WEBROOT/APPHOST/$($s.Name)"
+                    $loc = Resolve-IisConfigPath -Scope Site -Section $parsed.Section -SiteName $s.Name
                     $r = Read-IisWebConfigProperty -Section $parsed.Section -Property $Rule.Property -Location $loc
                     $siteList.Add([pscustomobject]@{ Name = $s.Name; Exists = $r.Exists; Value = $r.Value })
                 }
@@ -432,9 +535,21 @@ function Invoke-IisConfigBackupOnce {
             $state = $Context.IisBackupState
         }
     }
-    if ($null -ne $state -and $state.ContainsKey('AppCmdBackupName') -and $state.AppCmdBackupName) {
+    if ($null -ne $state -and $state.ContainsKey('BackupDone') -and $state.BackupDone) {
         return $state.AppCmdBackupName
     }
+    $bkDirForSnapshot = if ($null -ne $Context) {
+        if ($Context -is [hashtable] -and $Context.ContainsKey('BackupDir')) { $Context['BackupDir'] }
+        elseif ($Context.PSObject.Properties.Name -contains 'BackupDir') { $Context.BackupDir }
+        else { $null }
+    } else { $null }
+    if ($bkDirForSnapshot) {
+        # Exact copy of every config file Apply may touch: this is what Rollback restores.
+        $sitePaths = @(Get-Website -ErrorAction SilentlyContinue | ForEach-Object { [Environment]::ExpandEnvironmentVariables("$($_.physicalPath)") })
+        $files = Get-IisConfigFileList -SystemRoot $env:SystemRoot -SitePhysicalPaths $sitePaths
+        $null = Save-IisConfigFileSnapshot -Paths $files -BackupDir $bkDirForSnapshot
+    }
+    if ($null -ne $state) { $state['BackupDone'] = $true }
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $backupName = "Hardening-$stamp"
     $appcmd = Get-IisAppCmdPath
@@ -499,11 +614,12 @@ function Set-IISState {
     $op = if ($Rule.PSObject.Properties.Name -contains 'Op' -and $Rule.Op) { "$($Rule.Op)".Trim().ToLowerInvariant() } else { 'eq' }
 
     if ($parsed.Scope -eq 'Server') {
+        $serverPath = Resolve-IisConfigPath -Scope Server -Section $parsed.Section
         if ($op -eq 'absent' -and $Rule.Property -imatch "^customHeaders\[name='([^']+)'\]$") {
             $hdrName = $Matches[1]
-            Remove-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter $parsed.Section -Name 'customHeaders' -AtElement @{ name = $hdrName } -ErrorAction Stop
+            Remove-WebConfigurationProperty -PSPath $serverPath -Filter $parsed.Section -Name 'customHeaders' -AtElement @{ name = $hdrName } -ErrorAction Stop
         } else {
-            Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter $parsed.Section -Name $Rule.Property -Value $want -ErrorAction Stop
+            Set-WebConfigurationProperty -PSPath $serverPath -Filter $parsed.Section -Name $Rule.Property -Value $want -ErrorAction Stop
         }
         return @{ Skipped = $false; AppcmdBackupName = $bkName }
     }
@@ -518,9 +634,9 @@ function Set-IISState {
                 Set-ItemProperty -Path "IIS:\Sites\$($s.Name)" -Name "limits.$($Rule.Property)" -Value $want -ErrorAction Stop
             } elseif ($op -eq 'absent' -and $Rule.Property -imatch "^customHeaders\[name='([^']+)'\]$") {
                 $hdrName = $Matches[1]
-                Remove-WebConfigurationProperty -PSPath "MACHINE/WEBROOT/APPHOST/$($s.Name)" -Filter $parsed.Section -Name 'customHeaders' -AtElement @{ name = $hdrName } -ErrorAction Stop
+                Remove-WebConfigurationProperty -PSPath (Resolve-IisConfigPath -Scope Site -Section $parsed.Section -SiteName $s.Name) -Filter $parsed.Section -Name 'customHeaders' -AtElement @{ name = $hdrName } -ErrorAction Stop
             } else {
-                Set-WebConfigurationProperty -PSPath "MACHINE/WEBROOT/APPHOST/$($s.Name)" -Filter $parsed.Section -Name $Rule.Property -Value $want -ErrorAction Stop
+                Set-WebConfigurationProperty -PSPath (Resolve-IisConfigPath -Scope Site -Section $parsed.Section -SiteName $s.Name) -Filter $parsed.Section -Name $Rule.Property -Value $want -ErrorAction Stop
             }
         }
         return @{ Skipped = $false; AppcmdBackupName = $bkName }
@@ -546,11 +662,32 @@ function Restore-IISState {
         [Parameter(Mandatory)]$Entry,
         $Context
     )
-    $null = $Context
     $prev = $Entry.PreviousState
     if ($null -eq $prev) { return }
     $parsed = Resolve-IisRuleTarget -Target $Entry.Target
     if ($parsed.Scope -in 'SamplePaths', 'PathAcl') { return }
+
+    # Preferred: restore the config files snapshotted before the first IIS change (once per Rollback).
+    # Writing the previous effective values back instead would turn inherited defaults into explicit
+    # settings and leave behind the web.config files that Apply created.
+    $bkDir = if ($null -ne $Context) {
+        if ($Context -is [hashtable] -and $Context.ContainsKey('BackupDir')) { $Context['BackupDir'] }
+        elseif ($Context.PSObject.Properties.Name -contains 'BackupDir') { $Context.BackupDir }
+        else { $null }
+    } else { $null }
+    if ($bkDir -and (Test-Path -LiteralPath (Join-Path $bkDir 'iis-config\index.json'))) {
+        $rs = $null
+        if ($Context -is [hashtable]) {
+            if (-not $Context.ContainsKey('IisRestoreState')) { $Context['IisRestoreState'] = @{} }
+            $rs = $Context['IisRestoreState']
+        } elseif ($Context.PSObject.Properties.Name -contains 'IisRestoreState' -and $Context.IisRestoreState -is [hashtable]) {
+            $rs = $Context.IisRestoreState
+        }
+        if ($null -ne $rs -and $rs.ContainsKey('FilesRestored')) { return }
+        Restore-IisConfigFileSnapshot -BackupDir $bkDir -WhatIf:$WhatIfPreference
+        if ($null -ne $rs) { $rs['FilesRestored'] = $true }
+        return
+    }
 
     if (-not $PSCmdlet.ShouldProcess("$($Entry.Target).$($Entry.Property)", "Restore IIS previous state ($($prev.FormattedValue))")) {
         return
@@ -560,11 +697,12 @@ function Restore-IISState {
     }
 
     if ($parsed.Scope -eq 'Server') {
+        $serverPath = Resolve-IisConfigPath -Scope Server -Section $parsed.Section
         if ($Entry.Property -imatch "^customHeaders\[name='([^']+)'\]$" -and $prev.Exists) {
             $hdrName = $Matches[1]
-            Add-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter $parsed.Section -Name 'customHeaders' -Value @{ name = $hdrName; value = "$($prev.Value)" } -ErrorAction Stop
+            Add-WebConfigurationProperty -PSPath $serverPath -Filter $parsed.Section -Name 'customHeaders' -Value @{ name = $hdrName; value = "$($prev.Value)" } -ErrorAction Stop
         } elseif ($prev.Exists -and $null -ne $prev.Value) {
-            Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter $parsed.Section -Name $Entry.Property -Value "$($prev.Value)" -ErrorAction Stop
+            Set-WebConfigurationProperty -PSPath $serverPath -Filter $parsed.Section -Name $Entry.Property -Value "$($prev.Value)" -ErrorAction Stop
         }
         return
     }
@@ -575,9 +713,9 @@ function Restore-IISState {
                 Set-ItemProperty -Path "IIS:\Sites\$($s.Name)" -Name "limits.$($Entry.Property)" -Value "$($s.Value)" -ErrorAction Stop
             } elseif ($Entry.Property -imatch "^customHeaders\[name='([^']+)'\]$" -and $s.Exists) {
                 $hdrName = $Matches[1]
-                Add-WebConfigurationProperty -PSPath "MACHINE/WEBROOT/APPHOST/$($s.Name)" -Filter $parsed.Section -Name 'customHeaders' -Value @{ name = $hdrName; value = "$($s.Value)" } -ErrorAction Stop
+                Add-WebConfigurationProperty -PSPath (Resolve-IisConfigPath -Scope Site -Section $parsed.Section -SiteName $s.Name) -Filter $parsed.Section -Name 'customHeaders' -Value @{ name = $hdrName; value = "$($s.Value)" } -ErrorAction Stop
             } elseif ($s.Exists -and $null -ne $s.Value) {
-                Set-WebConfigurationProperty -PSPath "MACHINE/WEBROOT/APPHOST/$($s.Name)" -Filter $parsed.Section -Name $Entry.Property -Value "$($s.Value)" -ErrorAction Stop
+                Set-WebConfigurationProperty -PSPath (Resolve-IisConfigPath -Scope Site -Section $parsed.Section -SiteName $s.Name) -Filter $parsed.Section -Name $Entry.Property -Value "$($s.Value)" -ErrorAction Stop
             }
         }
         return

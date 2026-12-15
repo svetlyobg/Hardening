@@ -160,4 +160,93 @@ Describe 'IIS 10.0 provider and baseline' {
             Get-RuleRiskLevel -Rule $httpHdr  -Engine 'Registry' -Config $cfg | Should -Be 'Medium'
         }
     }
+
+    Context 'Config location, file snapshot and Rollback restore' {
+        It 'sends server-level system.web sections to the .NET root web.config and everything else to APPHOST' {
+            Resolve-IisConfigPath -Scope Server -Section 'system.web/machineKey' | Should -Be 'MACHINE/WEBROOT'
+            Resolve-IisConfigPath -Scope Server -Section 'System.Web/httpCookies' | Should -Be 'MACHINE/WEBROOT'
+            Resolve-IisConfigPath -Scope Server -Section 'system.webServer/directoryBrowse' | Should -Be 'MACHINE/WEBROOT/APPHOST'
+            Resolve-IisConfigPath -Scope Server -Section 'system.applicationHost/sites/siteDefaults/logFile' | Should -Be 'MACHINE/WEBROOT/APPHOST'
+            Resolve-IisConfigPath -Scope Site -Section 'system.web/httpCookies' -SiteName 'TestSite' | Should -Be 'MACHINE/WEBROOT/APPHOST/TestSite'
+        }
+
+        It 'reads and writes every server-level IIS rule in the baseline at a valid config path' {
+            $rows = @(Import-Csv -LiteralPath (Join-Path $script:repoRoot 'Microsoft\Baselines\IIS\modular-settings.csv') | Where-Object { $_.Target -like 'Server:*' })
+            foreach ($r in $rows) {
+                $sec = (Resolve-IisRuleTarget -Target $r.Target).Section
+                $path = Resolve-IisConfigPath -Scope Server -Section $sec
+                if ($sec -like 'system.web/*') { $path | Should -Be 'MACHINE/WEBROOT' -Because $r.Id }
+                else { $path | Should -Be 'MACHINE/WEBROOT/APPHOST' -Because $r.Id }
+            }
+            # IIS 10 keeps "log file and ETW" on the site log settings, not on centralW3CLogFile
+            $log = @($rows | Where-Object Id -eq 'IIS-SRV-001')[0]
+            $log.Target | Should -Be 'Server:system.applicationHost/sites/siteDefaults/logFile'
+            $log.Property | Should -Be 'logTargetW3C'
+        }
+
+        It 'lists IIS config files, both .NET root web.config files and each site web.config once' {
+            $files = @(Get-IisConfigFileList -SystemRoot 'C:\Windows' -SitePhysicalPaths @('C:\inetpub\wwwroot\', 'C:\inetpub\testsite', 'c:\INETPUB\wwwroot', ''))
+            $files | Should -Contain 'C:\Windows\System32\inetsrv\config\applicationHost.config'
+            $files | Should -Contain 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\Config\web.config'
+            $files | Should -Contain 'C:\Windows\Microsoft.NET\Framework\v4.0.30319\Config\web.config'
+            $files | Should -Contain 'C:\inetpub\testsite\web.config'
+            @($files | Where-Object { $_ -ieq 'C:\inetpub\wwwroot\web.config' }).Count | Should -Be 1
+            $files.Count | Should -Be 7
+        }
+
+        It 'turns a snapshot index into Copy actions for existing files and Delete actions for new ones' {
+            $index = [pscustomobject]@{ Files = @(
+                [pscustomobject]@{ Path = 'C:\a\applicationHost.config'; Existed = $true; Copy = '01-applicationHost.config' },
+                [pscustomobject]@{ Path = 'C:\site\web.config'; Existed = $false; Copy = $null }
+            ) }
+            $actions = @(Get-IisFileRestoreAction -Index $index -SnapshotDir 'D:\bk\iis-config')
+            $actions.Count | Should -Be 2
+            $actions[0].Action | Should -Be 'Copy'
+            $actions[0].Source | Should -Be 'D:\bk\iis-config\01-applicationHost.config'
+            $actions[1].Action | Should -Be 'Delete'
+            $actions[1].Path | Should -Be 'C:\site\web.config'
+        }
+
+        It 'restores changed files byte for byte and deletes files that Apply created' {
+            $live = Join-Path $TestDrive 'live'
+            $bk = Join-Path $TestDrive 'backup'
+            New-Item -ItemType Directory -Path $live, $bk -Force | Out-Null
+            $appHost = Join-Path $live 'applicationHost.config'
+            $siteCfg = Join-Path $live 'web.config'
+            Set-Content -LiteralPath $appHost -Value '<configuration><original/></configuration>' -Encoding UTF8
+            $origHash = (Get-FileHash -LiteralPath $appHost).Hash
+
+            $index = Save-IisConfigFileSnapshot -Paths @($appHost, $siteCfg) -BackupDir $bk
+            Test-Path -LiteralPath $index | Should -BeTrue
+
+            # simulate Apply: change the server config and create a site web.config
+            Set-Content -LiteralPath $appHost -Value '<configuration><system.web/></configuration>' -Encoding UTF8
+            Set-Content -LiteralPath $siteCfg -Value '<configuration/>' -Encoding UTF8
+
+            Restore-IisConfigFileSnapshot -BackupDir $bk
+            (Get-FileHash -LiteralPath $appHost).Hash | Should -Be $origHash
+            Test-Path -LiteralPath $siteCfg | Should -BeFalse
+        }
+
+        It 'restores the snapshot once per Rollback even with several IIS entries' {
+            $live = Join-Path $TestDrive 'once'
+            $bk = Join-Path $TestDrive 'once-bk'
+            New-Item -ItemType Directory -Path $live, $bk -Force | Out-Null
+            $f = Join-Path $live 'applicationHost.config'
+            Set-Content -LiteralPath $f -Value 'before' -Encoding UTF8
+            $null = Save-IisConfigFileSnapshot -Paths @($f) -BackupDir $bk
+            $ctx = [pscustomobject]@{ BackupDir = $bk; IisRestoreState = @{} }
+            $entry = [pscustomobject]@{ Provider = 'IIS'; Id = 'IIS-SRV-005'; Target = 'Server:system.web/machineKey'; Property = 'validation'; PreviousState = [pscustomobject]@{ Exists = $true; Scope = 'Server'; Value = 'SHA1'; FormattedValue = 'SHA1' } }
+
+            Set-Content -LiteralPath $f -Value 'after apply' -Encoding UTF8
+            Restore-IISState -Entry $entry -Context $ctx
+            (Get-Content -LiteralPath $f -Raw).Trim() | Should -Be 'before'
+            $ctx.IisRestoreState.FilesRestored | Should -BeTrue
+
+            # a later entry in the same Rollback must not copy the files again
+            Set-Content -LiteralPath $f -Value 'changed later' -Encoding UTF8
+            Restore-IISState -Entry $entry -Context $ctx
+            (Get-Content -LiteralPath $f -Raw).Trim() | Should -Be 'changed later'
+        }
+    }
 }

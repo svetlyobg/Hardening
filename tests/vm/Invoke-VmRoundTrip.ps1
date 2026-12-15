@@ -212,6 +212,34 @@ function Find-NewHardeningBackup {
     return "$($new[0].FullName)"
 }
 
+function Compare-RoundTripFileState {
+    <#
+      Compares config-file snapshots (Path, Exists, Hash) taken before Apply and after Rollback.
+      Returns one object per difference: Kind = Changed | Created | Deleted.
+      Catches what row-by-row comparison cannot see, such as a setting moved to a file where
+      the server can no longer read it, or a web.config left behind by Apply.
+    #>
+    param(
+        [object[]]$Before = @(),
+        [object[]]$After = @()
+    )
+    $a = @{}
+    foreach ($f in @($After | Where-Object { $_ })) { $a["$($f.Path)".ToLowerInvariant()] = $f }
+    $diffs = [System.Collections.Generic.List[object]]::new()
+    foreach ($b in @($Before | Where-Object { $_ })) {
+        $k = "$($b.Path)".ToLowerInvariant()
+        $af = if ($a.ContainsKey($k)) { $a[$k] } else { $null }
+        $bEx = [bool]$b.Exists
+        $aEx = ($null -ne $af -and [bool]$af.Exists)
+        $kind = if ($bEx -and -not $aEx) { 'Deleted' }
+                elseif (-not $bEx -and $aEx) { 'Created' }
+                elseif ($bEx -and $aEx -and "$($b.Hash)" -ne "$($af.Hash)") { 'Changed' }
+                else { $null }
+        if ($kind) { $diffs.Add([pscustomobject]@{ Kind = $kind; Path = "$($b.Path)" }) }
+    }
+    return $diffs.ToArray()   # callers wrap in @()
+}
+
 function Get-RoundTripVerdict {
     <# PASS / WARN / FAIL with human-readable reasons. #>
     param(
@@ -220,6 +248,7 @@ function Get-RoundTripVerdict {
         [bool]$BackupFound,
         $Stat,
         [object[]]$Differences = @(),
+        [object[]]$FileDifferences = @(),
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
     $bg = ($Language -eq 'bg')
@@ -239,6 +268,11 @@ function Get-RoundTripVerdict {
     $diffCount = @($Differences | Where-Object { $null -ne $_ }).Count
     if ($diffCount -gt 0) {
         $fail.Add($(if ($bg) { "$diffCount ред(а) след Rollback се различават от началното състояние." } else { "$diffCount row(s) after Rollback differ from the original state." }))
+    }
+    $fileDiffs = @($FileDifferences | Where-Object { $null -ne $_ })
+    if ($fileDiffs.Count -gt 0) {
+        $list = ($fileDiffs | ForEach-Object { "$($_.Kind) $($_.Path)" }) -join '; '
+        $fail.Add($(if ($bg) { "$($fileDiffs.Count) конфигурационен(ни) файл(а) не са върнати точно след Rollback: $list" } else { "$($fileDiffs.Count) config file(s) not restored exactly after Rollback: $list" }))
     }
     if ($null -ne $Stat -and [int]$Stat.Failed -gt 0) {
         $warn.Add($(if ($bg) { "Apply остави $($Stat.Failed) ред(а) със състояние FAILED: $($Stat.FailedIds -join ', ')" } else { "Apply left $($Stat.Failed) FAILED row(s): $($Stat.FailedIds -join ', ')" }))
@@ -278,10 +312,15 @@ function ConvertTo-RoundTripMarkdown {
         [void]$sb.Append("| $($r.Engine) | **$($r.Verdict)** | $cells | $(@($r.Differences).Count) |$nl")
     }
     foreach ($r in @($Results)) {
-        if (@($r.Failures).Count -eq 0 -and @($r.Warnings).Count -eq 0 -and @($r.Differences).Count -eq 0) { continue }
+        $fileDiffs = @(if ($r.PSObject.Properties.Name -contains 'FileDifferences') { $r.FileDifferences | Where-Object { $_ } })
+        if (@($r.Failures).Count -eq 0 -and @($r.Warnings).Count -eq 0 -and @($r.Differences).Count -eq 0 -and $fileDiffs.Count -eq 0) { continue }
         [void]$sb.Append("$nl### $($r.Engine)$nl$nl")
         foreach ($m in @($r.Failures)) { [void]$sb.Append("- FAIL: $m$nl") }
         foreach ($m in @($r.Warnings)) { [void]$sb.Append("- WARN: $m$nl") }
+        if ($fileDiffs.Count -gt 0) {
+            [void]$sb.Append("$nl| Config file | Change after rollback |$nl|---|---|$nl")
+            foreach ($fd in $fileDiffs) { [void]$sb.Append("| $($fd.Path -replace '\|', '/') | $($fd.Kind) |$nl") }
+        }
         if (@($r.Differences).Count -gt 0) {
             [void]$sb.Append("$nl| Kind | Set | Id | Setting | Before | After rollback |$nl|---|---|---|---|---|---|$nl")
             foreach ($d in @($r.Differences) | Select-Object -First 200) {
@@ -402,6 +441,21 @@ function Get-BackupItemSnapshot {
         Where-Object { $_.Name -match '^(backup-\d{8}-\d{6}\.json|policy-backup-\d{8}-\d{6}|modular-backup-\d{8}-\d{6})$' })
 }
 
+function Get-RoundTripWatchedFileState {
+    <# Path/Exists/Hash of the IIS config files an Apply can write; empty when IIS is not installed. #>
+    if (@($hostEnv.InstalledRoles) -notcontains 'IIS') { return @() }
+    . (Join-Path $commonDir 'Providers\IIS.ps1')
+    $sitePaths = @()
+    if (Get-Module -ListAvailable -Name WebAdministration) {
+        Import-Module WebAdministration -ErrorAction SilentlyContinue
+        $sitePaths = @(Get-Website -ErrorAction SilentlyContinue | ForEach-Object { [Environment]::ExpandEnvironmentVariables("$($_.physicalPath)") })
+    }
+    @(foreach ($p in (Get-IisConfigFileList -SystemRoot $env:SystemRoot -SitePhysicalPaths $sitePaths)) {
+        $exists = Test-Path -LiteralPath $p -PathType Leaf
+        [pscustomobject]@{ Path = $p; Exists = $exists; Hash = if ($exists) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } else { $null } }
+    })
+}
+
 $transcript = Join-Path $OutDir 'transcript.txt'
 Start-Transcript -LiteralPath $transcript -Force -WhatIf:$false | Out-Null
 $results = [System.Collections.Generic.List[object]]::new()
@@ -415,7 +469,7 @@ try {
         $engDir = Join-Path $OutDir $eng
         $res = [ordered]@{
             Engine = $eng; Verdict = 'FAIL'; BackupPath = $null; ApplyStat = $null
-            Differences = @(); Failures = @(); Warnings = @(); ApplyError = ''; RollbackError = ''
+            Differences = @(); FileDifferences = @(); Failures = @(); Warnings = @(); ApplyError = ''; RollbackError = ''
         }
         Write-Host ''
         Write-Host "===== $eng =====" -ForegroundColor Cyan
@@ -434,6 +488,7 @@ try {
         }
 
         $beforeNames = @(Get-BackupItemSnapshot | ForEach-Object { $_.Name })
+        $beforeFiles = @(Get-RoundTripWatchedFileState)
         Write-Host '[2/5] Apply' -ForegroundColor Cyan
         $applyRows = @()
         try {
@@ -464,8 +519,9 @@ try {
         Write-Host ($(if ($bg) { '[5/5] Audit (след Rollback)' } else { '[5/5] Audit (after Rollback)' })) -ForegroundColor Cyan
         $afterRollback = Invoke-RoundTripStep -EngineName $eng -StepMode Audit -ReportPath (Join-Path $engDir '4-after-rollback')
         $res.Differences = @(Compare-RoundTripState -Before $before -After $afterRollback -IgnoreId $IgnoreId)
+        $res.FileDifferences = @(Compare-RoundTripFileState -Before $beforeFiles -After @(Get-RoundTripWatchedFileState))
 
-        $v = Get-RoundTripVerdict -ApplyError $res.ApplyError -RollbackError $res.RollbackError -BackupFound ([bool]$res.BackupPath) -Stat $res.ApplyStat -Differences $res.Differences -Language $Language
+        $v = Get-RoundTripVerdict -ApplyError $res.ApplyError -RollbackError $res.RollbackError -BackupFound ([bool]$res.BackupPath) -Stat $res.ApplyStat -Differences $res.Differences -FileDifferences $res.FileDifferences -Language $Language
         $res.Verdict = $v.Verdict
         $res.Failures = $v.Failures
         $res.Warnings = $v.Warnings

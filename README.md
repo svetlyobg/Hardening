@@ -66,7 +66,7 @@ PowerShell инструменти за одит и втвърдяване (harde
 - **Профили `Basic` / `Recommended` / `Maximum`** и собствени профили (`-ProfileFile`), с ниво на риск за всяка промяна.
 - **16 допълнителни набора** (Firewall, Defender с ASR, Edge, Chrome, Firefox, Microsoft 365 Apps, IIS, Exchange, SQL Server, MySQL, DNS, DHCP, .NET, Adobe, Project), които се включват само ако съответният продукт е инсталиран.
 - **Преглед и план преди промяна** (`-Review`, `-SavePlan`, `-ApplyPlan`): една таблица за всички енджини и потвърждение `Y/N`.
-- **Резервно копие, System Restore точка и `Rollback`**, който препрочита всяка възстановена настройка и спира с грешка, ако нещо не съвпада.
+- **Резервно копие, System Restore точка и `Rollback`**, който препрочита всяка възстановена настройка и спира с грешка, ако нещо не съвпада. За IIS `Rollback` връща точните конфигурационни файлове (`applicationHost.config`, основния .NET и сайтовите `web.config`).
 - **Защита срещу заключване:** рисковите правила за Firewall се пропускат при RDP/WinRM сесия, а локалните акаунти никога не изключват текущия потребител или последния администратор.
 - **Отчети** в HTML и JSON и STIG Viewer `.cklb` чеклисти, включително обобщен отчет за много машини.
 - **Отдалечено изпълнение през WinRM**, експорт за **Intune** (OMA-URI + Proactive Remediations) и **GPO**.
@@ -151,7 +151,7 @@ You do not need to know Group Policy or the Windows Registry — the tool detect
 - **`Basic` / `Recommended` / `Maximum` profiles** and custom profiles (`-ProfileFile`), with a risk level for every change.
 - **16 overlay baselines** (Firewall, Defender with ASR, Edge, Chrome, Firefox, Microsoft 365 Apps, IIS, Exchange, SQL Server, MySQL, DNS, DHCP, .NET, Adobe, Project), applied only when the product is installed.
 - **Review and plan before changing anything** (`-Review`, `-SavePlan`, `-ApplyPlan`): one table across all engines and a `Y/N` prompt.
-- **Backup, System Restore point and `Rollback`**, which reads every restored setting back and stops with an error if anything does not match.
+- **Backup, System Restore point and `Rollback`**, which reads every restored setting back and stops with an error if anything does not match. For IIS, Rollback puts back the exact config files (`applicationHost.config`, .NET root and site `web.config`).
 - **Lockout protection:** high-risk Firewall rules are skipped during RDP/WinRM sessions, and local account rules never disable the current user or the last administrator.
 - **Reports** in HTML and JSON and STIG Viewer `.cklb` checklists, including a multi-machine rollup.
 - **Remote execution over WinRM**, **Intune** export (OMA-URI + Proactive Remediations) and **GPO** export.

@@ -1,5 +1,5 @@
 "Type","Id","Severity","AppliesTo","Target","Property","Op","Value","Risk","Description","StigId"
-"IIS","IIS-SRV-001","CAT2","Role:IIS","Server:system.applicationHost/log","centralW3CLogFile.logTargetW3C","contains","File,ETW","Medium","Both log file and Event Tracing for Windows (ETW) must be enabled for IIS 10.0.","IIST-SV-000103"
+"IIS","IIS-SRV-001","CAT2","Role:IIS","Server:system.applicationHost/sites/siteDefaults/logFile","logTargetW3C","contains","File,ETW","Medium","Both log file and Event Tracing for Windows (ETW) must be enabled for IIS 10.0.","IIST-SV-000103"
 "IIS","IIS-SRV-002","CAT2","Role:IIS","Server:system.webServer/directoryBrowse","enabled","eq","False","Low","Directory Browsing on the IIS 10.0 web server must be disabled.","IIST-SV-000138"
 "IIS","IIS-SRV-003","CAT2","Role:IIS","Server:system.webServer/httpErrors","errorMode","eq","DetailedLocalOnly","Low","Warning and error messages on the IIS 10.0 web server must be restricted to local requests.","IIST-SV-000140"
 "IIS","IIS-SRV-004","CAT2","Role:IIS","Server:system.web/sessionState","cookieless","eq","UseCookies","Medium","IIS 10.0 web server must use cookies to track session state.","IIST-SV-000134"

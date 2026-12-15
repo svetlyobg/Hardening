@@ -366,15 +366,26 @@ if ($Mode -eq 'Rollback') {
 
     $restored = 0
     $failed = @()
+    # Shared across entries: lets a provider restore its own backup files once (IIS config snapshot).
+    $rbCtx = [pscustomobject]@{
+        Language        = $Language
+        BackupDir       = (Resolve-Path -LiteralPath $BackupDir).Path
+        IisRestoreState = @{}
+    }
     foreach ($entry in $entries) {
         $provName = $entry.Provider
         $restoreCmd = "Restore-${provName}State"
-        if (-not (Get-Command $restoreCmd -ErrorAction SilentlyContinue)) {
+        $restoreInfo = Get-Command $restoreCmd -ErrorAction SilentlyContinue
+        if (-not $restoreInfo) {
             $failed += "$($entry.Id) ($provName): missing $restoreCmd"
             continue
         }
         try {
-            & $restoreCmd -Entry $entry -WhatIf:$WhatIfPreference
+            if ($restoreInfo.Parameters.ContainsKey('Context')) {
+                & $restoreCmd -Entry $entry -Context $rbCtx -WhatIf:$WhatIfPreference
+            } else {
+                & $restoreCmd -Entry $entry -WhatIf:$WhatIfPreference
+            }
             if (-not $WhatIfPreference) {
                 $getCmd = "Get-${provName}State"
                 if (Get-Command $getCmd -ErrorAction SilentlyContinue) {

@@ -160,6 +160,38 @@ Describe 'VM round-trip verification (tests/vm/Invoke-VmRoundTrip.ps1)' {
             $nothing = [pscustomobject]@{ RowsBefore = 10; DiffBefore = 0; Applied = 0; Fixed = 0; StillDiff = 0; Failed = 0; FailedIds = @() }
             (Get-RoundTripVerdict -BackupFound $false -Stat $nothing).Verdict | Should -Be 'WARN'
         }
+        It 'is FAIL when a config file was not restored exactly, even if every row matches' {
+            $fd = @([pscustomobject]@{ Kind = 'Changed'; Path = 'C:\Windows\System32\inetsrv\config\applicationHost.config' })
+            $v = Get-RoundTripVerdict -BackupFound $true -Stat $script:goodStat -FileDifferences $fd
+            $v.Verdict | Should -Be 'FAIL'
+            $v.Failures[0] | Should -Match 'applicationHost\.config'
+            (Get-RoundTripVerdict -BackupFound $true -Stat $script:goodStat -FileDifferences $fd -Language bg).Failures[0] | Should -Match 'Rollback'
+        }
+    }
+
+    Context 'Config file comparison (Compare-RoundTripFileState)' {
+        It 'reports changed, created and deleted files and ignores identical ones' {
+            $before = @(
+                [pscustomobject]@{ Path = 'C:\cfg\applicationHost.config'; Exists = $true; Hash = 'AAA' },
+                [pscustomobject]@{ Path = 'C:\site\web.config'; Exists = $false; Hash = $null },
+                [pscustomobject]@{ Path = 'C:\cfg\redirection.config'; Exists = $true; Hash = 'CCC' },
+                [pscustomobject]@{ Path = 'C:\cfg\administration.config'; Exists = $true; Hash = 'DDD' }
+            )
+            $after = @(
+                [pscustomobject]@{ Path = 'c:\CFG\applicationHost.config'; Exists = $true; Hash = 'BBB' },
+                [pscustomobject]@{ Path = 'C:\site\web.config'; Exists = $true; Hash = 'EEE' },
+                [pscustomobject]@{ Path = 'C:\cfg\redirection.config'; Exists = $false; Hash = $null },
+                [pscustomobject]@{ Path = 'C:\cfg\administration.config'; Exists = $true; Hash = 'DDD' }
+            )
+            $d = @(Compare-RoundTripFileState -Before $before -After $after)
+            $d.Count | Should -Be 3
+            ($d | Where-Object Path -eq 'C:\cfg\applicationHost.config').Kind | Should -Be 'Changed'
+            ($d | Where-Object Path -eq 'C:\site\web.config').Kind | Should -Be 'Created'
+            ($d | Where-Object Path -eq 'C:\cfg\redirection.config').Kind | Should -Be 'Deleted'
+        }
+        It 'returns nothing when no files are watched (IIS not installed)' {
+            @(Compare-RoundTripFileState -Before @() -After @()).Count | Should -Be 0
+        }
     }
 
     Context 'Markdown summary (ConvertTo-RoundTripMarkdown)' {
@@ -175,6 +207,16 @@ Describe 'VM round-trip verification (tests/vm/Invoke-VmRoundTrip.ps1)' {
             $md | Should -Match '# Hardening VM round trip - VM-W11'
             $md | Should -Match '\| Registry \| \*\*FAIL\*\* \| 2 \| 1 \| 1 \| 1 \| 0 \| 0 \| 1 \|'
             $md | Should -Match '\| Changed \| OS \| V-1 \| HKLM\\A/B \| DIFF 0 \| OK 1 \|'
+        }
+        It 'lists config files that were not restored' {
+            $run = [pscustomobject]@{ ComputerName = 'VM-S25' }
+            $res = [pscustomobject]@{
+                Engine = 'Modular'; Verdict = 'FAIL'; ApplyStat = $null; Differences = @()
+                FileDifferences = @([pscustomobject]@{ Kind = 'Created'; Path = 'C:\inetpub\wwwroot\web.config' })
+                Failures = @('1 config file(s) not restored exactly after Rollback'); Warnings = @()
+            }
+            $md = ConvertTo-RoundTripMarkdown -Run $run -Results @($res)
+            $md | Should -Match '\| C:\\inetpub\\wwwroot\\web\.config \| Created \|'
         }
     }
 }

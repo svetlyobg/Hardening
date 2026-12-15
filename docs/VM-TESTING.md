@@ -114,8 +114,11 @@ VM: Windows Server with the Web Server (IIS) role, Default Web Site plus one ext
 
 - [ ] Before step 2, note the backup list: `& $env:windir\system32\inetsrv\appcmd.exe list backup`.
       After Apply there is exactly one new backup (or the fallback `applicationHost.config` copy).
-- [ ] Sites still start after Rollback (`Get-IISSite`), and `applicationHost.config` matches the
-      original (compare it with the file inside the `appcmd` backup).
+- [ ] Sites still start and answer after Rollback (`Get-IISSite`, `Invoke-WebRequest http://localhost/`).
+      The round trip hashes `applicationHost.config`, the .NET root `web.config` files and each site's
+      `web.config` before Apply and after Rollback: any file not restored exactly is listed and fails the engine.
+- [ ] The modular IIS rows are evaluated (`OK`/`DIFF`), not `NOT_APPLICABLE`: if they are, the role
+      detection or the `Role:IIS` tag is broken and nothing was tested.
 
 ### 4. Exchange Server 2019 / SE
 

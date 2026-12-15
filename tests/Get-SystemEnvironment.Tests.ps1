@@ -120,6 +120,27 @@ Describe 'Get-SystemEnvironment pure helpers' {
             Test-RuleApplicability -Rule ([pscustomobject]@{ AppliesTo = 'DC,IIS' }) -Environment $script:serverIisEnv | Should -BeTrue
             Test-RuleApplicability -Rule ([pscustomobject]@{ AppliesTo = 'DC,Entra' }) -Environment $script:serverIisEnv | Should -BeFalse
         }
+
+        It 'accepts the Role: prefix used by the baseline CSVs (any case)' {
+            Test-RuleApplicability -Rule ([pscustomobject]@{ AppliesTo = 'Role:IIS' }) -Environment $script:serverIisEnv | Should -BeTrue
+            Test-RuleApplicability -Rule ([pscustomobject]@{ AppliesTo = 'role:iis' }) -Environment $script:serverIisEnv | Should -BeTrue
+            Test-RuleApplicability -Rule ([pscustomobject]@{ AppliesTo = 'Role:IIS' }) -Environment $script:homeWorkgroupEnv | Should -BeFalse
+            Test-RuleApplicability -Rule ([pscustomobject]@{ AppliesTo = 'Role:SqlServer' }) -Environment $script:serverIisEnv | Should -BeFalse
+            Test-RuleApplicability -Rule ([pscustomobject]@{ AppliesTo = 'Server+Role:DNS' }) -Environment $script:serverIisEnv | Should -BeTrue
+        }
+
+        It 'makes every Role: rule in the baseline modular CSVs applicable when that role is installed' {
+            $repoRoot = Split-Path -Parent $PSScriptRoot
+            $rows = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'Microsoft\Baselines') -Recurse -Filter 'modular-settings.csv' |
+                ForEach-Object { Import-Csv -LiteralPath $_.FullName } | Where-Object { $_.AppliesTo -match '^Role:' })
+            $rows.Count | Should -BeGreaterThan 0
+            $notApplicable = @($rows | Where-Object {
+                $role = ($_.AppliesTo -replace '^Role:', '').Trim()
+                $env = [pscustomobject]@{ IsServer = $true; IsDC = $false; InstalledRoles = @($role) }
+                -not (Test-RuleApplicability -Rule $_ -Environment $env)
+            } | ForEach-Object { "$($_.Id): $($_.AppliesTo)" })
+            $notApplicable | Should -BeNullOrEmpty
+        }
     }
 
     Context 'Get-JoinCompatibilityWarning' {

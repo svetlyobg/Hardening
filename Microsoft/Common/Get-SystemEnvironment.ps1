@@ -88,7 +88,8 @@ function Test-RuleApplicability {
                 'hybrid'            { $Environment.JoinType -eq 'HybridJoined' }
                 'vm'                { [bool]$Environment.IsVirtual }
                 'physical'          { -not [bool]$Environment.IsVirtual }
-                default             { $roles -contains $tag.ToUpperInvariant() }
+                # Role tags: 'Role:IIS' (as used in the baseline CSVs) or bare 'IIS'
+                default             { $roles -contains ($tag -replace '^(?i)role:\s*', '').ToUpperInvariant() }
             }
             if (-not $matched) {
                 $allMatch = $false
