@@ -7,6 +7,7 @@ Microsoft/Common/intune-export-*/
 Microsoft/Common/report-*/
 Microsoft/Common/vm-roundtrip-*/
 Microsoft/vm-checks/
+Microsoft/reports/
 
 # STIG update check reports, baseline and downloads (Get-StigUpdates.ps1)
 Microsoft/Common/stig-updates/

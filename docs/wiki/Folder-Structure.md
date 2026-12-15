@@ -28,6 +28,7 @@ Hardening/
 │   ├── Common/                             shared engines, providers, converters, reporting & export
 │   │   ├── Providers/                      modular providers (Defender, Exchange, Feature, Firewall, IIS, LocalAccount,
 │   │   │                                   MySQL, Script, SecurityState, Service, SqlServer)
+│   │   ├── Templates/                      report-template.docx (Word assessment report with {{fields}}) + README
 │   │   ├── Convert-StigPolicyToCsv.ps1     STIG XML -> audit / account / user-rights CSV
 │   │   ├── Convert-StigToCsv.ps1           STIG XML -> registry rules CSV
 │   │   ├── Export-HardeningGpo.ps1         GPO artifact export (Combined / PerRule)
