@@ -249,4 +249,45 @@ Describe 'IIS 10.0 provider and baseline' {
             (Get-Content -LiteralPath $f -Raw).Trim() | Should -Be 'changed later'
         }
     }
+
+    Context 'Audit-only rules (allowUnlisted would block every file)' {
+        It 'flags requestFiltering fileExtensions.allowUnlisted at any scope and letter case, EN and BG' {
+            $en = Get-IisAuditOnlyReason -Section 'system.webServer/security/requestFiltering' -Property 'fileExtensions.allowUnlisted'
+            $en | Should -Match '404\.7'
+            $en | Should -Match 'Audit-only'
+            Get-IisAuditOnlyReason -Section 'System.WebServer/Security/RequestFiltering' -Property 'FileExtensions.AllowUnlisted' | Should -Be $en
+            $bg = Get-IisAuditOnlyReason -Section 'system.webServer/security/requestFiltering' -Property 'fileExtensions.allowUnlisted' -Language bg
+            $bg | Should -Match '404\.7'
+            $bg | Should -Not -Be $en
+        }
+
+        It 'does not flag other requestFiltering settings' {
+            foreach ($p in 'allowHighBitCharacters', 'allowDoubleEscaping', 'requestLimits.maxUrl', 'verbs.allowUnlisted') {
+                Get-IisAuditOnlyReason -Section 'system.webServer/security/requestFiltering' -Property $p | Should -BeNullOrEmpty
+            }
+            Get-IisAuditOnlyReason -Section 'system.webServer/directoryBrowse' -Property 'fileExtensions.allowUnlisted' | Should -BeNullOrEmpty
+        }
+
+        It 'Set-IISState skips IIS-SITE-008 before any backup or IIS change' {
+            Mock Import-IisAdminModule { $true }
+            Mock Invoke-IisConfigBackupOnce { 'should-not-run' }
+            $rule = Import-Csv -LiteralPath (Join-Path $script:repoRoot 'Microsoft\Baselines\IIS\modular-settings.csv') | Where-Object Id -eq 'IIS-SITE-008'
+            $current = [pscustomobject]@{ Sites = @([pscustomobject]@{ Name = 'Default Web Site'; Exists = $true; Value = 'True' }) }
+            $res = Set-IISState -Rule $rule -Current $current -Context ([pscustomobject]@{ Language = 'en' }) -WarningAction SilentlyContinue
+            $res.Skipped | Should -BeTrue
+            $res.Reason | Should -Match '404\.7'
+            Should -Invoke Invoke-IisConfigBackupOnce -Times 0 -Exactly
+            Should -Invoke Import-IisAdminModule -Times 0 -Exactly
+        }
+
+        It 'the baseline CSV marks exactly the audit-only IIS rows as Audit: in the description' {
+            $rows = @(Import-Csv -LiteralPath (Join-Path $script:repoRoot 'Microsoft\Baselines\IIS\modular-settings.csv') | Where-Object Type -eq 'IIS')
+            $flagged = @($rows | Where-Object {
+                $t = Resolve-IisRuleTarget -Target $_.Target
+                $t.Scope -in 'Server', 'Site' -and (Get-IisAuditOnlyReason -Section $t.Section -Property $_.Property)
+            })
+            @($flagged.Id) | Should -Be @('IIS-SITE-008')
+            $flagged[0].Description | Should -Match '^Audit:'
+        }
+    }
 }

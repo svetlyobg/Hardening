@@ -193,6 +193,26 @@ function Resolve-IisRuleTarget {
     return [pscustomobject]@{ Scope = 'Server'; Section = $t; SiteFilter = $null }
 }
 
+function Get-IisAuditOnlyReason {
+    <#
+      Returns the bilingual skip reason when Apply must not change a rule, else $null.
+      requestFiltering/fileExtensions.allowUnlisted=false with an empty allow list blocks every file
+      (HTTP 404.7 for .html, .png and the default page): the admin lists the site's extensions first.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Section,
+        [Parameter(Mandatory)][string]$Property,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if ($Section.Trim() -imatch '(^|/)security/requestFiltering$' -and $Property.Trim() -ieq 'fileExtensions.allowUnlisted') {
+        if ($Language -eq 'bg') {
+            return 'Само проверка (Audit-only): allowUnlisted=false без списък с разрешени разширения блокира всички файлове (HTTP 404.7). Добавете разширенията на сайта в requestFiltering/fileExtensions и задайте стойността ръчно.'
+        }
+        return 'Audit-only check: allowUnlisted=false without a list of allowed extensions blocks every file (HTTP 404.7). Add the site''s extensions to requestFiltering/fileExtensions and set it manually.'
+    }
+    return $null
+}
+
 function Resolve-IisConfigPath {
     <#
       Config path an IIS rule reads and writes. ASP.NET sections (system.web/...) live in the
@@ -597,6 +617,12 @@ function Set-IISState {
             'Audit-only check: removing sample files and modifying NTFS ACLs require manual remediation.'
         }
         return @{ Skipped = $true; Reason = $reason }
+    }
+
+    $auditOnly = Get-IisAuditOnlyReason -Section $parsed.Section -Property "$($Rule.Property)" -Language $(if ($lang -eq 'bg') { 'bg' } else { 'en' })
+    if ($auditOnly) {
+        Write-Warning "$($Rule.Id): $auditOnly"
+        return @{ Skipped = $true; Reason = $auditOnly }
     }
 
     $targetDesc = "$($Rule.Target).$($Rule.Property)"
