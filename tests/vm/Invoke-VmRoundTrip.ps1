@@ -442,15 +442,23 @@ function Get-BackupItemSnapshot {
 }
 
 function Get-RoundTripWatchedFileState {
-    <# Path/Exists/Hash of the IIS config files an Apply can write; empty when IIS is not installed. #>
-    if (@($hostEnv.InstalledRoles) -notcontains 'IIS') { return @() }
-    . (Join-Path $commonDir 'Providers\IIS.ps1')
-    $sitePaths = @()
-    if (Get-Module -ListAvailable -Name WebAdministration) {
-        Import-Module WebAdministration -ErrorAction SilentlyContinue
-        $sitePaths = @(Get-Website -ErrorAction SilentlyContinue | ForEach-Object { [Environment]::ExpandEnvironmentVariables("$($_.physicalPath)") })
+    <# Path/Exists/Hash of the IIS config files and the MySQL my.ini an Apply can write; empty when neither is installed. #>
+    $paths = @()
+    if (@($hostEnv.InstalledRoles) -contains 'IIS') {
+        . (Join-Path $commonDir 'Providers\IIS.ps1')
+        $sitePaths = @()
+        if (Get-Module -ListAvailable -Name WebAdministration) {
+            Import-Module WebAdministration -ErrorAction SilentlyContinue
+            $sitePaths = @(Get-Website -ErrorAction SilentlyContinue | ForEach-Object { [Environment]::ExpandEnvironmentVariables("$($_.physicalPath)") })
+        }
+        $paths += @(Get-IisConfigFileList -SystemRoot $env:SystemRoot -SitePhysicalPaths $sitePaths)
     }
-    @(foreach ($p in (Get-IisConfigFileList -SystemRoot $env:SystemRoot -SitePhysicalPaths $sitePaths)) {
+    if (@($hostEnv.InstalledRoles) -contains 'MySQL') {
+        . (Join-Path $commonDir 'Providers\MySQL.ps1')
+        $myIni = Find-MySqlConfigPath
+        if (-not [string]::IsNullOrWhiteSpace($myIni)) { $paths += $myIni }
+    }
+    @(foreach ($p in $paths) {
         $exists = Test-Path -LiteralPath $p -PathType Leaf
         [pscustomobject]@{ Path = $p; Exists = $exists; Hash = if ($exists) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } else { $null } }
     })

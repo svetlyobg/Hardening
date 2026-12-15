@@ -36,6 +36,68 @@ function Resolve-MySqlConfigPathFromImagePath {
     return $null
 }
 
+function ConvertFrom-MySqlIniBytes {
+    # Decodes my.ini bytes and remembers how they were encoded, so a write can reproduce the
+    # file byte for byte. MySQL Configurator writes UTF-8 without a BOM; Get-Content in Windows
+    # PowerShell 5.1 would read that as ANSI and every rewrite would grow each non-ASCII char.
+    param([byte[]]$Bytes = @())
+    if ($null -eq $Bytes) { $Bytes = [byte[]]@() }
+    $encoding = $null
+    $skip = 0
+    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
+        $encoding = [System.Text.UTF8Encoding]::new($true); $skip = 3
+    } elseif ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
+        $encoding = [System.Text.UnicodeEncoding]::new($false, $true); $skip = 2
+    } elseif ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
+        $encoding = [System.Text.UnicodeEncoding]::new($true, $true); $skip = 2
+    } else {
+        try {
+            $null = [System.Text.UTF8Encoding]::new($false, $true).GetString($Bytes)
+            $encoding = [System.Text.UTF8Encoding]::new($false)
+        } catch {
+            # Not valid UTF-8: a legacy ANSI file. Latin-1 maps every byte to one char and back.
+            try {
+                $encoding = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage)
+            } catch {
+                $encoding = [System.Text.Encoding]::GetEncoding(28591)
+            }
+        }
+    }
+    $text = $encoding.GetString($Bytes, $skip, $Bytes.Length - $skip)
+    $newLine = if ($text.Contains("`r`n")) { "`r`n" } elseif ($text.Contains("`n")) { "`n" } else { "`r`n" }
+    $trailing = ($text.Length -gt 0 -and ($text.EndsWith("`n") -or $text.EndsWith("`r")))
+    $lines = @()
+    if ($text.Length -gt 0) {
+        $lines = @($text -split "`r`n|`n|`r")
+        if ($trailing) { $lines = @($lines[0..($lines.Count - 2)]) }
+    }
+    return [pscustomobject]@{
+        Lines           = [string[]]$lines
+        Encoding        = $encoding
+        HasBom          = ($skip -gt 0)
+        NewLine         = $newLine
+        TrailingNewLine = $trailing
+    }
+}
+
+function ConvertTo-MySqlIniBytes {
+    param(
+        [string[]]$Lines = @(),
+        [Parameter(Mandatory)]$Format
+    )
+    $text = (@($Lines) -join $Format.NewLine)
+    if (@($Lines).Count -gt 0 -and ($Format.TrailingNewLine -or $null -eq $Format.TrailingNewLine)) {
+        $text += $Format.NewLine
+    }
+    $body = $Format.Encoding.GetBytes($text)
+    if (-not $Format.HasBom) { return [byte[]]$body }
+    $pre = $Format.Encoding.GetPreamble()
+    $out = New-Object byte[] ($pre.Length + $body.Length)
+    [Array]::Copy($pre, 0, $out, 0, $pre.Length)
+    [Array]::Copy($body, 0, $out, $pre.Length, $body.Length)
+    return [byte[]]$out
+}
+
 function Get-MySqlIniSectionValue {
     param(
         [string[]]$Lines = @(),
@@ -204,6 +266,84 @@ function Resolve-MySqlApplyValue {
     }
 }
 
+function ConvertFrom-MySqlVersionOutput {
+    # Parses `mysqld --version`, e.g.
+    #   ...\mysqld.exe  Ver 8.4.9 for Win64 on x86_64 (MySQL Community Server - GPL)
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text) -or $Text -notmatch '\bVer\s+(\d+\.\d+(?:\.\d+)?)') { return $null }
+    $ver = [version]$Matches[1]
+    $edition = if ($Text -match '(?i)\bEnterprise\b') { 'Enterprise' }
+               elseif ($Text -match '(?i)\bCommunity\b|\bGPL\b') { 'Community' }
+               else { 'Unknown' }
+    return [pscustomobject]@{ Version = $ver; Edition = $edition }
+}
+
+function Test-MySqlKeyringConfigured {
+    # A keyring is needed at startup for binlog/redo/undo/table encryption. MySQL 8.4 loads keyring
+    # components from a mysqld.my manifest next to mysqld.exe (or, when that says so, in the data
+    # directory); keyring plugins (Enterprise) come from early-plugin-load.
+    param(
+        [string]$BinDir,
+        [string]$DataDir,
+        [string[]]$IniLines = @()
+    )
+    foreach ($d in @($BinDir, $DataDir)) {
+        if (-not [string]::IsNullOrWhiteSpace($d) -and (Test-Path -LiteralPath (Join-Path $d 'mysqld.my') -PathType Leaf)) {
+            return $true
+        }
+    }
+    $epl = Get-MySqlIniSectionValue -Lines $IniLines -Section 'mysqld' -Key 'early-plugin-load'
+    return ([bool]$epl.Exists -and "$($epl.Value)" -imatch 'keyring')
+}
+
+function Get-MySqlApplyBlockReason {
+    <#
+      Returns the bilingual reason Apply must not write a rule's option to my.ini on this server,
+      else $null. mysqld refuses to start with an option it does not know (removed in 8.4,
+      MySQL Enterprise only) or with encryption turned on and no keyring. $Server = $null
+      (version unknown) blocks nothing: the --validate-config check is the second guard.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Property,
+        $Server,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if ($null -eq $Server -or $null -eq $Server.Version) { return $null }
+    $key = ConvertTo-MySqlCanonicalKey -Key $Property
+    $ver = [version]$Server.Version
+    $verText = "$($ver.Major).$($ver.Minor)"
+    $is84 = ($ver -ge [version]'8.4')
+    $bg = ($Language -eq 'bg')
+
+    if ($is84 -and $key -eq 'ssl_fips_mode') {
+        if ($bg) { return "Само проверка: ssl_fips_mode е премахната в MySQL 8.4 (сървърът е $verText) и mysqld не стартира с нея. FIPS режимът се задава в конфигурацията на OpenSSL." }
+        return "Audit-only: ssl_fips_mode was removed in MySQL 8.4 (server is $verText) and mysqld does not start with it. FIPS mode is set in the OpenSSL configuration."
+    }
+    if ($is84 -and $key -eq 'default_authentication_plugin') {
+        if ($bg) { return "Само проверка: default_authentication_plugin е премахната в MySQL 8.4 (сървърът е $verText) и mysqld не стартира с нея. Използвайте authentication_policy (по подразбиране caching_sha2_password)." }
+        return "Audit-only: default_authentication_plugin was removed in MySQL 8.4 (server is $verText) and mysqld does not start with it. Use authentication_policy (caching_sha2_password by default)."
+    }
+    if ($key -in @('audit_log', 'audit_log_format', 'audit_log_encryption') -and "$($Server.Edition)" -ne 'Enterprise') {
+        if ($bg) { return "Само проверка: $key е от MySQL Enterprise Audit; този сървър ($($Server.Edition) $verText) не я познава и mysqld не стартира с нея. Нужни са MySQL Enterprise или друг одит плъгин." }
+        return "Audit-only: $key belongs to MySQL Enterprise Audit; this server ($($Server.Edition) $verText) does not know it and mysqld does not start with it. Needs MySQL Enterprise or another audit plugin."
+    }
+    if ($key -in @('binlog_encryption', 'innodb_redo_log_encrypt', 'innodb_undo_log_encrypt', 'default_table_encryption') -and -not [bool]$Server.KeyringConfigured) {
+        if ($bg) { return "Пропуснато: $key изисква keyring компонент (mysqld.my до mysqld.exe), а такъв не е настроен; без него mysqld не стартира. Настройте keyring и пуснете Apply отново." }
+        return "Skipped: $key needs a keyring component (mysqld.my next to mysqld.exe) and none is configured; without it mysqld does not start. Set up a keyring and run Apply again."
+    }
+    return $null
+}
+
+function Get-MySqlRestartReason {
+    param(
+        [string]$ServiceName,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $svc = if ([string]::IsNullOrWhiteSpace($ServiceName)) { 'MySQL' } else { $ServiceName }
+    if ($Language -eq 'bg') { return "Зададено в my.ini; влиза в сила след рестарт на услугата на MySQL ($svc)." }
+    return "Set in my.ini; takes effect after restarting the MySQL service ($svc)."
+}
+
 function Test-MySqlValueCompliant {
     param(
         $ActualValue,
@@ -334,6 +474,120 @@ function Find-MySqlConfigPath {
     return $null
 }
 
+function Read-MySqlIniFile {
+    param([Parameter(Mandatory)][string]$LiteralPath)
+    return (ConvertFrom-MySqlIniBytes -Bytes ([System.IO.File]::ReadAllBytes($LiteralPath)))
+}
+
+function Write-MySqlIniFile {
+    # Atomic write (temp file + rename) in the encoding, BOM and line endings the file had.
+    param(
+        [Parameter(Mandatory)][string]$LiteralPath,
+        [string[]]$Lines = @(),
+        [Parameter(Mandatory)]$Format
+    )
+    $tmpPath = "$LiteralPath.hardening.tmp"
+    [System.IO.File]::WriteAllBytes($tmpPath, (ConvertTo-MySqlIniBytes -Lines $Lines -Format $Format))
+    Move-Item -LiteralPath $tmpPath -Destination $LiteralPath -Force -ErrorAction Stop
+}
+
+function Resolve-MySqlExePathFromImagePath {
+    param([string]$ImagePath)
+    if ([string]::IsNullOrWhiteSpace($ImagePath)) { return $null }
+    $t = $ImagePath.Trim()
+    if ($t -match '^"([^"]+)"') { return $Matches[1] }
+    if ($t -match '^(\S+)') { return $Matches[1] }
+    return $null
+}
+
+function Invoke-MySqlNativeCommand {
+    # Runs mysqld without PowerShell's stderr handling (5.1 turns stderr into a terminating
+    # NativeCommandError under ErrorActionPreference=Stop). Returns ExitCode and combined output.
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string]$Arguments,
+        [int]$TimeoutSeconds = 60
+    )
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $FilePath
+    $psi.Arguments = $Arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $out = $p.StandardOutput.ReadToEnd()
+    if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
+        try { $p.Kill() } catch { $null = $_ }
+        return [pscustomobject]@{ ExitCode = -1; Output = "$out$($errTask.Result)`ntimeout" }
+    }
+    return [pscustomobject]@{ ExitCode = $p.ExitCode; Output = "$out$($errTask.Result)" }
+}
+
+$script:MySqlServerInfoCache = @{}
+
+function Get-MySqlServerInfo {
+    <#
+      Service, mysqld.exe, version, edition and keyring state of the MySQL service whose
+      --defaults-file is ConfigPath; $null when no service uses that file. Cached per path.
+    #>
+    param([Parameter(Mandatory)][string]$ConfigPath)
+    $full = try { [System.IO.Path]::GetFullPath($ConfigPath) } catch { $ConfigPath }
+    $cacheKey = $full.ToLowerInvariant()
+    if ($script:MySqlServerInfoCache.ContainsKey($cacheKey)) { return $script:MySqlServerInfoCache[$cacheKey] }
+
+    $info = $null
+    $services = @(Get-CimInstance -ClassName Win32_Service -Filter "PathName LIKE '%mysqld%'" -ErrorAction SilentlyContinue)
+    foreach ($svc in $services) {
+        $cfg = Resolve-MySqlConfigPathFromImagePath -ImagePath "$($svc.PathName)"
+        if ([string]::IsNullOrWhiteSpace($cfg)) { continue }
+        $cfgFull = try { [System.IO.Path]::GetFullPath($cfg) } catch { $cfg }
+        if ($cfgFull.ToLowerInvariant() -ne $cacheKey) { continue }
+        $exe = Resolve-MySqlExePathFromImagePath -ImagePath "$($svc.PathName)"
+        if ([string]::IsNullOrWhiteSpace($exe) -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+        $parsed = ConvertFrom-MySqlVersionOutput -Text (Invoke-MySqlNativeCommand -FilePath $exe -Arguments '--version').Output
+        $lines = @((Read-MySqlIniFile -LiteralPath $ConfigPath).Lines)
+        $dd = Get-MySqlIniSectionValue -Lines $lines -Section 'mysqld' -Key 'datadir'
+        $info = [pscustomobject]@{
+            ServiceName       = "$($svc.Name)"
+            ExePath           = $exe
+            Version           = if ($parsed) { $parsed.Version } else { $null }
+            Edition           = if ($parsed) { $parsed.Edition } else { 'Unknown' }
+            KeyringConfigured = (Test-MySqlKeyringConfigured -BinDir (Split-Path -Parent $exe) -DataDir $(if ($dd.Exists) { "$($dd.Value)" } else { $null }) -IniLines $lines)
+        }
+        break
+    }
+    $script:MySqlServerInfoCache[$cacheKey] = $info
+    return $info
+}
+
+function Test-MySqlConfigCandidate {
+    <#
+      Writes the changed my.ini to a temporary file next to it and runs
+      mysqld --defaults-file=<that file> --validate-config. Returns $null when mysqld accepts it,
+      else the first [ERROR] line (mysqld would not start with this my.ini).
+    #>
+    param(
+        [Parameter(Mandatory)][string]$ExePath,
+        [Parameter(Mandatory)][string]$ConfigPath,
+        [string[]]$Lines = @(),
+        [Parameter(Mandatory)]$Format
+    )
+    $candidate = "$ConfigPath.hardening-validate.ini"
+    try {
+        [System.IO.File]::WriteAllBytes($candidate, (ConvertTo-MySqlIniBytes -Lines $Lines -Format $Format))
+        $res = Invoke-MySqlNativeCommand -FilePath $ExePath -Arguments ('--defaults-file="{0}" --validate-config' -f $candidate)
+        if ($res.ExitCode -eq 0) { return $null }
+        $errLine = @("$($res.Output)" -split "`r?`n" | Where-Object { $_ -match '\[ERROR\]' } | Select-Object -First 1)
+        $text = if ($errLine.Count -gt 0) { ($errLine[0] -replace '^\S+\s+\d+\s+', '').Trim() } else { "$($res.Output)".Trim() }
+        if ([string]::IsNullOrWhiteSpace($text)) { $text = "exit code $($res.ExitCode)" }
+        return $text
+    } finally {
+        Remove-Item -LiteralPath $candidate -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Test-MySqlPathAclRestricted {
     param([Parameter(Mandatory)][string]$LiteralPath)
     if (-not (Test-Path -LiteralPath $LiteralPath)) {
@@ -384,8 +638,8 @@ function Get-MySQLState {
             }
         }
         if ($target -ieq 'PathAcl:DataDir') {
-            $lines = @(Get-Content -LiteralPath $cfgPath -ErrorAction Stop)
-            $dd = Get-MySqlIniSectionValue -Lines $lines -Section 'mysqld' -Key 'datadir'
+            $lines = @((Read-MySqlIniFile -LiteralPath $cfgPath).Lines)
+            $dd =Get-MySqlIniSectionValue -Lines $lines -Section 'mysqld' -Key 'datadir'
             if (-not $dd.Exists -or [string]::IsNullOrWhiteSpace($dd.Value)) {
                 return [pscustomobject]@{ Exists = $false; ConfigFound = $true; ConfigPath = $cfgPath; Value = 'DataDirNotConfigured'; RawKey = $null; NeedsAdmin = $false }
             }
@@ -400,8 +654,8 @@ function Get-MySQLState {
             }
         }
 
-        $lines = @(Get-Content -LiteralPath $cfgPath -ErrorAction Stop)
-        $res = Get-MySqlIniSectionValue -Lines $lines -Section $target -Key $Rule.Property
+        $lines = @((Read-MySqlIniFile -LiteralPath $cfgPath).Lines)
+        $res =Get-MySqlIniSectionValue -Lines $lines -Section $target -Key $Rule.Property
         return [pscustomobject]@{
             Exists      = $res.Exists
             ConfigFound = $true
@@ -499,6 +753,16 @@ function Set-MySQLState {
     } else { 'eq' }
     $applyVal = Resolve-MySqlApplyValue -Op $op -WantedValue "$($Rule.Value)"
     $removeKey = ($op -ieq 'absent')
+
+    # Never write an option mysqld would refuse at startup: removed in 8.4, Enterprise only,
+    # or encryption without a keyring. Checked before any backup or change.
+    $server = Get-MySqlServerInfo -ConfigPath $cfgPath
+    $uiLang = if ($lang -eq 'bg') { 'bg' } else { 'en' }
+    if (-not $removeKey) {
+        $block = Get-MySqlApplyBlockReason -Property "$($Rule.Property)" -Server $server -Language $uiLang
+        if ($block) { return @{ Skipped = $true; Reason = $block } }
+    }
+
     $actionDesc = if ($removeKey) {
         "Remove [$target] $($Rule.Property) from $cfgPath"
     } else {
@@ -523,17 +787,35 @@ function Set-MySQLState {
         }
     }
 
-    $lines = @(Get-Content -LiteralPath $cfgPath -ErrorAction Stop)
+    $ini = Read-MySqlIniFile -LiteralPath $cfgPath
+    $lines = @($ini.Lines)
     $updated = if ($removeKey) {
         ConvertTo-UpdatedMySqlIniContent -Lines $lines -Section $target -Key $Rule.Property -Remove
     } else {
         ConvertTo-UpdatedMySqlIniContent -Lines $lines -Section $target -Key $Rule.Property -Value $applyVal
     }
-    $tmpPath = "$cfgPath.hardening.tmp"
-    [IO.File]::WriteAllLines($tmpPath, $updated, [System.Text.UTF8Encoding]::new($false))
-    Move-Item -LiteralPath $tmpPath -Destination $cfgPath -Force -ErrorAction Stop
 
-    return @{ Skipped = $false }
+    if ($null -ne $server -and -not [string]::IsNullOrWhiteSpace($server.ExePath)) {
+        $invalid = Test-MySqlConfigCandidate -ExePath $server.ExePath -ConfigPath $cfgPath -Lines @($updated) -Format $ini
+        if ($invalid) {
+            $reason = if ($uiLang -eq 'bg') {
+                "Пропуснато: mysqld --validate-config отхвърля промяната, така че MySQL не би стартирал: $invalid"
+            } else {
+                "Skipped: mysqld --validate-config rejects the change, so MySQL would not start: $invalid"
+            }
+            return @{ Skipped = $true; Reason = $reason }
+        }
+    }
+
+    Write-MySqlIniFile -LiteralPath $cfgPath -Lines @($updated) -Format $ini
+
+    # mysqld reads my.ini only at startup.
+    $svcName = if ($null -ne $server) { "$($server.ServiceName)" } else { '' }
+    return @{
+        Skipped       = $false
+        RestartNeeded = $true
+        RestartReason = (Get-MySqlRestartReason -ServiceName $svcName -Language $uiLang)
+    }
 }
 
 function Restore-MySQLState {
@@ -542,7 +824,11 @@ function Restore-MySQLState {
         [Parameter(Mandatory)]$Entry,
         $Context
     )
-    $null = $Context
+    $lang = 'en'
+    if ($null -ne $Context) {
+        if ($Context -is [hashtable] -and $Context.ContainsKey('Language')) { $lang = "$($Context['Language'])" }
+        elseif ($Context.PSObject.Properties.Name -contains 'Language') { $lang = "$($Context.Language)" }
+    }
     $prev = $Entry.PreviousState
     if ($null -eq $prev) { return }
     $target = "$($Entry.Target)".Trim()
@@ -556,14 +842,20 @@ function Restore-MySQLState {
         return
     }
 
-    $lines = @(Get-Content -LiteralPath $cfgPath -ErrorAction Stop)
+    $ini = Read-MySqlIniFile -LiteralPath $cfgPath
+    $lines = @($ini.Lines)
     $restoreKey = if (-not [string]::IsNullOrWhiteSpace($prev.RawKey)) { $prev.RawKey } else { $Entry.Property }
     $updated = if (-not [bool]$prev.Exists -or $null -eq $prev.Value) {
         ConvertTo-UpdatedMySqlIniContent -Lines $lines -Section $target -Key $restoreKey -Remove
     } else {
         ConvertTo-UpdatedMySqlIniContent -Lines $lines -Section $target -Key $restoreKey -Value "$($prev.Value)"
     }
-    $tmpPath = "$cfgPath.hardening.tmp"
-    [IO.File]::WriteAllLines($tmpPath, $updated, [System.Text.UTF8Encoding]::new($false))
-    Move-Item -LiteralPath $tmpPath -Destination $cfgPath -Force -ErrorAction Stop
+    Write-MySqlIniFile -LiteralPath $cfgPath -Lines @($updated) -Format $ini
+
+    $server = Get-MySqlServerInfo -ConfigPath $cfgPath
+    $svcName = if ($null -ne $server) { "$($server.ServiceName)" } else { '' }
+    return @{
+        RestartNeeded = $true
+        RestartReason = (Get-MySqlRestartReason -ServiceName $svcName -Language $(if ($lang -eq 'bg') { 'bg' } else { 'en' }))
+    }
 }

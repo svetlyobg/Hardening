@@ -142,8 +142,11 @@ MySQL 8.0 on Windows.
 ```
 
 - [ ] SQL: `sp_configure` values and `show advanced options` match the original on every instance.
-- [ ] MySQL: `my.ini` is identical to the original after Rollback (`Get-FileHash`), and the service
-      restarts cleanly.
+- [ ] MySQL: `my.ini` is identical to the original after Rollback (the round-trip script compares
+      its SHA-256 and reports any change as FAIL), and the service restarts cleanly.
+- [ ] MySQL: after a separate `-Modular -Baseline MySQL -Mode Apply`, the written rows are
+      `PENDING_REBOOT` naming the service, and `Restart-Service <service>` succeeds (the round trip
+      itself never restarts MySQL). Then Rollback, restart, and check the hash again.
 
 ### 6. Remote parallel execution via WinRM
 
