@@ -98,6 +98,10 @@ VM: Windows Server 2025, Desktop Experience, workgroup. Repeat once as a domain 
 - [ ] `Policy` Rollback did not throw `Rollback INCOMPLETE` (it re-reads `auditpol` and `secedit`).
 - [ ] `-Profile Maximum` includes `Right` and `LocalAccount`: you can still sign in as the test
       admin afterwards, and the last enabled local administrator was not disabled.
+      With the built-in Administrator as the only admin, Apply reports `MOD-ACC-002` as `SKIPPED`
+      (current user) and `MOD-ACC-003` as `SKIPPED` (`NotDefault` needs an explicit name).
+      The account running the round trip is itself an enabled admin, so the self-lockout guard fires
+      first; the last-admin guard is covered by the unit tests (`ModularProviders.Tests.ps1`).
 - [ ] Optional: repeat on Server 2016 / 2019 / 2022 (the OS is detected automatically).
 
 ### 3. IIS 10.0 Server & Site provider

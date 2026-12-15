@@ -240,6 +240,23 @@ Describe 'Settings CSV validation' {
                 @($script:rows | Where-Object { $_.Target -eq 'Fax' }) | Should -BeNullOrEmpty
             }
         }
+
+        It 'limits LocalAccount rules to member machines and known properties' {
+            $acc = @($script:rows | Where-Object { $_.Type -eq 'LocalAccount' })
+            @($acc | Where-Object { $_.AppliesTo -ne 'Member' } | ForEach-Object { $_.Id }) | Should -BeNullOrEmpty
+            @($acc | Where-Object { $_.Property -notin 'Enabled', 'Name', 'MaxInactiveDays' } | ForEach-Object { $_.Id }) | Should -BeNullOrEmpty
+        }
+
+        It 'maps the Server 2025 local-account STIG rules to LocalAccount rows (and they exist in the STIG)' {
+            if ($OsName -ne 'Windows Server 2025') { return }
+            $acc = @($script:rows | Where-Object { $_.Type -eq 'LocalAccount' })
+            $stigIds = @($acc | ForEach-Object { $_.StigId })
+            foreach ($id in 'WN25-SO-000010', 'WN25-SO-000030', 'WN25-SO-000040', 'WN25-00-000190') {
+                $stigIds | Should -Contain $id
+            }
+            $known = @(Import-Csv -LiteralPath (Join-Path (Split-Path -Parent $Path) 'stig-needs-review.csv') | ForEach-Object { $_.StigId })
+            @($stigIds | Where-Object { $_ -notin $known }) | Should -BeNullOrEmpty
+        }
     }
 
     Context 'Baseline manifest and cross-folder Id uniqueness (<BaselineName>)' -ForEach $baselineCases {

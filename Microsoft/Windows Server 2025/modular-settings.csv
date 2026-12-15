@@ -12,3 +12,7 @@ Defender,MOD-ASR-003,CAT2,All,ASR,D4F940AB-401B-4EFC-AADC-AD5F3C50688A,eq,Audit,
 SecurityState,MOD-SEC-001,CAT2,All,SecureBoot,,eq,True,Low,Audit: UEFI Secure Boot is enabled,
 SecurityState,MOD-SEC-002,CAT2,All,TPM,TpmReady,eq,True,Low,Audit: TPM 2.0 is ready,
 SecurityState,MOD-SEC-003,CAT2,All,VBS,,eq,Running,Low,Audit: Virtualization-Based Security (VBS) is running,
+LocalAccount,MOD-ACC-001,CAT2,Member,BuiltInGuest,Enabled,eq,False,High,Disable the built-in Guest account,WN25-SO-000010
+LocalAccount,MOD-ACC-002,CAT2,Member,BuiltInAdministrator,Name,eq,NotDefault,High,Audit: built-in Administrator account is renamed (Apply needs an explicit new name),WN25-SO-000030
+LocalAccount,MOD-ACC-003,CAT2,Member,BuiltInGuest,Name,eq,NotDefault,High,Audit: built-in Guest account is renamed (Apply needs an explicit new name),WN25-SO-000040
+LocalAccount,MOD-ACC-004,CAT2,Member,InactiveAccounts,MaxInactiveDays,eq,35,High,Audit: no enabled local account is unused for more than 35 days,WN25-00-000190

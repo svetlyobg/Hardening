@@ -18,6 +18,7 @@ Same engine as Windows 11 (`..\Common\Invoke-RegistryHardening.ps1`).
 | `stig-settings.csv` | Generated from the DISA **Windows Server 2025 STIG V1R4** (`WN25-...`). Unambiguous HKLM registry rules only. |
 | `stig-needs-review.csv` | Rules not automated, with the reason (audit policy, user rights, DC-only, conditional, ranges...). |
 | `custom-settings.csv` | Extra server rules not in the STIG (RDP NLA, admin shares ...). `SRV-06` can break backup/management tools - review first. |
+| `modular-settings.csv` | Hand-written provider rules for `-Modular` (see below). |
 
 ## Policy rules (audit policy, password/lockout policy, user rights)
 Elevated PowerShell required, even for Audit. `policy-settings.csv` has 72 rules (39 Audit, 8 Account, 25 Right).
@@ -29,6 +30,15 @@ Elevated PowerShell required, even for Audit. `policy-settings.csv` has 72 rules
 - User rights (`-PolicyType Right`) are never included unless you ask: a wrong list can lock out RDP, SMB or local logon.
 - `policy-needs-review.csv`: Deny-rights, Hyper-V "Virtual Machines" account, "Add workstations to domain" etc.
 - Backups and rollback work the same as on Windows 11 (see its README).
+
+## Modular rules / Модулни правила (`-Modular`)
+`modular-settings.csv`: services, SMBv1, firewall profiles, Defender/ASR, audit-only Secure Boot/TPM/VBS, and four opt-in local-account rules (`MOD-ACC-001`..`004`, member servers only).
+```powershell
+.\Run-Hardening.ps1 -Modular                                # default providers, audit only
+.\Run-Hardening.ps1 -Modular -RuleType LocalAccount         # local-account rules only (also part of -Profile Maximum)
+```
+- `LocalAccount`: Guest disabled (`WN25-SO-000010`), Administrator and Guest renamed (`WN25-SO-000030`/`-000040`, audit-only: Apply needs an explicit new name in the CSV instead of `NotDefault`), no enabled local account unused for over 35 days (`WN25-00-000190`, audit-only). Apply never disables or renames the account running the script or the last enabled local administrator.
+- `LocalAccount`: деактивиран Guest (`WN25-SO-000010`), преименувани Administrator и Guest (`WN25-SO-000030`/`-000040`, само одит: за Apply задайте конкретно ново име в CSV вместо `NotDefault`), няма активен локален акаунт, неизползван над 35 дни (`WN25-00-000190`, само одит). Apply никога не деактивира и не преименува акаунта, с който работи скриптът, нито последния активен локален администратор.
 
 - Update the STIG with `..\Common\Convert-StigToCsv.ps1` and `..\Common\Convert-StigPolicyToCsv.ps1` (see the Windows 11 README).
 - Other Domain Controller specifics (LDAP server signing, Kerberos policy) are in the needs-review lists.
