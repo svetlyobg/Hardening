@@ -31,10 +31,11 @@ jobs:
         shell: pwsh
         run: |
           Import-Module PSScriptAnalyzer
+          # Windows 10: only the wrapper; its CAT */services subfolders are legacy per-finding scripts kept unchanged
           $paths = @(
             'Microsoft/Common',
             'Microsoft/EntraID',
-            'Microsoft/Windows 10',
+            'Microsoft/Windows 10/Run-Hardening.ps1',
             'Microsoft/Windows 11',
             'Microsoft/Windows Server 2016',
             'Microsoft/Windows Server 2019',
@@ -52,8 +53,8 @@ jobs:
           $warnings = @($results | Where-Object { $_.Severity -eq 'Warning' })
           "## PSScriptAnalyzer`n`nErrors: **$($errors.Count)** | Warnings: **$($warnings.Count)**" |
             Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          if ($errors.Count -gt 0) {
-            throw "PSScriptAnalyzer found $($errors.Count) error(s)."
+          if ($errors.Count -gt 0 -or $warnings.Count -gt 0) {
+            throw "PSScriptAnalyzer found $($errors.Count) error(s) and $($warnings.Count) warning(s)."
           }
 
   pester:

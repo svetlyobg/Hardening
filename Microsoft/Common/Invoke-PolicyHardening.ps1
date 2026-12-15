@@ -61,7 +61,9 @@ function ConvertTo-SidSet {
     $set = foreach ($t in ($List -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
         $t = $t.TrimStart('*')
         if ($t -notmatch '^S-1-') {
-            try { $t = ([Security.Principal.NTAccount]$t).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
+            # an account that does not resolve here (e.g. a domain group on a workgroup machine) is kept by name
+            try { $t = ([Security.Principal.NTAccount]$t).Translate([Security.Principal.SecurityIdentifier]).Value }
+            catch { Write-Verbose "Could not resolve '$t' to a SID, comparing it by name: $($_.Exception.Message)" }
         }
         $t
     }
