@@ -107,15 +107,15 @@ Describe 'MySQL modular provider' {
             $script:minus = [string][char]0x2212
             $script:roundTrip = {
                 param([byte[]]$Bytes)
-                $fmt = ConvertFrom-MySqlIniBytes -Bytes $Bytes
-                return [byte[]](ConvertTo-MySqlIniBytes -Lines $fmt.Lines -Format $fmt)
+                $fmt = ConvertFrom-MySqlIniByteArray -Bytes $Bytes
+                return [byte[]](ConvertTo-MySqlIniByteArray -Lines $fmt.Lines -Format $fmt)
             }
         }
 
         It 'decodes UTF-8 without BOM as UTF-8 and writes the same bytes back (CRLF)' {
             $text = "# range from 1 to 2^32 $($script:minus) 1`r`n[mysqld]`r`nport=3306`r`n"
             $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($text)
-            $fmt = ConvertFrom-MySqlIniBytes -Bytes $bytes
+            $fmt = ConvertFrom-MySqlIniByteArray -Bytes $bytes
             $fmt.HasBom | Should -BeFalse
             $fmt.NewLine | Should -Be "`r`n"
             @($fmt.Lines).Count | Should -Be 3
@@ -127,7 +127,7 @@ Describe 'MySQL modular provider' {
             $bom = [System.Text.UTF8Encoding]::new($true)
             $withBom = [byte[]]($bom.GetPreamble() + $bom.GetBytes("[mysqld]`nport=3306`n# $($script:minus)`n"))
             [Convert]::ToBase64String((& $script:roundTrip $withBom)) | Should -Be ([Convert]::ToBase64String($withBom))
-            (ConvertFrom-MySqlIniBytes -Bytes $withBom).Lines[0] | Should -Be '[mysqld]'
+            (ConvertFrom-MySqlIniByteArray -Bytes $withBom).Lines[0] | Should -Be '[mysqld]'
 
             $noFinal = [System.Text.Encoding]::ASCII.GetBytes("[mysqld]`r`nport=3306")
             [Convert]::ToBase64String((& $script:roundTrip $noFinal)) | Should -Be ([Convert]::ToBase64String($noFinal))
@@ -136,7 +136,7 @@ Describe 'MySQL modular provider' {
         It 'round-trips a legacy ANSI file that is not valid UTF-8' {
             $ansi = [byte[]](@([byte][char]'#', 0x20, 0xE9, 0xFC, 0x0D, 0x0A) + [System.Text.Encoding]::ASCII.GetBytes("[mysqld]`r`nport=3306`r`n"))
             [Convert]::ToBase64String((& $script:roundTrip $ansi)) | Should -Be ([Convert]::ToBase64String($ansi))
-            @((ConvertFrom-MySqlIniBytes -Bytes $ansi).Lines).Count | Should -Be 3
+            @((ConvertFrom-MySqlIniByteArray -Bytes $ansi).Lines).Count | Should -Be 3
         }
 
         It 'leaves a Configurator-style UTF-8 my.ini identical after repeated Apply and Rollback' {
@@ -287,7 +287,7 @@ Describe 'MySQL modular provider' {
 
         It 'returns the first [ERROR] line from mysqld --validate-config and removes the temp file' {
             $ini = Join-Path $TestDrive 'v-my.ini'
-            $fmt = ConvertFrom-MySqlIniBytes -Bytes ([System.Text.Encoding]::ASCII.GetBytes("[mysqld]`r`nport=3306`r`n"))
+            $fmt = ConvertFrom-MySqlIniByteArray -Bytes ([System.Text.Encoding]::ASCII.GetBytes("[mysqld]`r`nport=3306`r`n"))
             Mock Invoke-MySqlNativeCommand {
                 Test-Path -LiteralPath "$ini.hardening-validate.ini" | Should -BeTrue
                 [pscustomobject]@{ ExitCode = 1; Output = "2026-12-15T20:57:23.726758Z 0 [Note] x`r`n2026-12-15T20:57:23.726758Z 0 [ERROR] [MY-000067] [Server] unknown variable 'audit_log=ON'.`r`n" }

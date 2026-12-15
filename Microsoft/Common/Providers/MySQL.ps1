@@ -36,7 +36,7 @@ function Resolve-MySqlConfigPathFromImagePath {
     return $null
 }
 
-function ConvertFrom-MySqlIniBytes {
+function ConvertFrom-MySqlIniByteArray {
     # Decodes my.ini bytes and remembers how they were encoded, so a write can reproduce the
     # file byte for byte. MySQL Configurator writes UTF-8 without a BOM; Get-Content in Windows
     # PowerShell 5.1 would read that as ANSI and every rewrite would grow each non-ASCII char.
@@ -80,7 +80,7 @@ function ConvertFrom-MySqlIniBytes {
     }
 }
 
-function ConvertTo-MySqlIniBytes {
+function ConvertTo-MySqlIniByteArray {
     param(
         [string[]]$Lines = @(),
         [Parameter(Mandatory)]$Format
@@ -476,7 +476,7 @@ function Find-MySqlConfigPath {
 
 function Read-MySqlIniFile {
     param([Parameter(Mandatory)][string]$LiteralPath)
-    return (ConvertFrom-MySqlIniBytes -Bytes ([System.IO.File]::ReadAllBytes($LiteralPath)))
+    return (ConvertFrom-MySqlIniByteArray -Bytes ([System.IO.File]::ReadAllBytes($LiteralPath)))
 }
 
 function Write-MySqlIniFile {
@@ -487,7 +487,7 @@ function Write-MySqlIniFile {
         [Parameter(Mandatory)]$Format
     )
     $tmpPath = "$LiteralPath.hardening.tmp"
-    [System.IO.File]::WriteAllBytes($tmpPath, (ConvertTo-MySqlIniBytes -Lines $Lines -Format $Format))
+    [System.IO.File]::WriteAllBytes($tmpPath, (ConvertTo-MySqlIniByteArray -Lines $Lines -Format $Format))
     Move-Item -LiteralPath $tmpPath -Destination $LiteralPath -Force -ErrorAction Stop
 }
 
@@ -576,7 +576,7 @@ function Test-MySqlConfigCandidate {
     )
     $candidate = "$ConfigPath.hardening-validate.ini"
     try {
-        [System.IO.File]::WriteAllBytes($candidate, (ConvertTo-MySqlIniBytes -Lines $Lines -Format $Format))
+        [System.IO.File]::WriteAllBytes($candidate, (ConvertTo-MySqlIniByteArray -Lines $Lines -Format $Format))
         $res = Invoke-MySqlNativeCommand -FilePath $ExePath -Arguments ('--defaults-file="{0}" --validate-config' -f $candidate)
         if ($res.ExitCode -eq 0) { return $null }
         $errLine = @("$($res.Output)" -split "`r?`n" | Where-Object { $_ -match '\[ERROR\]' } | Select-Object -First 1)
