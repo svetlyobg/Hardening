@@ -401,6 +401,54 @@ function Resolve-RollbackTargetPath {
     }
 }
 
+function ConvertTo-RegistryRollbackNumber {
+    # DWord/QWord as an unsigned number: .NET reads 0xFFFFFFFF as -1, JSON may hold either form
+    param($Value, [ValidateSet('DWord', 'QWord')][string]$Type)
+    $n = [decimal]"$Value"
+    if ($n -lt 0) { $n += if ($Type -eq 'DWord') { [decimal]4294967296 } else { [decimal]18446744073709551616 } }
+    $n
+}
+
+function Test-RegistryRollbackValueMatch {
+    <#
+      Read-back check after Rollback: does the live value equal the backup entry?
+      Old $null in the backup means the value did not exist and must be absent now.
+      Returns $null when it matches, otherwise a short reason (English, for the INCOMPLETE list).
+    #>
+    param(
+        $Old,
+        [string]$Type,
+        $Actual,
+        [Parameter(Mandatory)][string]$ActualKind   # RegistryValueKind name, or 'Absent'
+    )
+    if ($null -eq $Old) {
+        if ($ActualKind -eq 'Absent') { return $null }
+        return "expected absent, found $ActualKind"
+    }
+    if ($ActualKind -eq 'Absent') { return "expected $Type, value is missing" }
+    if ($ActualKind -ne $Type) { return "expected type $Type, found $ActualKind" }
+
+    $same = switch ($Type) {
+        { $_ -in 'DWord', 'QWord' } {
+            try { (ConvertTo-RegistryRollbackNumber -Value $Old -Type $Type) -eq (ConvertTo-RegistryRollbackNumber -Value $Actual -Type $Type) }
+            catch { $false }
+        }
+        { $_ -in 'String', 'ExpandString' } { "$Old" -ceq "$Actual" }
+        'MultiString' {
+            $a = @($Old | ForEach-Object { "$_" }); $b = @($Actual | ForEach-Object { "$_" })
+            ($a.Count -eq $b.Count) -and -not @(for ($i = 0; $i -lt $a.Count; $i++) { if ($a[$i] -cne $b[$i]) { $i } })
+        }
+        default {
+            # Binary / None / anything else: compare byte by byte
+            $a = @($Old | ForEach-Object { [int]$_ }); $b = @($Actual | ForEach-Object { [int]$_ })
+            ($a.Count -eq $b.Count) -and -not @(for ($i = 0; $i -lt $a.Count; $i++) { if ($a[$i] -ne $b[$i]) { $i } })
+        }
+    }
+    if ($same) { return $null }
+    $shown = if ($Actual -is [array]) { ($Actual | ForEach-Object { "$_" }) -join ',' } else { "$Actual" }
+    return "value is '$shown'"
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests
 
 if ((-not $SettingsFile -or $SettingsFile.Count -eq 0) -and (-not $SettingsSets -or $SettingsSets.Count -eq 0) -and $Mode -ne 'Rollback') {
@@ -416,6 +464,8 @@ $msg = if ($Language -eq 'bg') {
         Remove        = 'Изтриване'
         Restore       = 'Възстановяване на {0}'
         RollbackDone  = 'Възстановяването (Rollback) завърши.'
+        RollbackVerified = 'Проверени {0} стойности: всички съвпадат с архива.'
+        RollbackFailed   = "Rollback е НЕПЪЛЕН ({0} от {1} стойности не съвпадат с архива):`n - {2}"
         WrongType     = '{0} ({1}, а не {2})'
         SetValue      = 'Задаване на {0}'
         BackupCreated = 'Архивен файл: {0}  (връщане с -Mode Rollback -BackupFile ...)'
@@ -435,6 +485,8 @@ $msg = if ($Language -eq 'bg') {
         Remove           = 'Remove'
         Restore          = 'Restore {0}'
         RollbackDone     = 'Rollback done.'
+        RollbackVerified = 'Verified {0} values: all match the backup.'
+        RollbackFailed   = "Rollback INCOMPLETE ({0} of {1} values do not match the backup):`n - {2}"
         WrongType        = '{0} ({1}, not {2})'
         SetValue         = 'Set {0}'
         BackupCreated    = 'Backup file: {0}  (undo with -Mode Rollback -BackupFile ...)'
@@ -472,6 +524,24 @@ function Get-RegistryValueAndKind([string]$regPath, [string]$valName) {
         $k = "$($item.GetValueKind($valName))"
         $v = $item.GetValue($valName)
         return [pscustomobject]@{ Value = $v; Kind = $k }
+    } finally {
+        if ($null -ne $item) { $item.Close() }
+    }
+}
+function Get-RegistryRawValueAndKind([string]$regPath, [string]$valName) {
+    # like Get-RegistryValueAndKind, but ExpandString stays unexpanded, as the backup stores it
+    $key = "Registry::$regPath"
+    if (-not (Test-Path -LiteralPath $key)) { return [pscustomobject]@{ Value = $null; Kind = 'Absent' } }
+    $item = $null
+    try {
+        $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
+        if ($null -eq $item -or ($item.GetValueNames() -notcontains $valName)) {
+            return [pscustomobject]@{ Value = $null; Kind = 'Absent' }
+        }
+        return [pscustomobject]@{
+            Value = $item.GetValue($valName, $null, 'DoNotExpandEnvironmentNames')
+            Kind  = "$($item.GetValueKind($valName))"
+        }
     } finally {
         if ($null -ne $item) { $item.Close() }
     }
@@ -536,6 +606,8 @@ if ($Mode -eq 'Rollback') {
     $defaultMountName = "Hardening_DefaultUser_$PID"
     $defaultMountKey = $null
     $mountedProfiles = @{}
+    $verify = [ordered]@{}
+    $mismatches = [System.Collections.Generic.List[string]]::new()
     try {
         foreach ($b in (Get-Content $BackupFile -Raw | ConvertFrom-Json)) {
             $res = Resolve-RollbackTargetPath -BackupEntry $b -DefaultUserMountKey $defaultMountKey -LoadedUserSids $loadedSids
@@ -581,6 +653,15 @@ if ($Mode -eq 'Rollback') {
                 elseif ($b.Type -eq 'MultiString') { $old = [string[]]@($b.Old) }
                 New-ItemProperty -LiteralPath $key -Name $b.Name -Value $old -PropertyType $b.Type -Force | Out-Null
             }
+            # remember what this value must be now; a later entry for the same value wins, as it did on disk
+            $verify["$targetRegPath|$($b.Name)"] = [pscustomobject]@{ RegPath = $targetRegPath; Display = $displayTarget; Entry = $b }
+        }
+
+        # read every restored value back while the user hives are still loaded
+        foreach ($v in $verify.Values) {
+            $live = Get-RegistryRawValueAndKind -regPath $v.RegPath -valName $v.Entry.Name
+            $why = Test-RegistryRollbackValueMatch -Old $v.Entry.Old -Type "$($v.Entry.Type)" -Actual $live.Value -ActualKind $live.Kind
+            if ($why) { $mismatches.Add("$($v.Display): $why") }
         }
     } finally {
         foreach ($entry in $mountedProfiles.Values) {
@@ -590,7 +671,11 @@ if ($Mode -eq 'Rollback') {
             Dismount-RegistryHive -mountName $defaultMountName
         }
     }
+    if ($mismatches.Count -gt 0) {
+        throw ($msg.RollbackFailed -f $mismatches.Count, $verify.Count, ($mismatches -join "`n - "))
+    }
     Write-Host $msg.RollbackDone -ForegroundColor Green
+    if ($verify.Count -gt 0 -and -not $Quiet) { Write-Host ($msg.RollbackVerified -f $verify.Count) -ForegroundColor Green }
     return
 }
 

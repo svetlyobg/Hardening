@@ -799,4 +799,62 @@ Value: 1</check-content></check>
             $resDef.RegistryPath | Should -Be 'HKEY_USERS\Hardening_DefaultUser_42\Software\Test'
         }
     }
+
+    Context 'Test-RegistryRollbackValueMatch (Rollback read-back)' {
+        BeforeAll {
+            # backups are read from JSON, so run every Old value through the same round trip
+            function script:Get-JsonOld($Value) {
+                $e = ConvertTo-RegistryBackupEntry -Path 'HKLM\Software\Test' -Name 'V' -Type 'String' -Old $Value
+                (ConvertTo-Json -InputObject @($e) -Depth 5 | ConvertFrom-Json)[0].Old
+            }
+        }
+
+        It 'accepts an absent value when the backup says it did not exist' {
+            Test-RegistryRollbackValueMatch -Old $null -Type 'DWord' -Actual $null -ActualKind 'Absent' | Should -BeNullOrEmpty
+        }
+
+        It 'reports a value that should have been removed' {
+            Test-RegistryRollbackValueMatch -Old $null -Type 'DWord' -Actual 1 -ActualKind 'DWord' | Should -Be 'expected absent, found DWord'
+        }
+
+        It 'reports a value that should have been restored but is missing' {
+            Test-RegistryRollbackValueMatch -Old 5 -Type 'DWord' -Actual $null -ActualKind 'Absent' | Should -Be 'expected DWord, value is missing'
+        }
+
+        It 'reports a wrong registry type even when the value looks the same' {
+            Test-RegistryRollbackValueMatch -Old 1 -Type 'DWord' -Actual '1' -ActualKind 'String' | Should -Be 'expected type DWord, found String'
+        }
+
+        It 'compares DWord numbers, treating -1 and 4294967295 as the same value' {
+            Test-RegistryRollbackValueMatch -Old (Get-JsonOld 1) -Type 'DWord' -Actual ([int]1) -ActualKind 'DWord' | Should -BeNullOrEmpty
+            Test-RegistryRollbackValueMatch -Old (Get-JsonOld ([int]-1)) -Type 'DWord' -Actual ([int]-1) -ActualKind 'DWord' | Should -BeNullOrEmpty
+            Test-RegistryRollbackValueMatch -Old 4294967295 -Type 'DWord' -Actual ([int]-1) -ActualKind 'DWord' | Should -BeNullOrEmpty
+            Test-RegistryRollbackValueMatch -Old 0 -Type 'DWord' -Actual ([int]1) -ActualKind 'DWord' | Should -Be "value is '1'"
+        }
+
+        It 'compares QWord numbers, including negative .NET values' {
+            Test-RegistryRollbackValueMatch -Old (Get-JsonOld ([long]5000000000)) -Type 'QWord' -Actual ([long]5000000000) -ActualKind 'QWord' | Should -BeNullOrEmpty
+            Test-RegistryRollbackValueMatch -Old '18446744073709551615' -Type 'QWord' -Actual ([long]-1) -ActualKind 'QWord' | Should -BeNullOrEmpty
+            Test-RegistryRollbackValueMatch -Old 1 -Type 'QWord' -Actual ([long]2) -ActualKind 'QWord' | Should -Not -BeNullOrEmpty
+        }
+
+        It 'compares String case-sensitively and ExpandString unexpanded' {
+            Test-RegistryRollbackValueMatch -Old (Get-JsonOld 'Allow') -Type 'String' -Actual 'Allow' -ActualKind 'String' | Should -BeNullOrEmpty
+            Test-RegistryRollbackValueMatch -Old 'Allow' -Type 'String' -Actual 'allow' -ActualKind 'String' | Should -Be "value is 'allow'"
+            Test-RegistryRollbackValueMatch -Old (Get-JsonOld '%SystemRoot%\Temp') -Type 'ExpandString' -Actual '%SystemRoot%\Temp' -ActualKind 'ExpandString' | Should -BeNullOrEmpty
+            Test-RegistryRollbackValueMatch -Old '%SystemRoot%\Temp' -Type 'ExpandString' -Actual 'C:\Windows\Temp' -ActualKind 'ExpandString' | Should -Not -BeNullOrEmpty
+        }
+
+        It 'compares MultiString element by element, also with a single element from JSON' {
+            Test-RegistryRollbackValueMatch -Old (Get-JsonOld ([string[]]@('a', 'b'))) -Type 'MultiString' -Actual ([string[]]@('a', 'b')) -ActualKind 'MultiString' | Should -BeNullOrEmpty
+            Test-RegistryRollbackValueMatch -Old (Get-JsonOld ([string[]]@('only'))) -Type 'MultiString' -Actual ([string[]]@('only')) -ActualKind 'MultiString' | Should -BeNullOrEmpty
+            Test-RegistryRollbackValueMatch -Old @('a', 'b') -Type 'MultiString' -Actual ([string[]]@('b', 'a')) -ActualKind 'MultiString' | Should -Be "value is 'b,a'"
+            Test-RegistryRollbackValueMatch -Old @('a', 'b') -Type 'MultiString' -Actual ([string[]]@('a')) -ActualKind 'MultiString' | Should -Not -BeNullOrEmpty
+        }
+
+        It 'compares Binary byte by byte' {
+            Test-RegistryRollbackValueMatch -Old (Get-JsonOld ([byte[]]@(1, 2, 255))) -Type 'Binary' -Actual ([byte[]]@(1, 2, 255)) -ActualKind 'Binary' | Should -BeNullOrEmpty
+            Test-RegistryRollbackValueMatch -Old @(1, 2, 255) -Type 'Binary' -Actual ([byte[]]@(1, 2, 254)) -ActualKind 'Binary' | Should -Not -BeNullOrEmpty
+        }
+    }
 }

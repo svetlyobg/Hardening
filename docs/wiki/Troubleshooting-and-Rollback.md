@@ -14,7 +14,7 @@ Every `Apply` writes a backup **before** it changes anything and prints the exac
 
 - Add `-WhatIf` to see what Rollback would restore.
 - Registry Rollback restores the original value **and type**, and deletes values that did not exist before. `HKCU` rules are restored in each user profile, including offline profiles and the Default User.
-- Policy and Modular Rollback read every setting back afterwards and stop with `Rollback INCOMPLETE` / `Rollback е НЕПЪЛЕН` if anything does not match.
+- Every engine reads every restored setting back afterwards and stops with `Rollback INCOMPLETE` / `Rollback е НЕПЪЛЕН` (listing each value that does not match) if anything differs from the backup. Registry Rollback checks user profiles before it unloads their hives, and on success prints how many values it verified.
 - A `-Review` or `-ApplyPlan` run may use several engines: it prints one summary with every backup and command.
 - Remote runs (`-ComputerName`) keep backups **on each target**: run Rollback there.
 - Last resort: **Windows System Restore** (client Windows creates one restore point per run unless `-SkipRestorePoint`) or your **VM checkpoint** (recommended on Windows Server).

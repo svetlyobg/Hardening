@@ -82,7 +82,8 @@ Also check by hand:
          The new `backup-*.json` must contain `UserProfile` entries for **both** user SIDs.
       3. Sign the second user out (Task Manager → **Users** → right-click → **Sign out**).
       4. `.\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-<timestamp>.json`
-         It must finish without `Rollback INCOMPLETE`, and `reg query HKU` must show no leftover
+         It must end with `Verified <N> values: all match the backup.` (not `Rollback INCOMPLETE`;
+         Registry Rollback reads every value back, offline profiles included), and `reg query HKU` must show no leftover
          `Hardening_*` hive.
 
 ### 2. Windows Server 2025 (OS + Policy + Modular)
