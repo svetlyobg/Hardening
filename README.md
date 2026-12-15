@@ -92,7 +92,7 @@ PowerShell инструменти и скриптове за одит и втв�
 ```text
 Hardening/
 ├── .github/workflows/                      GitHub Actions CI (PSScriptAnalyzer + Pester 5) и releases
-├── docs/                                   екранни снимки и ресурси за документацията
+├── docs/                                   екранни снимки, ресурси и `VM-TESTING.md` (VM чеклист)
 ├── files/                                  STIG Viewer, LGPO, CIS-CAT, официални STIG/SCAP архиви
 ├── Microsoft/
 │   ├── Baselines/                          наслагващи се набори (общи за всички ОС; baseline.psd1 + CSV)
@@ -147,7 +147,7 @@ Hardening/
 │   ├── Windows Server 2019/                автоматизация за Server 2019 V3R9 (добавя -Role Member|DC)
 │   ├── Windows Server 2022/                автоматизация за Server 2022 V2R11 (добавя -Role Member|DC)
 │   └── Windows Server 2025/                автоматизация за Server 2025 V1R4 (добавя -Role Member|DC)
-└── tests/                                  Pester 5 тестове само за четене (14 тестови файла)
+└── tests/                                  Pester 5 тестове само за четене (15 тестови файла) + `vm/` скрипт за VM тест
 ```
 
 ### Употреба
@@ -237,6 +237,12 @@ Invoke-Pester -Path .\tests -Output Detailed
 
 При всеки push и pull request GitHub Actions (`.github/workflows/test.yml`) автоматично стартира `PSScriptAnalyzer` и Pester тестовете на `windows-latest` под PowerShell 7 и Windows PowerShell 5.1 (с обобщение в Job Summary). При push на таг `v*` (напр. `v2.1.0`) `.github/workflows/release.yml` създава GitHub Release с автоматично генерирани бележки.
 
+**Тест на живо върху VM (Apply → Rollback).** Тестовете не променят системата, затова `Apply`/`Rollback` се проверяват отделно на еднократна тестова VM с `tests\vm\Invoke-VmRoundTrip.ps1`: за всеки двигател (`Registry`, `Policy`, `Modular`) той прави Audit → Apply → Audit → Rollback → Audit, сравнява ред по ред началното състояние със състоянието след Rollback и записва `roundtrip-summary.md` с резултат `PASS` / `WARN` / `FAIL`. Скриптът отказва да работи без администраторски права или на физическа машина (освен с `-AllowPhysicalHost`); `-WhatIf` прави само одит. Пълният чеклист по OS/роля е в [`docs/VM-TESTING.md`](docs/VM-TESTING.md).
+
+```powershell
+.\tests\vm\Invoke-VmRoundTrip.ps1 -Engine Registry,Policy,Modular -Profile Recommended -Language bg
+```
+
 ### Полезни връзки (STIG & SCAP)
 
 **2026**
@@ -316,7 +322,7 @@ You do not need to know Group Policy or the Windows Registry — the tool detect
 ```text
 Hardening/
 ├── .github/workflows/                      GitHub Actions CI (PSScriptAnalyzer + Pester 5) and releases
-├── docs/                                   screenshots and documentation assets
+├── docs/                                   screenshots, assets and `VM-TESTING.md` (VM checklist)
 ├── files/                                  STIG Viewer, LGPO, CIS-CAT, official STIG/SCAP archives
 ├── Microsoft/
 │   ├── Baselines/                          overlay baselines (shared across all OSes; baseline.psd1 + CSVs)
@@ -371,7 +377,7 @@ Hardening/
 │   ├── Windows Server 2019/                automated hardening for Server 2019 V3R9 (adds -Role Member|DC)
 │   ├── Windows Server 2022/                automated hardening for Server 2022 V2R11 (adds -Role Member|DC)
 │   └── Windows Server 2025/                automated hardening for Server 2025 V1R4 (adds -Role Member|DC)
-└── tests/                                  read-only Pester 5 test suite (14 test files)
+└── tests/                                  read-only Pester 5 test suite (15 test files) + `vm/` round-trip script
 ```
 
 ### Usage
@@ -460,6 +466,12 @@ Invoke-Pester -Path .\tests -Output Detailed
 ```
 
 On every push and pull request, GitHub Actions (`.github/workflows/test.yml`) automatically runs `PSScriptAnalyzer` and the Pester suite on `windows-latest` under both PowerShell 7 and Windows PowerShell 5.1 (with a Job Summary). Pushing a `v*` tag (e.g. `v2.1.0`) makes `.github/workflows/release.yml` create a GitHub Release with generated notes.
+
+**Live VM verification (Apply → Rollback).** The tests never change the system, so `Apply`/`Rollback` are verified separately on a disposable test VM with `tests\vm\Invoke-VmRoundTrip.ps1`. For each engine (`Registry`, `Policy`, `Modular`) it runs Audit → Apply → Audit → Rollback → Audit, compares the original state with the state after Rollback row by row, and writes `roundtrip-summary.md` with a `PASS` / `WARN` / `FAIL` verdict. It refuses to run without elevation or on a physical host (unless `-AllowPhysicalHost`); `-WhatIf` only audits. The full per-OS/role checklist is in [`docs/VM-TESTING.md`](docs/VM-TESTING.md).
+
+```powershell
+.\tests\vm\Invoke-VmRoundTrip.ps1 -Engine Registry,Policy,Modular -Profile Recommended
+```
 
 ### Reference Links (STIG & SCAP)
 

@@ -5,6 +5,7 @@ Microsoft/Common/modular-backup-*/
 Microsoft/Common/gpo-export-*/
 Microsoft/Common/intune-export-*/
 Microsoft/Common/report-*/
+Microsoft/Common/vm-roundtrip-*/
 
 # STIG update check reports, baseline and downloads (Get-StigUpdates.ps1)
 Microsoft/Common/stig-updates/
