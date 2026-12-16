@@ -39,6 +39,8 @@ param(
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
     [string[]]$IncludeId,
     [object[]]$PlanItems,
+    [string]$ExceptionFile,
+    [object[]]$Exceptions,
     [string]$BackupDir,
     [switch]$SkipRestorePoint,
     [switch]$Quiet,
@@ -505,6 +507,14 @@ if ($Severity) {
 }
 $rows = Select-FilteredHardeningRow -Rows $rows -IncludeId $IncludeId
 
+$loadedExceptions = @()
+if ($Exceptions -and $Exceptions.Count -gt 0) {
+    $loadedExceptions = @($Exceptions)
+} elseif (-not [string]::IsNullOrWhiteSpace($ExceptionFile)) {
+    $loadedExceptions = @(Import-HardeningException -Path $ExceptionFile -Language $Language)
+    Write-ExpiredRuleExceptionWarning -Exceptions $loadedExceptions -Language $Language
+}
+
 $backupEntries = [System.Collections.Generic.List[object]]::new()
 $manifestPath = $null
 $manifestDir = $null
@@ -565,6 +575,14 @@ foreach ($r in $rows) {
                 $ok = & $testCmd -Rule $r -Current $cur
                 $state = if ($ok) { 'OK' } else { 'DIFF' }
 
+                $activeEx = Resolve-RuleException -Rule $r -Exceptions $loadedExceptions
+                $exOutcome = Resolve-RuleExceptionState -State $state -Exception $activeEx -Language $Language
+                $waivedSkip = [bool]$exOutcome.SkipApply
+                if ($waivedSkip) {
+                    $state = $exOutcome.State
+                    if ($exOutcome.Reason) { $reason = $exOutcome.Reason }
+                }
+
                 $planBlocked = $false
                 if ($isPlanRow) {
                     $pi = $planById["$($r.Id)"]
@@ -581,7 +599,7 @@ foreach ($r in $rows) {
                     }
                 }
 
-                if (-not $ok -and -not $planBlocked -and $Mode -eq 'Apply' -and $provInfo.SupportsApply) {
+                if (-not $ok -and -not $planBlocked -and -not $waivedSkip -and $Mode -eq 'Apply' -and $provInfo.SupportsApply) {
                     if (-not $rpAttempted -and -not $SkipRestorePoint) {
                         $rpAttempted = $true
                         $rpDesc = 'Hardening Modular Apply ({0:yyyy-MM-dd HH:mm})' -f (Get-Date)
@@ -711,6 +729,7 @@ $stateLabels = if ($Language -eq 'bg') {
     @{
         OK             = 'ОК'
         DIFF           = 'РАЗЛИКА'
+        EXCEPTION      = 'ИЗКЛЮЧЕНИЕ'
         APPLIED        = 'ПРИЛОЖЕНО'
         FAILED         = 'НЕУСПЕШНО'
         NOT_APPLICABLE = 'НЕПРИЛОЖИМО'
@@ -722,6 +741,7 @@ $stateLabels = if ($Language -eq 'bg') {
     @{
         OK             = 'OK'
         DIFF           = 'DIFF'
+        EXCEPTION      = 'EXCEPTION'
         APPLIED        = 'APPLIED'
         FAILED         = 'FAILED'
         NOT_APPLICABLE = 'NOT_APPLICABLE'
@@ -745,6 +765,7 @@ $stateColorMap = @{
     OK             = 'Green'
     APPLIED        = 'Green'
     DIFF           = 'Yellow'
+    EXCEPTION      = 'DarkCyan'
     SKIPPED        = 'Yellow'
     PENDING_REBOOT = 'Yellow'
     FAILED         = 'Red'
@@ -796,7 +817,7 @@ if (-not $Quiet) {
     }
     Write-Host ''
 
-    $summaryOrder = @('OK', 'APPLIED', 'DIFF', 'SKIPPED', 'PENDING_REBOOT', 'FAILED', 'NEEDS_ADMIN', 'NOT_APPLICABLE')
+    $summaryOrder = @('OK', 'APPLIED', 'DIFF', 'EXCEPTION', 'SKIPPED', 'PENDING_REBOOT', 'FAILED', 'NEEDS_ADMIN', 'NOT_APPLICABLE')
     $firstPart = $true
     foreach ($st in $summaryOrder) {
         $cnt = @($report | Where-Object { $_.State -eq $st }).Count

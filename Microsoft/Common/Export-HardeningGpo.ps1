@@ -33,6 +33,7 @@ param(
     [ValidateSet('Member', 'DC')][string]$Role = 'Member',
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
     [ValidateSet('', 'Block', 'Audit', 'Warn')][string]$AsrMode = '',
+    [string]$ExceptionFile,
     [ValidateSet('en', 'bg')][string]$Language = 'en'
 )
 $ErrorActionPreference = 'Stop'
@@ -172,6 +173,18 @@ if ($PolicyFile -and (Test-Path $PolicyFile)) {
     if ($Severity) { $polRows = @($polRows | Where-Object { $Severity -contains $_.Severity }) }
 }
 
+# Rules with an active waiver are not exported: a GPO would enforce them (see waived-rules.csv)
+$waivedRows = @()
+if (-not [string]::IsNullOrWhiteSpace($ExceptionFile)) {
+    $gpoExceptions = @(Import-HardeningException -Path $ExceptionFile -Language $Language)
+    Write-ExpiredRuleExceptionWarning -Exceptions $gpoExceptions -Language $Language
+    $regSplit = Split-WaivedHardeningRow -Rows $regRows -Exceptions $gpoExceptions
+    $polSplit = Split-WaivedHardeningRow -Rows $polRows -Exceptions $gpoExceptions
+    $regRows = @($regSplit.Kept)
+    $polRows = @($polSplit.Kept)
+    $waivedRows = @($regSplit.Waived) + @($polSplit.Waived)
+}
+
 $exportedCount = 0
 
 if ($ExportMode -eq 'Combined') {
@@ -242,10 +255,25 @@ Rules exported: $exportedCount
    Create a new GPO in GPMC (e.g. "Hardening - $TargetOS ($year)") and place registry.pol / GptTmpl.inf / audit.csv
    into a GPO backup or apply via LGPO.exe /g.
 "@
+if ($waivedRows.Count -gt 0) {
+    $waivedRows | Select-Object Id, Setting, Reason, Expires | Export-Csv -LiteralPath (Join-Path $OutDir 'waived-rules.csv') -NoTypeInformation -Encoding UTF8
+    $readmeText += @"
+
+Rules NOT exported because of an active waiver (exceptions.csv): $($waivedRows.Count) - see waived-rules.csv.
+A GPO does not expire with the waiver: export again after a waiver's Expires date to enforce the rule.
+"@
+}
 Set-Content -LiteralPath (Join-Path $OutDir 'README-IMPORT.txt') -Value $readmeText -Encoding UTF8
 
 if ($Language -eq 'bg') {
     Write-Host ("GPO експортът завърши ({0}): {1} правила -> {2}" -f $ExportMode, $exportedCount, $OutDir) -ForegroundColor Green
 } else {
     Write-Host ("GPO export complete ({0}): {1} rules -> {2}" -f $ExportMode, $exportedCount, $OutDir) -ForegroundColor Green
+}
+if ($waivedRows.Count -gt 0) {
+    if ($Language -eq 'bg') {
+        Write-Host ("Пропуснати поради активно изключение: {0} правила (waived-rules.csv). Експортирайте отново след изтичането им." -f $waivedRows.Count) -ForegroundColor DarkCyan
+    } else {
+        Write-Host ("Left out because of an active waiver: {0} rules (waived-rules.csv). Export again after they expire." -f $waivedRows.Count) -ForegroundColor DarkCyan
+    }
 }

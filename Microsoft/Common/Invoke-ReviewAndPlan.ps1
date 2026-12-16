@@ -11,6 +11,7 @@ param(
     [Parameter(Mandatory)][string]$OsDir,
     [string]$ProfileName,
     [string]$ProfileFile,
+    [string]$ExceptionFile,
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
     [ValidateSet('Audit', 'Account', 'Right')][string[]]$PolicyType = @('Audit', 'Account'),
     [string[]]$RuleType,
@@ -105,9 +106,9 @@ function Write-ReviewTable {
         @{ High = 'High'; Medium = 'Medium'; Low = 'Low' }
     }
     $stateLabels = if ($Lang -eq 'bg') {
-        @{ DIFF = 'РАЗЛИКА'; SKIPPED = 'ПРОПУСНАТО' }
+        @{ DIFF = 'РАЗЛИКА'; SKIPPED = 'ПРОПУСНАТО'; EXCEPTION = 'ИЗКЛЮЧЕНИЕ' }
     } else {
-        @{ DIFF = 'DIFF'; SKIPPED = 'SKIPPED' }
+        @{ DIFF = 'DIFF'; SKIPPED = 'SKIPPED'; EXCEPTION = 'EXCEPTION' }
     }
     $riskColors = @{ High = 'Red'; Medium = 'Yellow'; Low = 'Green'; '-' = 'DarkGray' }
     $headers = if ($Lang -eq 'bg') {
@@ -150,7 +151,7 @@ function Write-ReviewTable {
     Write-Host ("{0} {1} {2} {3} {4} {5} {6} {7} {8}" -f ('-' * $wSetLbl), ('-' * $wId), ('-' * $wType), ('-' * $wSev), ('-' * $wState), ('-' * $wSet), ('-' * $wCur), ('-' * $wWant), ('-' * $wRisk))
     foreach ($r in $rows) {
         $rColor = if ($riskColors.ContainsKey($r.RawRisk)) { $riskColors[$r.RawRisk] } else { 'White' }
-        $stColor = if ($r.RawState -eq 'SKIPPED') { 'Yellow' } else { 'Cyan' }
+        $stColor = if ($r.RawState -eq 'SKIPPED') { 'Yellow' } elseif ($r.RawState -eq 'EXCEPTION') { 'DarkCyan' } else { 'Cyan' }
         Write-Host ("{0,-$wSetLbl} {1,-$wId} {2,-$wType} {3,-$wSev} " -f $r.Set, $r.Id, $r.Type, $r.Sev) -NoNewline
         Write-Host ("{0,-$wState}" -f $r.State) -NoNewline -ForegroundColor $stColor
         Write-Host (" {0,-$wSet} {1,-$wCur} {2,-$wWant} " -f $r.Setting, $r.Current, $r.Wanted) -NoNewline
@@ -165,6 +166,7 @@ function Invoke-PlanExecution {
         [Parameter(Mandatory)][string]$TargetOSName,
         [Parameter(Mandatory)][string]$TargetOsDir,
         [Parameter(Mandatory)]$EnvInfo,
+        [object[]]$Exceptions,
         [switch]$SkipRp,
         [switch]$WhatIfMode,
         [string]$Lang
@@ -180,6 +182,17 @@ function Invoke-PlanExecution {
         Write-Host ("[{0}] {1} ({2}): {3}" -f $skipLbl, $sk.Item.Id, $sk.Set, $sk.Reason) -ForegroundColor Yellow
     }
     $items = @($appCheck.ActiveItems)
+
+    # 1b. Skip plan items that are now covered by an active exception
+    $exList = @($Exceptions | Where-Object { $null -ne $_ })
+    if ($exList.Count -gt 0 -and $items.Count -gt 0) {
+        $planSplit = Split-WaivedHardeningRow -Rows $items -Exceptions $exList
+        foreach ($w in @($planSplit.Waived)) {
+            $exReason = if ($Lang -eq 'bg') { "активно изключение ($($w.Reason) (изтича $($w.Expires)))" } else { "exception active ($($w.Reason) (expires $($w.Expires)))" }
+            Write-Host ("[{0}] {1}: {2}" -f $skipLbl, $w.Id, $exReason) -ForegroundColor DarkCyan
+        }
+        $items = @($planSplit.Kept)
+    }
 
     # 2. Skip old-plan modular ASR items if the plan also manages them via an applicable Defender baseline (Fix #1)
     $planAsrMode = if ($Plan.PSObject.Properties.Name -contains 'AsrMode' -and -not [string]::IsNullOrWhiteSpace("$($Plan.AsrMode)")) { "$($Plan.AsrMode)" } else { '' }
@@ -254,6 +267,7 @@ function Invoke-PlanExecution {
             PassThru         = $true
             Language         = $Lang
         }
+        if ($exList.Count -gt 0) { $regSplat.Exceptions = $exList }
         if ($WhatIfMode) { $regSplat.WhatIf = $true }
         $regRes = & (Join-Path $PSScriptRoot 'Invoke-RegistryHardening.ps1') @regSplat
         if ($regRes -and $regRes.BackupPath) {
@@ -279,6 +293,7 @@ function Invoke-PlanExecution {
             PassThru         = $true
             Language         = $Lang
         }
+        if ($exList.Count -gt 0) { $polSplat.Exceptions = $exList }
         if ($WhatIfMode) { $polSplat.WhatIf = $true }
         $polRes = & (Join-Path $PSScriptRoot 'Invoke-PolicyHardening.ps1') @polSplat
         if ($polRes -and $polRes.BackupPath) {
@@ -310,6 +325,7 @@ function Invoke-PlanExecution {
             PassThru         = $true
             Language         = $Lang
         }
+        if ($exList.Count -gt 0) { $modSplat.Exceptions = $exList }
         if ($WhatIfMode) { $modSplat.WhatIf = $true }
         $modRes = & (Join-Path $PSScriptRoot 'Invoke-ModularHardening.ps1') @modSplat
         if ($modRes -and $modRes.BackupPath) {
@@ -340,13 +356,20 @@ if (-not $Review -and -not $ApplyPlan) {
 
 $envInfo = Get-HardeningEnvironment
 
+$resolvedExFile = Resolve-HardeningExceptionFile -ExceptionFile $ExceptionFile -DefaultDir $OsDir -Language $Language
+$loadedExceptions = @()
+if ($resolvedExFile) {
+    $loadedExceptions = @(Import-HardeningException -Path $resolvedExFile -Language $Language)
+    Write-ExpiredRuleExceptionWarning -Exceptions $loadedExceptions -Language $Language
+}
+
 # ---------- -ApplyPlan ----------
 if ($ApplyPlan) {
     if (-not (Test-Path -LiteralPath $ApplyPlan)) {
         throw ($msg.PlanNotFound -f $ApplyPlan)
     }
     $planObj = Get-Content -LiteralPath $ApplyPlan -Raw -Encoding UTF8 | ConvertFrom-Json
-    Invoke-PlanExecution -Plan $planObj -TargetOSName $TargetOS -TargetOsDir $OsDir -EnvInfo $envInfo -SkipRp:$SkipRestorePoint -WhatIfMode:$WhatIfPreference -Lang $Language
+    Invoke-PlanExecution -Plan $planObj -TargetOSName $TargetOS -TargetOsDir $OsDir -EnvInfo $envInfo -Exceptions $loadedExceptions -SkipRp:$SkipRestorePoint -WhatIfMode:$WhatIfPreference -Lang $Language
     return
 }
 
@@ -390,17 +413,19 @@ if ($Baseline -and $Baseline.Count -gt 0) {
 if ($regSets.Count -gt 0) {
     $regSplat = @{ SettingsSets = $regSets; Mode = 'Audit'; AsrMode = $AsrMode; Quiet = $true; PassThru = $true; Language = $Language }
     if ($Severity) { $regSplat.Severity = $Severity }
+    if ($loadedExceptions.Count -gt 0) { $regSplat.Exceptions = $loadedExceptions }
     $regAudit = & (Join-Path $PSScriptRoot 'Invoke-RegistryHardening.ps1') @regSplat
     foreach ($rAll in @($regAudit.Rows)) { $allAuditRows.Add($rAll) }
     foreach ($row in @($regAudit.Rows | Where-Object { $_.State -eq 'DIFF' })) {
         $risk = Get-RuleRiskLevel -Rule $row.Rule -Engine 'Registry' -Config $profCfg
         $rowSet = if ($row.PSObject.Properties.Name -contains 'Set' -and $row.Set) { "$($row.Set)" } else { 'OS' }
+        $rowStigId = if ($null -ne $row.Rule -and $row.Rule.PSObject.Properties.Name -contains 'StigId' -and $row.Rule.StigId) { "$($row.Rule.StigId)" } else { '' }
         $displayWanted = if ($row.PSObject.Properties.Name -contains 'AsrNote' -and -not [string]::IsNullOrWhiteSpace("$($row.AsrNote)")) {
             "$($row.Wanted) - $($row.AsrNote)"
         } else {
             "$($row.Wanted)"
         }
-        $planItems.Add([ordered]@{
+        $planItem = [ordered]@{
             Engine              = 'Registry'
             Type                = 'Registry'
             Set                 = $rowSet
@@ -411,17 +436,35 @@ if ($regSets.Count -gt 0) {
             ExpectedCurrentKind = $row.CanonicalKind
             Wanted              = $row.Wanted
             Risk                = $risk
-        })
+        }
+        if ($rowStigId) { $planItem.StigId = $rowStigId }
+        $planItems.Add($planItem)
         $displayItems.Add([pscustomobject]@{
             Set                 = $rowSet
             Id                  = $row.Id
             Type                = 'Registry'
             Severity            = $row.Severity
+            State               = 'DIFF'
             Setting             = $row.Setting
             DisplayCurrent      = $row.DisplayCurrent
             ExpectedCurrentKind = $row.CanonicalKind
             Wanted              = $displayWanted
             Risk                = $risk
+        })
+    }
+    foreach ($row in @($regAudit.Rows | Where-Object { $_.State -eq 'EXCEPTION' })) {
+        $rowSet = if ($row.PSObject.Properties.Name -contains 'Set' -and $row.Set) { "$($row.Set)" } else { 'OS' }
+        $displayItems.Add([pscustomobject]@{
+            Set                 = $rowSet
+            Id                  = $row.Id
+            Type                = 'Registry'
+            Severity            = $row.Severity
+            State               = 'EXCEPTION'
+            Setting             = $row.Setting
+            DisplayCurrent      = $row.DisplayCurrent
+            ExpectedCurrentKind = $row.CanonicalKind
+            Wanted              = $row.Reason
+            Risk                = '-'
         })
     }
 }
@@ -432,11 +475,13 @@ if (Test-Path -LiteralPath $polCsv) {
     if (Test-IsAdmin) {
         $polSplat = @{ PolicyFile = $polCsv; Mode = 'Audit'; Type = $PolicyType; Role = $Role; Quiet = $true; PassThru = $true; Language = $Language }
         if ($Severity) { $polSplat.Severity = $Severity }
+        if ($loadedExceptions.Count -gt 0) { $polSplat.Exceptions = $loadedExceptions }
         $polAudit = & (Join-Path $PSScriptRoot 'Invoke-PolicyHardening.ps1') @polSplat
         foreach ($pAll in @($polAudit.Rows)) { $allAuditRows.Add($pAll) }
         foreach ($row in @($polAudit.Rows | Where-Object { $_.State -eq 'DIFF' })) {
             $risk = Get-RuleRiskLevel -Rule $row.Rule -Engine 'Policy' -Config $profCfg
-            $planItems.Add([ordered]@{
+            $rowStigId = if ($null -ne $row.Rule -and $row.Rule.PSObject.Properties.Name -contains 'StigId' -and $row.Rule.StigId) { "$($row.Rule.StigId)" } else { '' }
+            $planItem = [ordered]@{
                 Engine          = 'Policy'
                 Type            = $row.Type
                 Set             = 'OS'
@@ -446,17 +491,34 @@ if (Test-Path -LiteralPath $polCsv) {
                 ExpectedCurrent = $row.CanonicalCurrent
                 Wanted          = $row.Wanted
                 Risk            = $risk
-            })
+            }
+            if ($rowStigId) { $planItem.StigId = $rowStigId }
+            $planItems.Add($planItem)
             $displayItems.Add([pscustomobject]@{
                 Set                 = 'OS'
                 Id                  = $row.Id
                 Type                = $row.Type
                 Severity            = $row.Severity
+                State               = 'DIFF'
                 Setting             = $row.Setting
                 DisplayCurrent      = $row.DisplayCurrent
                 ExpectedCurrentKind = $null
                 Wanted              = $row.Wanted
                 Risk                = $risk
+            })
+        }
+        foreach ($row in @($polAudit.Rows | Where-Object { $_.State -eq 'EXCEPTION' })) {
+            $displayItems.Add([pscustomobject]@{
+                Set                 = 'OS'
+                Id                  = $row.Id
+                Type                = $row.Type
+                Severity            = $row.Severity
+                State               = 'EXCEPTION'
+                Setting             = $row.Setting
+                DisplayCurrent      = $row.DisplayCurrent
+                ExpectedCurrentKind = $null
+                Wanted              = $row.Reason
+                Risk                = '-'
             })
         }
     } else {
@@ -478,6 +540,7 @@ if ($modFiles.Count -gt 0) {
     if ($Severity) { $modSplat.Severity = $Severity }
     if ($RuleType) { $modSplat.RuleType = $RuleType }
     if ($ProfileName -and -not $RuleType) { $modSplat.Profile = $ProfileName; if ($ProfileFile) { $modSplat.ProfileFile = $ProfileFile } }
+    if ($loadedExceptions.Count -gt 0) { $modSplat.Exceptions = $loadedExceptions }
     $modAudit = & (Join-Path $PSScriptRoot 'Invoke-ModularHardening.ps1') @modSplat
     $managedAsrGuids = Get-BaselineManagedAsrGuid -Baselines @($resolvedBaselines.Applicable)
     $needsAdminIds = @($modAudit.Rows | Where-Object {
@@ -506,9 +569,25 @@ if ($modFiles.Count -gt 0) {
                 continue
             }
         }
+        if ($row.State -eq 'EXCEPTION') {
+            $displayItems.Add([pscustomobject]@{
+                Set                 = 'OS'
+                Id                  = $row.Id
+                Type                = $row.Type
+                Severity            = $row.Severity
+                State               = 'EXCEPTION'
+                Setting             = $row.Setting
+                DisplayCurrent      = $row.DisplayCurrent
+                ExpectedCurrentKind = $null
+                Wanted              = $row.Reason
+                Risk                = '-'
+            })
+            continue
+        }
         if ($row.State -eq 'DIFF' -and $row.SupportsApply) {
             $risk = Get-RuleRiskLevel -Rule $row.Rule -Engine 'Modular' -Config $profCfg
-            $planItems.Add([ordered]@{
+            $rowStigId = if ($null -ne $row.Rule -and $row.Rule.PSObject.Properties.Name -contains 'StigId' -and $row.Rule.StigId) { "$($row.Rule.StigId)" } else { '' }
+            $planItem = [ordered]@{
                 Engine          = 'Modular'
                 Type            = $row.Type
                 Set             = 'OS'
@@ -518,7 +597,9 @@ if ($modFiles.Count -gt 0) {
                 ExpectedCurrent = $row.CanonicalCurrent
                 Wanted          = $row.Wanted
                 Risk            = $risk
-            })
+            }
+            if ($rowStigId) { $planItem.StigId = $rowStigId }
+            $planItems.Add($planItem)
             $displayItems.Add([pscustomobject]@{
                 Set                 = 'OS'
                 Id                  = $row.Id
@@ -612,4 +693,4 @@ if (-not (Test-IsAdmin)) {
 }
 
 # Execute the exact in-memory plan through the same ApplyPlan path
-Invoke-PlanExecution -Plan $planDoc -TargetOSName $TargetOS -TargetOsDir $OsDir -EnvInfo $envInfo -SkipRp:$SkipRestorePoint -WhatIfMode:$WhatIfPreference -Lang $Language
+Invoke-PlanExecution -Plan $planDoc -TargetOSName $TargetOS -TargetOsDir $OsDir -EnvInfo $envInfo -Exceptions $loadedExceptions -SkipRp:$SkipRestorePoint -WhatIfMode:$WhatIfPreference -Lang $Language

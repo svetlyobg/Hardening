@@ -23,6 +23,7 @@ param(
     [ValidateSet('Audit', 'Apply', 'Rollback')][string]$Mode = 'Audit',
     [Alias('Profile')][string]$HardeningProfile,
     [string]$ProfileFile,
+    [string]$ExceptionFile,
     [string[]]$Baseline,
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
     [switch]$Policy,
@@ -230,6 +231,7 @@ if ($remoteTargets.Count -eq 0) {
     $fwd = @{ Mode = $Mode; Language = $Language }
     if ($HardeningProfile)      { $fwd.HardeningProfile = $HardeningProfile }
     if ($ProfileFile)           { $fwd.ProfileFile = $ProfileFile }
+    if ($ExceptionFile)         { $fwd.ExceptionFile = $ExceptionFile }
     if ($PSBoundParameters.ContainsKey('Baseline')) { $fwd.Baseline = $Baseline }
     if ($Severity)              { $fwd.Severity = $Severity }
     if ($Policy)                { $fwd.Policy = $true; $fwd.PolicyType = $PolicyType }
@@ -257,6 +259,11 @@ if ($remoteTargets.Count -eq 0) {
 $remoteErr = Get-RemoteModeError -Mode $Mode -TargetCount $remoteTargets.Count -BackupFile $BackupFile -BackupDir $BackupDir `
     -Unsupported ([bool]($Review -or $ApplyPlan -or $ExportGpo -or $ExportIntune)) -Language $Language
 if ($remoteErr) { throw $remoteErr }
+
+$resolvedRemoteExceptionFile = if (-not [string]::IsNullOrWhiteSpace($ExceptionFile)) {
+    Resolve-HardeningExceptionFile -ExceptionFile $ExceptionFile -Language $Language
+} else { $null }
+$remoteExceptionRelPath = if ($resolvedRemoteExceptionFile) { 'Common/_remote-exceptions.csv' } else { $null }
 
 if ([string]::IsNullOrWhiteSpace($ReportDir)) {
     $ReportDir = Join-Path $PSScriptRoot ("report-fleet-{0}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -291,6 +298,9 @@ try {
                 $rel = $f.FullName.Substring($microsoftRoot.Length + 1).Replace('\', '/')
                 [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel)
             }
+        }
+        if ($resolvedRemoteExceptionFile) {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $resolvedRemoteExceptionFile, $remoteExceptionRelPath)
         }
     } finally { $zip.Dispose() }
     $stageBytes = [IO.File]::ReadAllBytes($stageZip)
@@ -352,6 +362,7 @@ try {
                 if ($RunArgs.WhatIf)     { $splat.WhatIf = $true }
                 if ($RunArgs.BackupFile) { $splat.BackupFile = $RunArgs.BackupFile }
                 if ($RunArgs.BackupDir)  { $splat.BackupDir = $RunArgs.BackupDir }
+                if ($RunArgs.RemoteExceptionRelPath) { $splat.ExceptionFile = (Join-Path $tmpRoot $RunArgs.RemoteExceptionRelPath) }
 
                 & $invPath @splat 6>$null
                 $jsonFile = Join-Path $outRep 'hardening-report.json'
@@ -420,6 +431,7 @@ try {
             Language   = $Language
             BackupFile = $BackupFile
             BackupDir  = $BackupDir
+            RemoteExceptionRelPath = $remoteExceptionRelPath
             BackupPattern = $script:HardeningBackupNamePattern
         }
 

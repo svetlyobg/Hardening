@@ -25,6 +25,7 @@ param(
     [string]$TargetOS = 'Windows',
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
     [ValidateSet('', 'Block', 'Audit', 'Warn')][string]$AsrMode = '',
+    [string]$ExceptionFile,
     [ValidateSet('en', 'bg')][string]$Language = 'en',
     [switch]$PassThru
 )
@@ -270,6 +271,16 @@ foreach ($r in $loaded) {
 }
 $rows = @($dedup.Values)
 
+# Rules with an active waiver are not exported: Intune would enforce them (see waived-rules.csv)
+$waivedRows = @()
+if (-not [string]::IsNullOrWhiteSpace($ExceptionFile)) {
+    $intuneExceptions = @(Import-HardeningException -Path $ExceptionFile -Language $Language)
+    Write-ExpiredRuleExceptionWarning -Exceptions $intuneExceptions -Language $Language
+    $split = Split-WaivedHardeningRow -Rows $rows -Exceptions $intuneExceptions
+    $rows = @($split.Kept)
+    $waivedRows = @($split.Waived)
+}
+
 $entries = @(foreach ($r in $rows) { ConvertTo-IntuneOmaUriEntry -Row $r })
 $mapped = @($entries | Where-Object { $_.Mapped })
 $unmapped = @($entries | Where-Object { -not $_.Mapped })
@@ -316,6 +327,22 @@ Files:
 - Remediate-Hardening.ps1     : Remediation script (Intune Proactive Remediations / Azure Arc Run Command)
 "@
 }
+if ($waivedRows.Count -gt 0) {
+    $waivedRows | Select-Object Id, Setting, Reason, Expires | Export-Csv -LiteralPath (Join-Path $OutDir 'waived-rules.csv') -NoTypeInformation -Encoding UTF8
+    $readmeTxt += if ($Language -eq 'bg') {
+@"
+
+Пропуснати поради активно изключение (exceptions.csv): $($waivedRows.Count) правила - вижте waived-rules.csv.
+Профилът не изтича заедно с изключението: експортирайте отново след датата Expires, за да се прилага правилото.
+"@
+    } else {
+@"
+
+Rules NOT exported because of an active waiver (exceptions.csv): $($waivedRows.Count) - see waived-rules.csv.
+The profile does not expire with the waiver: export again after a waiver's Expires date to enforce the rule.
+"@
+    }
+}
 Set-Content -LiteralPath (Join-Path $OutDir 'README-IMPORT.txt') -Value $readmeTxt -Encoding UTF8
 
 $doneMsg = if ($Language -eq 'bg') {
@@ -324,6 +351,13 @@ $doneMsg = if ($Language -eq 'bg') {
     "Intune export ready in: $OutDir (OMA-URI: $($mapped.Count), Remediation scripts: $($rows.Count) rules)"
 }
 Write-Host $doneMsg -ForegroundColor Green
+if ($waivedRows.Count -gt 0) {
+    if ($Language -eq 'bg') {
+        Write-Host ("Пропуснати поради активно изключение: {0} правила (waived-rules.csv). Експортирайте отново след изтичането им." -f $waivedRows.Count) -ForegroundColor DarkCyan
+    } else {
+        Write-Host ("Left out because of an active waiver: {0} rules (waived-rules.csv). Export again after they expire." -f $waivedRows.Count) -ForegroundColor DarkCyan
+    }
+}
 
 if ($PassThru) {
     [pscustomobject]@{
@@ -331,6 +365,7 @@ if ($PassThru) {
         TotalRules    = $rows.Count
         MappedCount   = $mapped.Count
         UnmappedCount = $unmapped.Count
+        WaivedCount   = $waivedRows.Count
         ProfilePath   = $profilePath
         DetectPath    = $detectPath
         RemediatePath = $remediatePath

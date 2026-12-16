@@ -27,6 +27,8 @@ param(
     [ValidateSet('', 'Block', 'Audit', 'Warn')][string]$AsrMode = '',
     [string[]]$IncludeId,
     [object[]]$PlanItems,
+    [string]$ExceptionFile,
+    [object[]]$Exceptions,
     [string]$BackupFile,
     [switch]$SkipRestorePoint,
     [switch]$Quiet,
@@ -714,6 +716,14 @@ if ($PlanItems -and $PlanItems.Count -gt 0) {
 }
 $rows = Select-FilteredHardeningRow -Rows $mergedRows -IncludeId $IncludeId
 
+$loadedExceptions = @()
+if ($Exceptions -and $Exceptions.Count -gt 0) {
+    $loadedExceptions = @($Exceptions)
+} elseif (-not [string]::IsNullOrWhiteSpace($ExceptionFile)) {
+    $loadedExceptions = @(Import-HardeningException -Path $ExceptionFile -Language $Language)
+    Write-ExpiredRuleExceptionWarning -Exceptions $loadedExceptions -Language $Language
+}
+
 $backup = @()
 $report = @()
 $structured = @()
@@ -773,6 +783,14 @@ foreach ($r in $rows) {
     $reason = ''
     $setLabel = if ($r.PSObject.Properties.Name -contains 'Set' -and $r.Set) { "$($r.Set)" } else { 'OS' }
 
+    $activeEx = Resolve-RuleException -Rule $r -Exceptions $loadedExceptions
+    $exOutcome = Resolve-RuleExceptionState -State $state -Exception $activeEx -Language $Language
+    $waivedSkip = [bool]$exOutcome.SkipApply
+    if ($waivedSkip) {
+        $state = $exOutcome.State
+        if ($exOutcome.Reason) { $reason = $exOutcome.Reason }
+    }
+
     # Clone effective rule with resolved Value for RiskRules evaluation
     $effectiveRule = $r.PSObject.Copy()
     $effectiveRule.Value = "$want"
@@ -796,7 +814,7 @@ foreach ($r in $rows) {
         }
     }
 
-    if (-not $ok -and -not $planBlocked -and $Mode -eq 'Apply') {
+    if (-not $ok -and -not $planBlocked -and -not $waivedSkip -and $Mode -eq 'Apply') {
         $lockout = Test-RegistryRemoteLockoutSkip -Rule $effectiveRule -Mode $Mode -Language $Language
         if ($lockout.Skip) {
             $state = 'SKIPPED'
@@ -806,14 +824,14 @@ foreach ($r in $rows) {
         }
     }
 
-    if (-not $ok -and -not $planBlocked -and $Mode -eq 'Apply') {
+    if (-not $ok -and -not $planBlocked -and -not $waivedSkip -and $Mode -eq 'Apply') {
         if (-not $rpAttempted -and -not $SkipRestorePoint) {
             $rpAttempted = $true
             $rpDesc = 'Hardening Registry Apply ({0:yyyy-MM-dd HH:mm})' -f (Get-Date)
             $null = Invoke-HardeningRestorePoint -Description $rpDesc -IsServer ($os.ProductType -ne 1) -SkipRestorePoint:$SkipRestorePoint -Language $Language -WhatIf:$WhatIfPreference
         }
     }
-    if (-not $ok -and -not $planBlocked -and $Mode -eq 'Apply') {
+    if (-not $ok -and -not $planBlocked -and -not $waivedSkip -and $Mode -eq 'Apply') {
         $shouldTarget = if ($isHkcu) {
             $scopeHint = if ($defaultUserDat) { ' [Users + DefaultUser]' } else { ' [Users]' }
             "$($r.Path)\$($r.Name)$scopeHint"
@@ -882,7 +900,8 @@ foreach ($r in $rows) {
         }
     }
     $wantedDisplay = if ($asrInfo.Note) { "$want - $($asrInfo.Note)" } else { "$want" }
-    $report += [pscustomobject]@{ Set = $setLabel; Id = $r.Id; Sev = $r.Severity; State = $state; Current = $shown; Wanted = $wantedDisplay; Setting = $r.Name; Description = $r.Description }
+    $descDisplay = if ($state -eq 'EXCEPTION' -and $reason) { $reason } else { $r.Description }
+    $report += [pscustomobject]@{ Set = $setLabel; Id = $r.Id; Sev = $r.Severity; State = $state; Current = $shown; Wanted = $wantedDisplay; Setting = $r.Name; Description = $descDisplay }
     $structured += [pscustomobject]@{
         Engine              = 'Registry'
         Type                = 'Registry'
@@ -959,6 +978,7 @@ function Get-StateColor([string]$State) {
     switch ($State) {
         { $_ -in 'OK', 'ОК', 'APPLIED', 'ПРИЛОЖЕНО' }           { 'Green' }
         { $_ -in 'DIFF', 'РАЗЛИКА', 'SKIPPED', 'ПРОПУСНАТО' }   { 'Yellow' }
+        { $_ -in 'EXCEPTION', 'ИЗКЛЮЧЕНИЕ' }                    { 'DarkCyan' }
         { $_ -in 'FAILED', 'НЕУСПЕШНО' }                        { 'Red' }
         { $_ -in 'NOT_APPLICABLE', 'НЕПРИЛОЖИМО' }              { 'DarkGray' }
         default                                                 { 'White' }
@@ -971,6 +991,7 @@ if (-not $Quiet) {
             $st = switch ($_.State) {
                 'OK'             { 'ОК' }
                 'DIFF'           { 'РАЗЛИКА' }
+                'EXCEPTION'      { 'ИЗКЛЮЧЕНИЕ' }
                 'APPLIED'        { 'ПРИЛОЖЕНО' }
                 'FAILED'         { 'НЕУСПЕШНО' }
                 'SKIPPED'        { 'ПРОПУСНАТО' }
@@ -1003,7 +1024,7 @@ if (-not $Quiet) {
         if ($stateCol -ge 0 -and $line.Length -ge ($stateCol + $stateLen)) {
             $cell = $line.Substring($stateCol, $stateLen)
             $trimmed = $cell.Trim()
-            if ($trimmed -in 'OK', 'ОК', 'DIFF', 'РАЗЛИКА', 'APPLIED', 'ПРИЛОЖЕНО', 'FAILED', 'НЕУСПЕШНО', 'SKIPPED', 'ПРОПУСНАТО', 'NOT_APPLICABLE', 'НЕПРИЛОЖИМО') {
+            if ($trimmed -in 'OK', 'ОК', 'DIFF', 'РАЗЛИКА', 'EXCEPTION', 'ИЗКЛЮЧЕНИЕ', 'APPLIED', 'ПРИЛОЖЕНО', 'FAILED', 'НЕУСПЕШНО', 'SKIPPED', 'ПРОПУСНАТО', 'NOT_APPLICABLE', 'НЕПРИЛОЖИМО') {
                 Write-Host $line.Substring(0, $stateCol) -NoNewline
                 Write-Host $cell -NoNewline -ForegroundColor (Get-StateColor $trimmed)
                 Write-Host $line.Substring($stateCol + $stateLen)
@@ -1020,6 +1041,7 @@ if (-not $Quiet) {
             switch ($g.Name) {
                 'OK'             { 'ОК' }
                 'DIFF'           { 'РАЗЛИКА' }
+                'EXCEPTION'      { 'ИЗКЛЮЧЕНИЕ' }
                 'APPLIED'        { 'ПРИЛОЖЕНО' }
                 'FAILED'         { 'НЕУСПЕШНО' }
                 'SKIPPED'        { 'ПРОПУСНАТО' }

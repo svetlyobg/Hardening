@@ -21,6 +21,7 @@ param(
     [ValidateSet('Audit', 'Apply', 'Rollback')][string]$Mode = 'Audit',
     [Alias('Profile')][string]$HardeningProfile,
     [string]$ProfileFile,
+    [string]$ExceptionFile,
     [string[]]$Baseline,
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
     [string]$BackupFile,
@@ -83,6 +84,8 @@ if ($Policy -and $Modular -and -not $Review -and -not $ApplyPlan) {
 . (Join-Path $PSScriptRoot '..\Common\Get-SystemEnvironment.ps1')
 . (Join-Path $PSScriptRoot '..\Common\Get-HardeningProfile.ps1')
 
+$resolvedExceptionFile = Resolve-HardeningExceptionFile -ExceptionFile $ExceptionFile -DefaultDir $PSScriptRoot -Language $Language
+
 $availBaselines = @(Get-AvailableBaseline -Language $Language)
 if ($PSBoundParameters.ContainsKey('Baseline')) {
     $null = Resolve-RequestedBaseline -Requested $Baseline -Available $availBaselines -Language $Language
@@ -122,6 +125,7 @@ if ($Review -or $ApplyPlan) {
     }
     if ($HardeningProfile)              { $splat.ProfileName = $HardeningProfile }
     if ($ProfileFile)                   { $splat.ProfileFile = $ProfileFile }
+    if ($resolvedExceptionFile)         { $splat.ExceptionFile = $resolvedExceptionFile }
     if ($Severity)                      { $splat.Severity = $Severity }
     if ($RuleType)                      { $splat.RuleType = $RuleType }
     if ($effectiveBaselines.Count -gt 0){ $splat.Baseline = $effectiveBaselines }
@@ -151,6 +155,7 @@ if ($ExportGpo) {
     if ($Severity)  { $splat.Severity = $Severity }
     if ($asrMode)   { $splat.AsrMode = $asrMode }
     if ($ExportDir) { $splat.OutDir = $ExportDir }
+    if ($resolvedExceptionFile) { $splat.ExceptionFile = $resolvedExceptionFile }
     & (Join-Path $PSScriptRoot '..\Common\Export-HardeningGpo.ps1') @splat
     return
 }
@@ -160,6 +165,7 @@ if ($ExportIntune) {
     if ($Severity)  { $splat.Severity = $Severity }
     if ($asrMode)   { $splat.AsrMode = $asrMode }
     if ($ExportDir) { $splat.OutDir = $ExportDir }
+    if ($resolvedExceptionFile) { $splat.ExceptionFile = $resolvedExceptionFile }
     & (Join-Path $PSScriptRoot '..\Common\Export-HardeningIntune.ps1') @splat
     return
 }
@@ -176,6 +182,7 @@ if ($Modular) {
     $splat = @{ RulesFile = @($modFiles); Mode = $Mode; Language = $Language }
     if ($RuleType)         { $splat.RuleType = $RuleType }
     if ($Severity)         { $splat.Severity = $Severity }
+    if ($resolvedExceptionFile) { $splat.ExceptionFile = $resolvedExceptionFile }
     if ($BackupDir)        { $splat.BackupDir = $BackupDir }
     if ($SkipRestorePoint) { $splat.SkipRestorePoint = $true }
     if ($WhatIfPreference) { $splat.WhatIf = $true }
@@ -190,6 +197,7 @@ if ($Modular) {
 if ($Policy) {
     $splat = @{ PolicyFile = (Join-Path $PSScriptRoot 'policy-settings.csv'); Mode = $Mode; Type = $PolicyType; Role = $Role; Language = $Language }
     if ($Severity) { $splat.Severity = $Severity }
+    if ($resolvedExceptionFile) { $splat.ExceptionFile = $resolvedExceptionFile }
     if ($BackupDir) { $splat.BackupDir = $BackupDir }
     if ($SkipRestorePoint) { $splat.SkipRestorePoint = $true }
     if ($WhatIfPreference) { $splat.WhatIf = $true }
@@ -207,6 +215,7 @@ $splat = @{ SettingsSets = $regSets; Mode = $Mode; Language = $Language }
 if ($resolvedBaselines.Inapplicable.Count -gt 0) { $splat.InapplicableBaselines = $resolvedBaselines.Inapplicable }
 if ($asrMode)          { $splat.AsrMode = $asrMode }
 if ($Severity)         { $splat.Severity = $Severity }
+if ($resolvedExceptionFile) { $splat.ExceptionFile = $resolvedExceptionFile }
 if ($BackupFile)       { $splat.BackupFile = $BackupFile }
 if ($SkipRestorePoint) { $splat.SkipRestorePoint = $true }
 if ($WhatIfPreference) { $splat.WhatIf = $true }
