@@ -975,7 +975,15 @@ function Import-HardeningException {
     }
 
     $rawLines = @(Get-Content -LiteralPath $Path -Encoding UTF8 -ErrorAction Stop)
-    $lines = @($rawLines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and -not $_.TrimStart().StartsWith('#') })
+    # keep the real 1-based line number of every non-blank, non-comment line for the warnings
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lineNumbers = [System.Collections.Generic.List[int]]::new()
+    for ($i = 0; $i -lt $rawLines.Count; $i++) {
+        $ln = "$($rawLines[$i])"
+        if ([string]::IsNullOrWhiteSpace($ln) -or $ln.TrimStart().StartsWith('#')) { continue }
+        $lines.Add($ln)
+        $lineNumbers.Add($i + 1)
+    }
     if ($lines.Count -eq 0) {
         return @()
     }
@@ -1000,10 +1008,12 @@ function Import-HardeningException {
     $csvRows = @($lines | ConvertFrom-Csv)
     $result = [System.Collections.Generic.List[object]]::new()
     $seenIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    $rowNum = 1
+    # a quoted value spanning lines would make the counts differ; fall back to the data-row number then
+    $exactLines = ($csvRows.Count -eq ($lines.Count - 1))
 
-    foreach ($row in $csvRows) {
-        $rowNum++
+    for ($k = 0; $k -lt $csvRows.Count; $k++) {
+        $row = $csvRows[$k]
+        $rowNum = if ($exactLines) { $lineNumbers[$k + 1] } else { $k + 2 }
         $id = if ($null -ne $row.Id) { "$($row.Id)".Trim() } else { '' }
         $reason = if ($null -ne $row.Reason) { "$($row.Reason)".Trim() } else { '' }
         $expStr = if ($null -ne $row.Expires) { "$($row.Expires)".Trim() } else { '' }
@@ -1012,7 +1022,7 @@ function Import-HardeningException {
             $warnMsg = if ($Language -eq 'bg') {
                 "Файл с изключения '$Path' (ред $rowNum): празен Id — редът е пропуснат."
             } else {
-                "Exception file '$Path' (row $rowNum): empty Id - row skipped."
+                "Exception file '$Path' (line $rowNum): empty Id - row skipped."
             }
             Write-Warning $warnMsg
             continue
@@ -1021,7 +1031,7 @@ function Import-HardeningException {
             $warnMsg = if ($Language -eq 'bg') {
                 "Файл с изключения '$Path' (ред $rowNum, Id '$id'): празна причина (Reason) — редът е пропуснат."
             } else {
-                "Exception file '$Path' (row $rowNum, Id '$id'): empty Reason - row skipped."
+                "Exception file '$Path' (line $rowNum, Id '$id'): empty Reason - row skipped."
             }
             Write-Warning $warnMsg
             continue
@@ -1035,7 +1045,7 @@ function Import-HardeningException {
             $warnMsg = if ($Language -eq 'bg') {
                 "Файл с изключения '$Path' (ред $rowNum, Id '$id'): невалидна дата Expires '$expStr' (очаква се yyyy-MM-dd) — редът е пропуснат."
             } else {
-                "Exception file '$Path' (row $rowNum, Id '$id'): invalid Expires date '$expStr' (expected yyyy-MM-dd) - row skipped."
+                "Exception file '$Path' (line $rowNum, Id '$id'): invalid Expires date '$expStr' (expected yyyy-MM-dd) - row skipped."
             }
             Write-Warning $warnMsg
             continue
@@ -1045,7 +1055,7 @@ function Import-HardeningException {
             $warnMsg = if ($Language -eq 'bg') {
                 "Файл с изключения '$Path' (ред $rowNum): дублиран Id '$id' — запазва се първият запис."
             } else {
-                "Exception file '$Path' (row $rowNum): duplicate Id '$id' - keeping first entry."
+                "Exception file '$Path' (line $rowNum): duplicate Id '$id' - keeping first entry."
             }
             Write-Warning $warnMsg
             continue
@@ -1161,4 +1171,34 @@ function Resolve-RuleExceptionState {
         SkipApply = $true
         Reason    = ''
     }
+}
+
+# Exports (GPO / Intune) enforce every rule they contain, so rules with an active waiver are left out
+# and listed separately. Returns Kept (rows to export) and Waived (Id, Setting, Reason, Expires).
+function Split-WaivedHardeningRow {
+    param(
+        [object[]]$Rows,
+        [object[]]$Exceptions,
+        [datetime]$Now = (Get-Date)
+    )
+    $kept = [System.Collections.Generic.List[object]]::new()
+    $waived = [System.Collections.Generic.List[object]]::new()
+    $exList = @($Exceptions | Where-Object { $null -ne $_ })
+    foreach ($r in @($Rows | Where-Object { $null -ne $_ })) {
+        $ex = if ($exList.Count -gt 0) { Resolve-RuleException -Rule $r -Exceptions $exList -Now $Now } else { $null }
+        if ($null -eq $ex) { $kept.Add($r); continue }
+        # in-memory -Review plan items are ordered dictionaries; read them like CSV rows / JSON plan items
+        $o = if ($r -is [System.Collections.IDictionary]) { [pscustomobject]$r } else { $r }
+        $setting = if ($o.PSObject.Properties.Name -contains 'Name' -and $o.Name) { "$($o.Name)" }
+                   elseif ($o.PSObject.Properties.Name -contains 'Key' -and $o.Key) { "$($o.Key)" }
+                   elseif ($o.PSObject.Properties.Name -contains 'Setting' -and $o.Setting) { "$($o.Setting)" }
+                   else { '' }
+        $waived.Add([pscustomobject]@{
+            Id      = "$($o.Id)"
+            Setting = $setting
+            Reason  = "$($ex.Reason)"
+            Expires = $ex.Expires.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+        })
+    }
+    return [pscustomobject]@{ Kept = @($kept); Waived = @($waived) }
 }

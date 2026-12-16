@@ -155,6 +155,7 @@ if ($ExportGpo) {
     if ($Severity)  { $splat.Severity = $Severity }
     if ($asrMode)   { $splat.AsrMode = $asrMode }
     if ($ExportDir) { $splat.OutDir = $ExportDir }
+    if ($resolvedExceptionFile) { $splat.ExceptionFile = $resolvedExceptionFile }
     & (Join-Path $PSScriptRoot '..\Common\Export-HardeningGpo.ps1') @splat
     return
 }
@@ -164,6 +165,7 @@ if ($ExportIntune) {
     if ($Severity)  { $splat.Severity = $Severity }
     if ($asrMode)   { $splat.AsrMode = $asrMode }
     if ($ExportDir) { $splat.OutDir = $ExportDir }
+    if ($resolvedExceptionFile) { $splat.ExceptionFile = $resolvedExceptionFile }
     & (Join-Path $PSScriptRoot '..\Common\Export-HardeningIntune.ps1') @splat
     return
 }

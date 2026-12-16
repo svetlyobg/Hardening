@@ -186,18 +186,12 @@ function Invoke-PlanExecution {
     # 1b. Skip plan items that are now covered by an active exception
     $exList = @($Exceptions | Where-Object { $null -ne $_ })
     if ($exList.Count -gt 0 -and $items.Count -gt 0) {
-        $nonWaived = [System.Collections.Generic.List[object]]::new()
-        foreach ($it in $items) {
-            $activeEx = Resolve-RuleException -Rule $it -Exceptions $exList
-            if ($null -ne $activeEx) {
-                $exDetail = Format-RuleExceptionReason -Exception $activeEx -Language $Lang
-                $exReason = if ($Lang -eq 'bg') { "активно изключение ($exDetail)" } else { "exception active ($exDetail)" }
-                Write-Host ("[{0}] {1}: {2}" -f $skipLbl, $it.Id, $exReason) -ForegroundColor Yellow
-                continue
-            }
-            $nonWaived.Add($it)
+        $planSplit = Split-WaivedHardeningRow -Rows $items -Exceptions $exList
+        foreach ($w in @($planSplit.Waived)) {
+            $exReason = if ($Lang -eq 'bg') { "активно изключение ($($w.Reason) (изтича $($w.Expires)))" } else { "exception active ($($w.Reason) (expires $($w.Expires)))" }
+            Write-Host ("[{0}] {1}: {2}" -f $skipLbl, $w.Id, $exReason) -ForegroundColor DarkCyan
         }
-        $items = @($nonWaived)
+        $items = @($planSplit.Kept)
     }
 
     # 2. Skip old-plan modular ASR items if the plan also manages them via an applicable Defender baseline (Fix #1)
