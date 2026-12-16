@@ -11,6 +11,7 @@
 - [Profiles and Risk Levels](Profiles-and-Risk-Levels)
 - [Reporting and STIG Viewer](Reporting-and-STIG-Viewer)
 - [Remote, Intune and GPO](Remote-Intune-and-GPO)
+- [STIG Release Diff](Stig-Release-Diff)
 
 **Help**
 - [Troubleshooting and Rollback](Troubleshooting-and-Rollback)

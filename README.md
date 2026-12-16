@@ -71,6 +71,11 @@ PowerShell инструменти за одит и втвърдяване (harde
 - **Отчети** в HTML и JSON и STIG Viewer `.cklb` чеклисти, включително обобщен отчет за много машини.
 - **Изключения / waivers (`exceptions.csv`, `-ExceptionFile`):** запишете одобрени изключения с колони `Id,Reason,Expires` (`yyyy-MM-dd`, пример в `Microsoft/Common/Templates/exceptions.example.csv`). Активно изключение показва правилото като `ИЗКЛЮЧЕНИЕ` (`EXCEPTION`) и `Apply` / `-Review` не го променят; след изтичане проверката се възобновява автоматично. В `.cklb` правилото остава `Open` с причината и датата в коментарите. `-ExportGpo` и `-ExportIntune` не включват правила с активно изключение (GPO или Intune профил би ги наложил) и ги изброяват в `waived-rules.csv`; експортирайте отново след изтичането на изключението.
 - **Отдалечено изпълнение през WinRM** (архивите остават на всяка машина в `C:\ProgramData\Hardening\Backups`, `Rollback` машина по машина), експорт за **Intune** (OMA-URI + Proactive Remediations) и **GPO**.
+- **Сравняване на STIG версии (`Compare-StigRelease.ps1`):** само за четене — показва добавени, премахнати, с променена критичност или текст правила между две STIG версии (`.zip`/`.xml`), както и променени очаквани стойности в генерираните CSV файлове, с опция за Markdown отчет (`-MarkdownPath`):
+  ```powershell
+  .\Microsoft\Common\Compare-StigRelease.ps1 -Old .\files\U_MS_Windows_10_V2R2_STIG.zip -New .\files\U_MS_Windows_10_V3R6_STIG.zip -MarkdownPath .\stig-diff.md
+  .\Microsoft\Common\Compare-StigRelease.ps1 -OldSettings '.\Microsoft\Windows 11\stig-settings.csv' -NewSettings <temp>\stig-settings.csv
+  ```
 - **Двуезичен изход** (`-Language en|bg`) и правила, генерирани директно от официалния DISA STIG XML.
 
 ### Изисквания
@@ -96,6 +101,7 @@ PowerShell инструменти за одит и втвърдяване (harde
 | [Profiles and Risk Levels](https://github.com/svetlyobg/Hardening/wiki/Profiles-and-Risk-Levels) | профили, нива на риск, планове, защита срещу заключване |
 | [Reporting and STIG Viewer](https://github.com/svetlyobg/Hardening/wiki/Reporting-and-STIG-Viewer) | HTML / JSON отчети и `.cklb` чеклисти |
 | [Remote, Intune and GPO](https://github.com/svetlyobg/Hardening/wiki/Remote-Intune-and-GPO) | WinRM, Intune и GPO експорт |
+| [STIG Release Diff](https://github.com/svetlyobg/Hardening/wiki/Stig-Release-Diff) | сравняване на STIG версии и генерирани CSV файлове |
 | [Troubleshooting and Rollback](https://github.com/svetlyobg/Hardening/wiki/Troubleshooting-and-Rollback) | връщане на промени и чести грешки |
 | [Contributing and Adding Baselines](https://github.com/svetlyobg/Hardening/wiki/Contributing-and-Adding-Baselines) | нова версия на STIG, нов набор, тестове |
 
@@ -157,6 +163,11 @@ You do not need to know Group Policy or the Windows Registry — the tool detect
 - **Reports** in HTML and JSON and STIG Viewer `.cklb` checklists, including a multi-machine rollup.
 - **Exceptions / waivers (`exceptions.csv`, `-ExceptionFile`):** record approved rule exceptions with columns `Id,Reason,Expires` (`yyyy-MM-dd`, template in `Microsoft/Common/Templates/exceptions.example.csv`). While active, a non-compliant rule is reported as `EXCEPTION` (`ИЗКЛЮЧЕНИЕ`) and skipped by `Apply` and `-Review`; once expired, normal checking resumes automatically. In `.cklb`, waived rules remain `Open` with the reason and expiry date in comments. `-ExportGpo` and `-ExportIntune` leave actively waived rules out (a GPO or Intune profile would enforce them) and list them in `waived-rules.csv`; export again after a waiver expires.
 - **Remote execution over WinRM** (backups stay on each target in `C:\ProgramData\Hardening\Backups`, Rollback one target at a time), **Intune** export (OMA-URI + Proactive Remediations) and **GPO** export.
+- **Compare STIG releases (`Compare-StigRelease.ps1`):** read-only comparison of two DISA STIG releases (`.zip`/`.xml`) and/or generated settings CSVs — lists added, removed, severity-changed, and modified rules plus expected-value diffs, with optional Markdown export (`-MarkdownPath`):
+  ```powershell
+  .\Microsoft\Common\Compare-StigRelease.ps1 -Old .\files\U_MS_Windows_10_V2R2_STIG.zip -New .\files\U_MS_Windows_10_V3R6_STIG.zip -MarkdownPath .\stig-diff.md
+  .\Microsoft\Common\Compare-StigRelease.ps1 -OldSettings '.\Microsoft\Windows 11\stig-settings.csv' -NewSettings <temp>\stig-settings.csv
+  ```
 - **Bilingual output** (`-Language en|bg`) and rules generated directly from the official DISA STIG XML.
 
 ### Requirements
@@ -182,6 +193,7 @@ You do not need to know Group Policy or the Windows Registry — the tool detect
 | [Profiles and Risk Levels](https://github.com/svetlyobg/Hardening/wiki/Profiles-and-Risk-Levels) | profiles, risk levels, plans, lockout guards |
 | [Reporting and STIG Viewer](https://github.com/svetlyobg/Hardening/wiki/Reporting-and-STIG-Viewer) | HTML / JSON reports and `.cklb` checklists |
 | [Remote, Intune and GPO](https://github.com/svetlyobg/Hardening/wiki/Remote-Intune-and-GPO) | WinRM, Intune and GPO export |
+| [STIG Release Diff](https://github.com/svetlyobg/Hardening/wiki/Stig-Release-Diff) | comparing STIG releases and generated settings CSVs |
 | [Troubleshooting and Rollback](https://github.com/svetlyobg/Hardening/wiki/Troubleshooting-and-Rollback) | undoing changes and common errors |
 | [Contributing and Adding Baselines](https://github.com/svetlyobg/Hardening/wiki/Contributing-and-Adding-Baselines) | a newer STIG, a new baseline, tests |
 
