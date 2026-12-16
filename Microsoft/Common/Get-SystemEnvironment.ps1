@@ -752,3 +752,61 @@ function Test-HardeningCompatibility {
     foreach ($w in $warnings) { Write-Warning $w }
     [pscustomobject]@{ Environment = $envInfo; Supported = $supported; Warnings = $warnings }
 }
+
+function Resolve-TargetOsFolderName {
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('Windows10', 'Windows11', 'Server2016', 'Server2019', 'Server2022', 'Server2025')]
+        [string]$TargetOS
+    )
+    switch ($TargetOS) {
+        'Windows10'  { return 'Windows 10' }
+        'Windows11'  { return 'Windows 11' }
+        'Server2016' { return 'Windows Server 2016' }
+        'Server2019' { return 'Windows Server 2019' }
+        'Server2022' { return 'Windows Server 2022' }
+        'Server2025' { return 'Windows Server 2025' }
+    }
+}
+
+function Resolve-TargetOsFromEnvironment {
+    param(
+        [Parameter(Mandatory)]$Environment,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $isServer = [bool]$Environment.IsServer
+    $build = [int]$Environment.Build
+    if ($isServer) {
+        if ($build -ge 26100) {
+            return [pscustomobject]@{ TargetOS = 'Server2025'; OsFolderName = 'Windows Server 2025'; Supported = $true; Reason = '' }
+        }
+        if ($build -ge 20348) {
+            return [pscustomobject]@{ TargetOS = 'Server2022'; OsFolderName = 'Windows Server 2022'; Supported = $true; Reason = '' }
+        }
+        if ($build -ge 17763) {
+            return [pscustomobject]@{ TargetOS = 'Server2019'; OsFolderName = 'Windows Server 2019'; Supported = $true; Reason = '' }
+        }
+        if ($build -ge 14393) {
+            return [pscustomobject]@{ TargetOS = 'Server2016'; OsFolderName = 'Windows Server 2016'; Supported = $true; Reason = '' }
+        }
+        $reason = if ($Language -eq 'bg') {
+            "Неподдържана версия на Windows Server (build $build; изисква се 14393+)."
+        } else {
+            "Unsupported Windows Server version (build $build; requires 14393+)."
+        }
+        return [pscustomobject]@{ TargetOS = $null; OsFolderName = $null; Supported = $false; Reason = $reason }
+    }
+
+    if ($build -ge 22000) {
+        return [pscustomobject]@{ TargetOS = 'Windows11'; OsFolderName = 'Windows 11'; Supported = $true; Reason = '' }
+    }
+    if ($build -ge 10240) {
+        return [pscustomobject]@{ TargetOS = 'Windows10'; OsFolderName = 'Windows 10'; Supported = $true; Reason = '' }
+    }
+    $reason = if ($Language -eq 'bg') {
+        "Неподдържана клиентска версия на Windows (build $build; изисква се Windows 10/11 build 10240+)."
+    } else {
+        "Unsupported Windows client version (build $build; requires Windows 10/11 build 10240+)."
+    }
+    return [pscustomobject]@{ TargetOS = $null; OsFolderName = $null; Supported = $false; Reason = $reason }
+}
