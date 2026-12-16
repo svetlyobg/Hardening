@@ -12,8 +12,11 @@
     .\Run-Hardening.ps1 -ApplyPlan .\plan.json           # apply only planned rows (with stale-value & rule checks)
     .\Run-Hardening.ps1 -Mode Apply -Profile Basic -WhatIf
     .\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-YYYYMMDD-HHMMSS.json
+    .\Run-Hardening.ps1 -Mode Rollback -Latest           # restore newest valid backup (or with -Policy / -Modular)
     .\Run-Hardening.ps1 -Policy -Mode Rollback -BackupDir ..\Common\policy-backup-YYYYMMDD-HHMMSS
     .\Run-Hardening.ps1 -Modular -Mode Rollback -BackupDir ..\Common\modular-backup-YYYYMMDD-HHMMSS
+    .\Run-Hardening.ps1 -ListBackups                     # list available backups (add -Policy / -Modular to filter)
+    .\Run-Hardening.ps1 -RemoveBackupsOlderThan 30 -WhatIf
   Without -Policy / -Modular / -Review / -ApplyPlan only the registry engine runs.
 #>
 [CmdletBinding(SupportsShouldProcess)]
@@ -35,6 +38,10 @@ param(
     [string]$SavePlan,
     [string]$ApplyPlan,
     [string]$BackupDir,
+    [switch]$ListBackups,
+    [switch]$Latest,
+    [string[]]$BackupRoot,
+    [int]$RemoveBackupsOlderThan,
     [switch]$SkipRestorePoint,
     [ValidateSet('Combined', 'PerRule')][string]$ExportGpo,
     [switch]$ExportIntune,
@@ -45,39 +52,67 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '..\Common\Get-HardeningBackup.ps1')
+
 # Validate mutually exclusive modes and dependent parameters
-$exclusiveCount = @($Review.IsPresent, [bool]$ApplyPlan, ($Mode -eq 'Rollback'), [bool]$ExportGpo, $ExportIntune.IsPresent | Where-Object { $_ }).Count
-if ($exclusiveCount -gt 1) {
-    $errMsg = if ($Language -eq 'bg') {
-        '-Review, -ApplyPlan, -Mode Rollback, -ExportGpo и -ExportIntune са взаимно изключващи се — изберете само едно.'
-    } else {
-        '-Review, -ApplyPlan, -Mode Rollback, -ExportGpo, and -ExportIntune are mutually exclusive - choose only one.'
-    }
-    throw $errMsg
+$modeErr = Get-WrapperModeError `
+    -Mode $Mode `
+    -Review:$Review.IsPresent `
+    -ApplyPlan $ApplyPlan `
+    -ExportGpo $ExportGpo `
+    -ExportIntune:$ExportIntune.IsPresent `
+    -ListBackups:$ListBackups.IsPresent `
+    -HasRemoveBackupsOlderThan ($PSBoundParameters.ContainsKey('RemoveBackupsOlderThan')) `
+    -RemoveBackupsOlderThan $RemoveBackupsOlderThan `
+    -Latest:$Latest.IsPresent `
+    -BackupFile $BackupFile `
+    -BackupDir $BackupDir `
+    -SavePlan:([bool]$SavePlan) `
+    -NoPrompt:$NoPrompt.IsPresent `
+    -Policy:$Policy.IsPresent `
+    -Modular:$Modular.IsPresent `
+    -Language $Language
+if ($modeErr) { throw $modeErr }
+
+$commonDir = Join-Path $PSScriptRoot '..\Common'
+$effectiveBackupRoots = if ($PSBoundParameters.ContainsKey('BackupRoot') -and $BackupRoot -and $BackupRoot.Count -gt 0) {
+    @($BackupRoot)
+} else {
+    @(Get-HardeningBackupDefaultRoot -CommonDir $commonDir)
 }
-if (($SavePlan -or $NoPrompt) -and -not $Review) {
-    $errMsg = if ($Language -eq 'bg') {
-        '-SavePlan и -NoPrompt могат да се използват само заедно с -Review.'
-    } else {
-        '-SavePlan and -NoPrompt can only be used together with -Review.'
-    }
-    throw $errMsg
+
+if ($ListBackups) {
+    $listSplat = @{ Root = $effectiveBackupRoots; Language = $Language }
+    if ($Modular) { $listSplat.Engine = 'Modular' }
+    elseif ($Policy) { $listSplat.Engine = 'Policy' }
+    $backups = @(Get-HardeningBackup @listSplat)
+    Write-HardeningBackupTable -Backups $backups -Language $Language
+    return
 }
-if ($Mode -eq 'Apply' -and ($Review -or $ApplyPlan)) {
-    $errMsg = if ($Language -eq 'bg') {
-        '-Review / -ApplyPlan сами определят дали да приложат промените — не ги комбинирайте с -Mode Apply.'
+
+if ($PSBoundParameters.ContainsKey('RemoveBackupsOlderThan')) {
+    $scanSplat = @{ Root = $effectiveBackupRoots; Language = $Language }
+    if ($Modular) { $scanSplat.Engine = 'Modular' }
+    elseif ($Policy) { $scanSplat.Engine = 'Policy' }
+    $backups = @(Get-HardeningBackup @scanSplat)
+    $rmRes = Remove-HardeningBackup -Backups $backups -OlderThanDays $RemoveBackupsOlderThan -AllowedRoots $effectiveBackupRoots -Language $Language -WhatIf:$WhatIfPreference
+    $delCount = @($rmRes.Deleted).Count
+    $keptCount = @($rmRes.Kept).Count
+    $sumMsg = if ($Language -eq 'bg') {
+        "Почистване на архиви: изтрити $delCount, запазени $keptCount."
     } else {
-        '-Review / -ApplyPlan decide by themselves whether to apply; do not combine them with -Mode Apply.'
+        "Backup cleanup complete: deleted $delCount, kept $keptCount."
     }
-    throw $errMsg
-}
-if ($Policy -and $Modular -and -not $Review -and -not $ApplyPlan) {
-    $errMsg = if ($Language -eq 'bg') {
-        'Изберете -Policy или -Modular поотделно, или използвайте -Review за комбиниран преглед.'
-    } else {
-        'Choose -Policy or -Modular separately, or use -Review for a combined run.'
+    Write-Host $sumMsg -ForegroundColor Cyan
+    foreach ($d in @($rmRes.Deleted)) {
+        $lbl = if ($Language -eq 'bg') { 'ИЗТРИТ' } else { 'DELETED' }
+        Write-Host "  [$lbl] $($d.Engine) | $($d.Name) ($($d.Path))" -ForegroundColor Yellow
     }
-    throw $errMsg
+    foreach ($k in @($rmRes.Kept)) {
+        $lbl = if ($Language -eq 'bg') { 'ЗАПАЗЕН' } else { 'KEPT' }
+        Write-Host "  [$lbl] $($k.Backup.Engine) | $($k.Backup.Name) - $($k.Reason)" -ForegroundColor Gray
+    }
+    return
 }
 
 # Detect OS/edition/build/role and warn if this system does not match Windows Server 2025
@@ -168,6 +203,42 @@ if ($ExportIntune) {
     if ($resolvedExceptionFile) { $splat.ExceptionFile = $resolvedExceptionFile }
     & (Join-Path $PSScriptRoot '..\Common\Export-HardeningIntune.ps1') @splat
     return
+}
+
+if ($Mode -eq 'Rollback') {
+    $rbEngine = if ($Modular) { 'Modular' } elseif ($Policy) { 'Policy' } else { 'Registry' }
+    if ($Latest) {
+        $allBk = @(Get-HardeningBackup -Root $effectiveBackupRoots -Engine $rbEngine -Language $Language)
+        $chosen = Select-LatestHardeningBackup -Backups $allBk -Engine $rbEngine
+        if ($null -eq $chosen) {
+            $rootsTxt = ($effectiveBackupRoots -join ', ')
+            $errMsg = if ($Language -eq 'bg') {
+                "Не е намерен валиден архив за $rbEngine в: $rootsTxt"
+            } else {
+                "No valid $rbEngine backup found in: $rootsTxt"
+            }
+            throw $errMsg
+        }
+        $chosenMsg = if ($Language -eq 'bg') {
+            "Избран най-нов валиден архив ($rbEngine): $($chosen.Path)"
+        } else {
+            "Selected latest valid backup ($rbEngine): $($chosen.Path)"
+        }
+        Write-Host $chosenMsg -ForegroundColor Cyan
+        if ($rbEngine -eq 'Registry') { $BackupFile = $chosen.Path } else { $BackupDir = $chosen.Path }
+    }
+
+    $rbTargetPath = if ($rbEngine -eq 'Registry') { $BackupFile } else { $BackupDir }
+    if ([string]::IsNullOrWhiteSpace($rbTargetPath)) {
+        $flagName = if ($rbEngine -eq 'Registry') { '-BackupFile' } else { '-BackupDir' }
+        $errMsg = if ($Language -eq 'bg') {
+            "Rollback за $rbEngine изисква $flagName или -Latest."
+        } else {
+            "$rbEngine Rollback requires $flagName or -Latest."
+        }
+        throw $errMsg
+    }
+    $null = Confirm-HardeningRollbackBackup -Path $rbTargetPath -Engine $rbEngine -Language $Language
 }
 
 if ($Modular) {

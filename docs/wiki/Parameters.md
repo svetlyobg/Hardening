@@ -16,6 +16,9 @@ cd "Microsoft\Windows 11"
 .\Run-Hardening.ps1 -Policy -Mode Apply -PolicyType Audit              # apply (saves a backup first)
 .\Run-Hardening.ps1 -Review -Profile Recommended                       # all engines, Risk table, Y/N prompt
 .\Run-Hardening.ps1 -Mode Rollback -BackupFile ..\Common\backup-YYYYMMDD-HHMMSS.json
+.\Run-Hardening.ps1 -Mode Rollback -Latest                             # restore newest valid backup (or with -Policy / -Modular)
+.\Run-Hardening.ps1 -ListBackups                                       # list available backups (no elevation needed)
+.\Run-Hardening.ps1 -RemoveBackupsOlderThan 30 -WhatIf                 # preview retention cleanup
 ```
 
 If script execution is blocked by the ExecutionPolicy (this affects only the current PowerShell window):
@@ -52,6 +55,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1
 | `-SavePlan` | path to `.json` | — | With `-Review` only: save the reviewed changes to a plan file. |
 | `-ApplyPlan` | path to `.json` | — | Apply only the rows in the plan. Refuses a plan from another host / OS / schema and skips rows whose live value or rule changed. |
 | `-BackupDir` | folder path | — | Policy or modular backup folder used with `-Mode Rollback`. |
+| `-ListBackups` | switch | off | Read-only. Lists available backups across `Microsoft/Common` and `%ProgramData%\Hardening\Backups` (or `-BackupRoot`) with timestamp, engine, entry count, size, validity/problems, and location. Combine with `-Policy` or `-Modular` to filter. Does not require elevation. |
+| `-Latest` | switch | off | With `-Mode Rollback` only (cannot be combined with `-BackupFile` or `-BackupDir`). Selects the newest **valid** backup for the active engine (Registry, `-Policy`, or `-Modular`) and restores it. |
+| `-BackupRoot` | folder path(s) | `..\Common` + `%ProgramData%\Hardening\Backups` | Override the directories scanned by `-ListBackups`, `-Mode Rollback -Latest`, and `-RemoveBackupsOlderThan`. |
+| `-RemoveBackupsOlderThan` | integer (≥ 1) | — | Deletes backups older than N days (supports `-WhatIf` and `-Confirm`). Always keeps the newest backup per engine even when all backups are older than N days. |
 | `-SkipRestorePoint` | switch | off | Do not create a Windows System Restore point before `Apply` (client Windows only; Server has none). |
 | `-ExportGpo` | `Combined`, `PerRule` | — | Export GPO artifacts (`lgpo-registry.txt`, `GptTmpl.inf`, `audit.csv`) as one package or one folder per rule. |
 | `-ExportIntune` | switch | off | Export an Intune OMA-URI JSON profile plus `Detect-Hardening.ps1` / `Remediate-Hardening.ps1`. |
@@ -61,6 +68,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1
 | `-Language` | `en`, `bg` | `en` | Console output language. |
 | `-WhatIf` | switch | off | Show the planned changes without applying them. |
 
-**Cannot be combined:** `-Review`, `-ApplyPlan`, `-Mode Rollback`, `-ExportGpo` and `-ExportIntune` are mutually exclusive. `-SavePlan` and `-NoPrompt` need `-Review`. `-Review` and `-ApplyPlan` decide by themselves whether to apply, so do not add `-Mode Apply`. Use `-Policy` or `-Modular` one at a time, or `-Review` for a combined run.
+**Cannot be combined:** `-Review`, `-ApplyPlan`, `-Mode Rollback`, `-ExportGpo`, `-ExportIntune`, `-ListBackups`, and `-RemoveBackupsOlderThan` are mutually exclusive. `-Latest` requires `-Mode Rollback` and cannot be combined with `-BackupFile` or `-BackupDir`. `-SavePlan` and `-NoPrompt` need `-Review`. `-Review`, `-ApplyPlan`, `-ListBackups`, and `-RemoveBackupsOlderThan` cannot be combined with `-Mode Apply`. Use `-Policy` or `-Modular` one at a time, or `-Review` for a combined run.
 
 More per-OS detail (including `-Role DC`) is in the `README.md` of each OS folder.
