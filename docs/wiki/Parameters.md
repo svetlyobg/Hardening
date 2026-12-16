@@ -71,3 +71,27 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Run-Hardening.ps1
 **Cannot be combined:** `-Review`, `-ApplyPlan`, `-Mode Rollback`, `-ExportGpo`, `-ExportIntune`, `-ListBackups`, and `-RemoveBackupsOlderThan` are mutually exclusive. `-Latest` requires `-Mode Rollback` and cannot be combined with `-BackupFile` or `-BackupDir`. `-SavePlan` and `-NoPrompt` need `-Review`. `-Review`, `-ApplyPlan`, `-ListBackups`, and `-RemoveBackupsOlderThan` cannot be combined with `-Mode Apply`. Use `-Policy` or `-Modular` one at a time, or `-Review` for a combined run.
 
 More per-OS detail (including `-Role DC`) is in the `README.md` of each OS folder.
+
+## `Invoke-HardeningDriftCheck.ps1` parameters (Scheduled Drift Detection)
+
+See [Scheduled Drift Detection](Drift-Detection) for examples and Event IDs (`4100–4104`).
+
+| Parameter | Values | Default | Description |
+|---|---|---|---|
+| `-TargetOS` | `Windows10`, `Windows11`, `Server2016`, `Server2019`, `Server2022`, `Server2025` | auto-detect | Target OS rule set. |
+| `-Profile` | profile name | — | Passed through to `Run-Hardening.ps1`. |
+| `-ProfileFile` | path to `.psd1` | `Microsoft/Common/profiles.psd1` | Passed through to `Run-Hardening.ps1`. |
+| `-Baseline` | baseline names, `Auto`, `None` | — | Passed through to `Run-Hardening.ps1`. |
+| `-ExceptionFile` | path to `.csv` | OS folder `exceptions.csv` | Passed through to `Run-Hardening.ps1`. |
+| `-Engine` | `Registry`, `Policy`, `Modular` | all three | Engines to audit (`Policy` is skipped with a warning when not elevated). |
+| `-StateDir` | folder path | `%ProgramData%\Hardening\Drift` | Directory storing `drift-state.json` (protected with Administrators + SYSTEM ACL when elevated). |
+| `-EventSource` | string | `Hardening` | Windows Event Log source name. |
+| `-LogName` | string | `Application` | Windows Event Log name. |
+| `-MaxRuleEvents` | integer (≥ 1) | `50` | Cap on per-rule events (`4101`/`4102`); excess emits a single `4104` truncation warning. |
+| `-ReportAllDiff` | switch | off | Emit `4101` for every current `DIFF`/`FAILED` rule on every run, including the first run. |
+| `-NoEventLog` | switch | off | Console output only; does not create the Event Log source or write events. |
+| `-Language` | `en`, `bg` | `en` | Console output language (Event Log messages are always English `Key: value`). |
+| `-Register` | switch | off | Register scheduled task `\Hardening\DriftCheck` (as `SYSTEM`, Highest) and create the Event Log source (Administrator required; supports `-WhatIf`). |
+| `-Unregister` | switch | off | Remove scheduled task `\Hardening\DriftCheck` (keeps the Event Log source and state folder; Administrator required; supports `-WhatIf`). |
+| `-Time` | `HH:mm` (24h) | `03:00` | Daily trigger time for `-Register`. Cannot be combined with `-EveryHours`. |
+| `-EveryHours` | integer (≥ 1) | — | Repeating hourly trigger for `-Register`. Cannot be combined with `-Time`. |

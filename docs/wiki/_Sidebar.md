@@ -10,6 +10,7 @@
 - [Supported Systems and Baselines](Supported-Systems-and-Baselines)
 - [Profiles and Risk Levels](Profiles-and-Risk-Levels)
 - [Reporting and STIG Viewer](Reporting-and-STIG-Viewer)
+- [Scheduled Drift Detection](Drift-Detection)
 - [Remote, Intune and GPO](Remote-Intune-and-GPO)
 
 **Help**
