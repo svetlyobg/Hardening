@@ -398,8 +398,15 @@ Describe 'STIG release diff tool (Compare-StigRelease.ps1)' {
         It 'reports 15 added, 33 removed, 2 renumbered, and 4 severity changes' {
             $oldZip = Join-Path $script:repoRoot 'files\U_MS_Windows_10_V2R2_STIG.zip'
             $newZip = Join-Path $script:repoRoot 'files\U_MS_Windows_10_V3R6_STIG.zip'
-            if (-not (Test-Path -LiteralPath $oldZip) -or -not (Test-Path -LiteralPath $newZip)) {
-                Set-ItResult -Skipped -Because 'Windows 10 STIG zip files are not present.'
+            # files/*.zip are Git LFS: a checkout without LFS (CI) has small text pointers, not zips
+            $isRealZip = {
+                param($p)
+                if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $false }
+                $fs = [System.IO.File]::OpenRead($p)
+                try { return ($fs.ReadByte() -eq 0x50 -and $fs.ReadByte() -eq 0x4B) } finally { $fs.Dispose() }
+            }
+            if (-not (& $isRealZip $oldZip) -or -not (& $isRealZip $newZip)) {
+                Set-ItResult -Skipped -Because 'the Windows 10 STIG zips are missing or are Git LFS pointers (checkout without LFS).'
                 return
             }
             $oldDoc = Read-StigReleaseXccdf -Path $oldZip
