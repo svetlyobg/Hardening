@@ -37,6 +37,10 @@ param(
     [string]$ApplyPlan,
     [string]$BackupFile,
     [string]$BackupDir,
+    [switch]$ListBackups,
+    [switch]$Latest,
+    [string[]]$BackupRoot,
+    [int]$RemoveBackupsOlderThan,
     [switch]$SkipRestorePoint,
     [ValidateSet('Combined', 'PerRule')][string]$ExportGpo,
     [switch]$ExportIntune,
@@ -58,6 +62,7 @@ foreach ($pn in $MyInvocation.MyCommand.Parameters.Keys) {
 }
 . (Join-Path $PSScriptRoot 'Get-SystemEnvironment.ps1')
 . (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
+. (Join-Path $PSScriptRoot 'Get-HardeningBackup.ps1')
 . (Join-Path $PSScriptRoot 'Export-HardeningReport.ps1')
 foreach ($pn in $ownParams.Keys) {
     # Only what the dot-sourcing changed: re-assigning an unbound [ValidateSet] parameter its
@@ -137,14 +142,7 @@ function Resolve-RemoteTargetList {
     return @($targets)
 }
 
-# Backup artifacts the engines write next to their scripts (Common\). On a remote target that is a
-# temporary staging folder, so the remote block moves them to $env:ProgramData\Hardening\Backups.
-$script:HardeningBackupNamePattern = '^(backup-\d{8}-\d{6}\.json|policy-backup-\d{8}-\d{6}|modular-backup-\d{8}-\d{6})$'
-
-function Test-HardeningBackupArtifactName {
-    param([string]$Name)
-    return ("$Name" -match $script:HardeningBackupNamePattern)
-}
+# Backup artifact name pattern and Test-HardeningBackupArtifactName live in Get-HardeningBackup.ps1.
 
 function Test-RemoteStageExcludedPath {
     <#
@@ -168,22 +166,31 @@ function Get-RemoteModeError {
         [int]$TargetCount,
         [string]$BackupFile,
         [string]$BackupDir,
+        [bool]$Latest = $false,
         [bool]$Unsupported,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
     $bg = ($Language -eq 'bg')
     if ($Unsupported) {
-        if ($bg) { return 'Отдалеченото изпълнение (-ComputerName/-Session) поддържа -Mode Audit, Apply (с -WhatIf) и Rollback. Използвайте -Review, -ApplyPlan, -ExportGpo и -ExportIntune локално.' }
-        return 'Remote execution (-ComputerName/-Session) supports -Mode Audit, Apply (with -WhatIf) and Rollback. Run -Review, -ApplyPlan, -ExportGpo and -ExportIntune locally.'
+        if ($bg) { return 'Отдалеченото изпълнение (-ComputerName/-Session) поддържа -Mode Audit, Apply (с -WhatIf) и Rollback. Използвайте -Review, -ApplyPlan, -ExportGpo, -ExportIntune, -ListBackups и -RemoveBackupsOlderThan локално.' }
+        return 'Remote execution (-ComputerName/-Session) supports -Mode Audit, Apply (with -WhatIf) and Rollback. Run -Review, -ApplyPlan, -ExportGpo, -ExportIntune, -ListBackups, and -RemoveBackupsOlderThan locally.'
+    }
+    if ($Latest -and $Mode -ne 'Rollback') {
+        if ($bg) { return '-Latest може да се използва само заедно с -Mode Rollback.' }
+        return '-Latest can only be used together with -Mode Rollback.'
     }
     if ($Mode -eq 'Rollback') {
         if ($TargetCount -ne 1) {
             if ($bg) { return 'Отдалечен Rollback работи с точно една машина: архивът е различен на всяка машина.' }
             return 'Remote Rollback works on exactly one target: each machine has its own backup.'
         }
-        if ([string]::IsNullOrWhiteSpace($BackupFile) -and [string]::IsNullOrWhiteSpace($BackupDir)) {
-            if ($bg) { return 'Отдалечен Rollback изисква -BackupFile или -BackupDir с пътя на целевата машина (показан след Apply).' }
-            return 'Remote Rollback needs -BackupFile or -BackupDir with the path on the target (shown after Apply).'
+        if ($Latest -and (-not [string]::IsNullOrWhiteSpace($BackupFile) -or -not [string]::IsNullOrWhiteSpace($BackupDir))) {
+            if ($bg) { return '-Latest не може да се комбинира с -BackupFile или -BackupDir.' }
+            return '-Latest cannot be combined with -BackupFile or -BackupDir.'
+        }
+        if (-not $Latest -and [string]::IsNullOrWhiteSpace($BackupFile) -and [string]::IsNullOrWhiteSpace($BackupDir)) {
+            if ($bg) { return 'Отдалечен Rollback изисква -BackupFile, -BackupDir (пътя на целевата машина, показан след Apply) или -Latest.' }
+            return 'Remote Rollback needs -BackupFile or -BackupDir with the path on the target (shown after Apply), or -Latest.'
         }
     }
     return $null
@@ -244,6 +251,10 @@ if ($remoteTargets.Count -eq 0) {
     if ($ApplyPlan)             { $fwd.ApplyPlan = $ApplyPlan }
     if ($BackupFile)            { $fwd.BackupFile = $BackupFile }
     if ($BackupDir)             { $fwd.BackupDir = $BackupDir }
+    if ($ListBackups)           { $fwd.ListBackups = $true }
+    if ($Latest)                { $fwd.Latest = $true }
+    if ($PSBoundParameters.ContainsKey('BackupRoot')) { $fwd.BackupRoot = $BackupRoot }
+    if ($PSBoundParameters.ContainsKey('RemoveBackupsOlderThan')) { $fwd.RemoveBackupsOlderThan = $RemoveBackupsOlderThan }
     if ($SkipRestorePoint)      { $fwd.SkipRestorePoint = $true }
     if ($ExportGpo)             { $fwd.ExportGpo = $ExportGpo }
     if ($ExportIntune)          { $fwd.ExportIntune = $true }
@@ -257,7 +268,8 @@ if ($remoteTargets.Count -eq 0) {
 
 # ---------- REMOTE WINRM EXECUTION ----------
 $remoteErr = Get-RemoteModeError -Mode $Mode -TargetCount $remoteTargets.Count -BackupFile $BackupFile -BackupDir $BackupDir `
-    -Unsupported ([bool]($Review -or $ApplyPlan -or $ExportGpo -or $ExportIntune)) -Language $Language
+    -Latest ([bool]$Latest) `
+    -Unsupported ([bool]($Review -or $ApplyPlan -or $ExportGpo -or $ExportIntune -or $ListBackups -or $PSBoundParameters.ContainsKey('RemoveBackupsOlderThan'))) -Language $Language
 if ($remoteErr) { throw $remoteErr }
 
 $resolvedRemoteExceptionFile = if (-not [string]::IsNullOrWhiteSpace($ExceptionFile)) {
@@ -362,6 +374,10 @@ try {
                 if ($RunArgs.WhatIf)     { $splat.WhatIf = $true }
                 if ($RunArgs.BackupFile) { $splat.BackupFile = $RunArgs.BackupFile }
                 if ($RunArgs.BackupDir)  { $splat.BackupDir = $RunArgs.BackupDir }
+                if ($RunArgs.Latest)     {
+                    $splat.Latest = $true
+                    $splat.BackupRoot = @((Join-Path $env:ProgramData 'Hardening\Backups'))
+                }
                 if ($RunArgs.RemoteExceptionRelPath) { $splat.ExceptionFile = (Join-Path $tmpRoot $RunArgs.RemoteExceptionRelPath) }
 
                 & $invPath @splat 6>$null
@@ -431,6 +447,7 @@ try {
             Language   = $Language
             BackupFile = $BackupFile
             BackupDir  = $BackupDir
+            Latest     = [bool]$Latest
             RemoteExceptionRelPath = $remoteExceptionRelPath
             BackupPattern = $script:HardeningBackupNamePattern
         }
