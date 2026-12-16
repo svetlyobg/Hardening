@@ -95,3 +95,20 @@ See [Scheduled Drift Detection](Drift-Detection) for examples and Event IDs (`41
 | `-Unregister` | switch | off | Remove scheduled task `\Hardening\DriftCheck` (keeps the Event Log source and state folder; Administrator required; supports `-WhatIf`). |
 | `-Time` | `HH:mm` (24h) | `03:00` | Daily trigger time for `-Register`. Cannot be combined with `-EveryHours`. |
 | `-EveryHours` | integer (≥ 1) | — | Repeating hourly trigger for `-Register`. Cannot be combined with `-Time`. |
+
+## `Compare-StigRelease.ps1` parameters
+
+Standalone read-only STIG version diff tool (`Microsoft\Common\Compare-StigRelease.ps1`). See [STIG Release Diff](Stig-Release-Diff) for the full release-update workflow.
+
+| Parameter | Values | Default | Description |
+|---|---|---|---|
+| `-Old` | path to `.zip`, `.xml`, or `.csv` | — | Old STIG release archive/XCCDF, or old generated settings CSV (treated like `-OldSettings`). |
+| `-New` | path to `.zip`, `.xml`, or `.csv` | — | New STIG release archive/XCCDF, or new generated settings CSV (treated like `-NewSettings`). |
+| `-Benchmark` | substring | — | Selects one `*-xccdf.xml` entry when a zip contains multiple benchmarks (for example `Server` or `Site` for IIS). |
+| `-OldSettings` | path to `.csv` | — | Old generated `stig-settings.csv` or `policy-settings.csv`. |
+| `-NewSettings` | path to `.csv` | — | New generated `stig-settings.csv` or `policy-settings.csv` to compare against `-OldSettings`. |
+| `-MarkdownPath` | file path | — | Write an English Markdown summary (UTF-8 without BOM, atomic write, supports `-WhatIf`). Target folder must already exist. |
+| `-IncludeRevisionOnly` | switch | off | Also list rules whose only change is the `RuleId` revision (counted in the summary by default). |
+| `-Language` | `en`, `bg` | `en` | Console output language (Markdown output is always English). |
+| `-PassThru` | switch | off | Return the structured diff object (`Old`, `New`, `Rules`, `Settings`). |
+| `-WhatIf` | switch | off | Preview writing `-MarkdownPath` without creating or modifying files. |

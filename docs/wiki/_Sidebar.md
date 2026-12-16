@@ -12,6 +12,7 @@
 - [Reporting and STIG Viewer](Reporting-and-STIG-Viewer)
 - [Scheduled Drift Detection](Drift-Detection)
 - [Remote, Intune and GPO](Remote-Intune-and-GPO)
+- [STIG Release Diff](Stig-Release-Diff)
 
 **Help**
 - [Troubleshooting and Rollback](Troubleshooting-and-Rollback)
