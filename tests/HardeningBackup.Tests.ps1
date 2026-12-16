@@ -363,4 +363,66 @@ Describe 'Backup management (Get-HardeningBackup.ps1)' {
             Get-RemoteModeError -Mode Audit -TargetCount 1 -Unsupported $true -Language bg | Should -Match '-ListBackups'
         }
     }
+
+    Context 'Relative paths resolve against the PowerShell location, not the process directory' {
+        BeforeEach {
+            # cd into the test folder but point the process working directory elsewhere: the two differ
+            # in an interactive session after Set-Location, which [IO.Path]::GetFullPath alone gets wrong
+            $script:relBase = Join-Path $TestDrive ("rel-{0}" -f [guid]::NewGuid().ToString('N'))
+            $script:relRoot = Join-Path $script:relBase 'bk'
+            $script:otherDir = Join-Path $script:relBase 'elsewhere'
+            New-Item -ItemType Directory -Path $script:relRoot, $script:otherDir -Force | Out-Null
+            $script:savedProcessDir = [Environment]::CurrentDirectory
+            Push-Location -LiteralPath $script:relBase
+            [Environment]::CurrentDirectory = $script:otherDir
+        }
+        AfterEach {
+            [Environment]::CurrentDirectory = $script:savedProcessDir
+            Pop-Location
+        }
+
+        It 'Resolve-HardeningBackupFullPath uses the current location' {
+            Resolve-HardeningBackupFullPath -Path '.\bk' | Should -Be $script:relRoot
+            Resolve-HardeningBackupFullPath -Path 'bk\..\bk\backup-20261201-100000.json' | Should -Be (Join-Path $script:relRoot 'backup-20261201-100000.json')
+            Resolve-HardeningBackupFullPath -Path $script:relRoot | Should -Be $script:relRoot
+        }
+
+        It 'Get-HardeningBackup finds backups under a relative -Root' {
+            $null = New-FakeRegistryBackup -Root $script:relRoot -Name 'backup-20261201-100000.json'
+            $found = @(Get-HardeningBackup -Root @('.\bk') -WarningAction SilentlyContinue)
+            $found.Count | Should -Be 1
+            $found[0].Root | Should -Be $script:relRoot
+            $found[0].IsValid | Should -BeTrue
+        }
+
+        It 'Remove-HardeningBackup deletes inside a relative root and nowhere else' {
+            $old = New-FakeRegistryBackup -Root $script:relRoot -Name 'backup-20260901-100000.json'
+            $new = New-FakeRegistryBackup -Root $script:relRoot -Name 'backup-20261211-100000.json'
+            # a same-named backup in the process directory must never be touched
+            $decoyDir = Join-Path $script:otherDir 'bk'
+            New-Item -ItemType Directory -Path $decoyDir -Force | Out-Null
+            $decoy = New-FakeRegistryBackup -Root $decoyDir -Name 'backup-20260901-100000.json'
+
+            $all = @(Get-HardeningBackup -Root @('.\bk'))
+            $res = Remove-HardeningBackup -Backups $all -OlderThanDays 30 -AllowedRoots @('.\bk') -Now ([datetime]::new(2026, 12, 16)) -Confirm:$false
+            @($res.Deleted).Count | Should -Be 1
+            Test-Path -LiteralPath $old | Should -BeFalse
+            Test-Path -LiteralPath $new | Should -BeTrue
+            Test-Path -LiteralPath $decoy | Should -BeTrue
+        }
+
+        It 'accepts a valid modular backup given as a relative -BackupDir (snapshot check)' {
+            $mod = New-FakeModularBackup -Root $script:relRoot -Name 'modular-backup-20261210-120003'
+            $iisDir = Join-Path $mod 'iis-config'
+            New-Item -ItemType Directory -Path $iisDir -Force | Out-Null
+            $idxJson = [ordered]@{
+                Files = @([ordered]@{ Path = 'C:\Windows\System32\inetsrv\config\applicationHost.config'; Existed = $true; Copy = '01-applicationHost.config' })
+            } | ConvertTo-Json -Depth 4
+            [IO.File]::WriteAllText((Join-Path $iisDir 'index.json'), $idxJson, [Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText((Join-Path $iisDir '01-applicationHost.config'), '<configuration/>', [Text.UTF8Encoding]::new($false))
+
+            $check = Confirm-HardeningRollbackBackup -Path '.\bk\modular-backup-20261210-120003' -Engine Modular
+            $check.IsValid | Should -BeTrue
+        }
+    }
 }

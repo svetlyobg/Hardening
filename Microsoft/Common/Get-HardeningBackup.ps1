@@ -12,6 +12,16 @@ $script:HardeningBackupNamePattern = '^(backup-\d{8}-\d{6}\.json|policy-backup-\
 $script:ValidRegistryBackupTypes = @('DWord', 'QWord', 'String', 'ExpandString', 'MultiString', 'Binary', 'None')
 $script:ValidRegistryBackupScopes = @('Machine', 'User', 'UserProfile', 'CurrentUser', 'DefaultUser')
 
+function Resolve-HardeningBackupFullPath {
+    <#
+      Full path for a backup root or artifact. Relative paths resolve against the current PowerShell
+      location (Set-Location / cd), not the process working directory that [IO.Path]::GetFullPath uses.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $psPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    return [IO.Path]::GetFullPath($psPath)
+}
+
 function Test-HardeningBackupArtifactName {
     param([string]$Name)
     return ("$Name" -match $script:HardeningBackupNamePattern)
@@ -472,7 +482,7 @@ function Test-HardeningBackupIntegrity {
                 @(Get-KnownModularProviderName)
             }
 
-            $fullBackupDir = [IO.Path]::GetFullPath($path).TrimEnd('\')
+            $fullBackupDir = (Resolve-HardeningBackupFullPath -Path $path).TrimEnd('\')
             $idx = 0
             foreach ($e in $entries) {
                 $idx++
@@ -495,7 +505,7 @@ function Test-HardeningBackupIntegrity {
                 foreach ($snapProp in @('SnapshotFile', 'BackupFile', 'ConfigSnapshot')) {
                     if ($propNames -contains $snapProp -and -not [string]::IsNullOrWhiteSpace("$($e.$snapProp)")) {
                         $snapRef = "$($e.$snapProp)"
-                        $snapFull = [IO.Path]::GetFullPath((Join-Path $path $snapRef))
+                        $snapFull = (Resolve-HardeningBackupFullPath -Path (Join-Path $path $snapRef))
                         $insideDir = $snapFull.StartsWith("$fullBackupDir\", [System.StringComparison]::OrdinalIgnoreCase)
                         if (-not $insideDir -or -not (Test-Path -LiteralPath $snapFull -PathType Leaf)) {
                             $problems.Add($(if ($bg) {
@@ -521,7 +531,7 @@ function Test-HardeningBackupIntegrity {
                 } else {
                     try {
                         $iisIdx = Get-Content -LiteralPath $iisIndexPath -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-                        $fullIisDir = [IO.Path]::GetFullPath($iisDir).TrimEnd('\')
+                        $fullIisDir = (Resolve-HardeningBackupFullPath -Path $iisDir).TrimEnd('\')
                         foreach ($f in @($iisIdx.Files)) {
                             if ($null -eq $f -or -not [bool]$f.Existed) { continue }
                             $copyName = "$($f.Copy)"
@@ -533,7 +543,7 @@ function Test-HardeningBackupIntegrity {
                                 }))
                                 continue
                             }
-                            $copyFull = [IO.Path]::GetFullPath((Join-Path $iisDir $copyName))
+                            $copyFull = (Resolve-HardeningBackupFullPath -Path (Join-Path $iisDir $copyName))
                             $insideIis = $copyFull.StartsWith("$fullIisDir\", [System.StringComparison]::OrdinalIgnoreCase)
                             if (-not $insideIis -or -not (Test-Path -LiteralPath $copyFull -PathType Leaf)) {
                                 $problems.Add($(if ($bg) {
@@ -587,7 +597,7 @@ function Get-HardeningBackup {
 
     foreach ($r in @($Root)) {
         if ([string]::IsNullOrWhiteSpace($r)) { continue }
-        $normRoot = try { [IO.Path]::GetFullPath($r).TrimEnd('\') } catch { $r.TrimEnd('\') }
+        $normRoot = try { (Resolve-HardeningBackupFullPath -Path $r).TrimEnd('\') } catch { $r.TrimEnd('\') }
         if (-not $seenRoots.Add($normRoot)) { continue }
 
         if (-not (Test-Path -LiteralPath $normRoot -PathType Container)) {
@@ -692,7 +702,7 @@ function Remove-HardeningBackup {
     $normAllowed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($ar in @($AllowedRoots)) {
         if (-not [string]::IsNullOrWhiteSpace($ar)) {
-            $normAllowed.Add(([IO.Path]::GetFullPath($ar).TrimEnd('\'))) | Out-Null
+            $normAllowed.Add(((Resolve-HardeningBackupFullPath -Path $ar).TrimEnd('\'))) | Out-Null
         }
     }
 
@@ -705,7 +715,7 @@ function Remove-HardeningBackup {
         $newestValid = @($engItems | Where-Object { $null -ne $_.IsValid -and [bool]$_.IsValid })
         $keepOne = if ($newestValid.Count -gt 0) { $newestValid[0] } else { $engItems[0] }
         if ($keepOne.PSObject.Properties.Name -contains 'Path' -and -not [string]::IsNullOrWhiteSpace("$($keepOne.Path)")) {
-            $protectedPaths.Add(([IO.Path]::GetFullPath("$($keepOne.Path)").TrimEnd('\'))) | Out-Null
+            $protectedPaths.Add(((Resolve-HardeningBackupFullPath -Path "$($keepOne.Path)").TrimEnd('\'))) | Out-Null
         }
     }
 
@@ -720,7 +730,7 @@ function Remove-HardeningBackup {
             throw $errMsg
         }
 
-        $fullPath = [IO.Path]::GetFullPath($rawPath).TrimEnd('\')
+        $fullPath = (Resolve-HardeningBackupFullPath -Path $rawPath).TrimEnd('\')
         $leaf = Split-Path -Leaf $fullPath
         $parent = (Split-Path -Parent $fullPath).TrimEnd('\')
 
@@ -737,7 +747,7 @@ function Remove-HardeningBackup {
         if ($normAllowed.Count -gt 0) {
             $rootOk = $normAllowed.Contains($parent)
         } elseif (-not [string]::IsNullOrWhiteSpace($rawRoot)) {
-            $normRoot = [IO.Path]::GetFullPath($rawRoot).TrimEnd('\')
+            $normRoot = (Resolve-HardeningBackupFullPath -Path $rawRoot).TrimEnd('\')
             $rootOk = ($parent -ieq $normRoot)
         }
 
