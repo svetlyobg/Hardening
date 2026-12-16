@@ -931,3 +931,234 @@ function Invoke-HardeningRestorePoint {
         return $false
     }
 }
+
+# ---------- rule waivers / exceptions helpers (pure, unit-testable) ----------
+function Resolve-HardeningExceptionFile {
+    param(
+        [string]$ExceptionFile,
+        [string]$DefaultDir,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ExceptionFile)) {
+        if (-not (Test-Path -LiteralPath $ExceptionFile)) {
+            $errMsg = if ($Language -eq 'bg') {
+                "Файлът с изключения не е намерен: $ExceptionFile"
+            } else {
+                "Exception file not found: $ExceptionFile"
+            }
+            throw $errMsg
+        }
+        return (Resolve-Path -LiteralPath $ExceptionFile).Path
+    }
+    if (-not [string]::IsNullOrWhiteSpace($DefaultDir)) {
+        $defPath = Join-Path $DefaultDir 'exceptions.csv'
+        if (Test-Path -LiteralPath $defPath) {
+            return (Resolve-Path -LiteralPath $defPath).Path
+        }
+    }
+    return $null
+}
+
+function Import-HardeningException {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if (-not (Test-Path -LiteralPath $Path)) {
+        $errMsg = if ($Language -eq 'bg') {
+            "Файлът с изключения не е намерен: $Path"
+        } else {
+            "Exception file not found: $Path"
+        }
+        throw $errMsg
+    }
+
+    $rawLines = @(Get-Content -LiteralPath $Path -Encoding UTF8 -ErrorAction Stop)
+    $lines = @($rawLines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and -not $_.TrimStart().StartsWith('#') })
+    if ($lines.Count -eq 0) {
+        return @()
+    }
+
+    # Validate required columns on the header line even when there are no data rows
+    $headerCols = @($lines[0] -split ',' | ForEach-Object { $_.Trim().Trim('"').Trim([char]0xFEFF) })
+    foreach ($reqCol in @('Id', 'Reason', 'Expires')) {
+        if (@($headerCols | Where-Object { $_ -ieq $reqCol }).Count -eq 0) {
+            $errMsg = if ($Language -eq 'bg') {
+                "Невалиден файл с изключения '$Path': липсва задължителната колона '$reqCol'."
+            } else {
+                "Invalid exception file '$Path': missing required column '$reqCol'."
+            }
+            throw $errMsg
+        }
+    }
+
+    if ($lines.Count -eq 1) {
+        return @()
+    }
+
+    $csvRows = @($lines | ConvertFrom-Csv)
+    $result = [System.Collections.Generic.List[object]]::new()
+    $seenIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $rowNum = 1
+
+    foreach ($row in $csvRows) {
+        $rowNum++
+        $id = if ($null -ne $row.Id) { "$($row.Id)".Trim() } else { '' }
+        $reason = if ($null -ne $row.Reason) { "$($row.Reason)".Trim() } else { '' }
+        $expStr = if ($null -ne $row.Expires) { "$($row.Expires)".Trim() } else { '' }
+
+        if ([string]::IsNullOrWhiteSpace($id)) {
+            $warnMsg = if ($Language -eq 'bg') {
+                "Файл с изключения '$Path' (ред $rowNum): празен Id — редът е пропуснат."
+            } else {
+                "Exception file '$Path' (row $rowNum): empty Id - row skipped."
+            }
+            Write-Warning $warnMsg
+            continue
+        }
+        if ([string]::IsNullOrWhiteSpace($reason)) {
+            $warnMsg = if ($Language -eq 'bg') {
+                "Файл с изключения '$Path' (ред $rowNum, Id '$id'): празна причина (Reason) — редът е пропуснат."
+            } else {
+                "Exception file '$Path' (row $rowNum, Id '$id'): empty Reason - row skipped."
+            }
+            Write-Warning $warnMsg
+            continue
+        }
+
+        $parsedDate = $null
+        try {
+            if ([string]::IsNullOrWhiteSpace($expStr)) { throw 'empty' }
+            $parsedDate = [datetime]::ParseExact($expStr, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+        } catch {
+            $warnMsg = if ($Language -eq 'bg') {
+                "Файл с изключения '$Path' (ред $rowNum, Id '$id'): невалидна дата Expires '$expStr' (очаква се yyyy-MM-dd) — редът е пропуснат."
+            } else {
+                "Exception file '$Path' (row $rowNum, Id '$id'): invalid Expires date '$expStr' (expected yyyy-MM-dd) - row skipped."
+            }
+            Write-Warning $warnMsg
+            continue
+        }
+
+        if (-not $seenIds.Add($id)) {
+            $warnMsg = if ($Language -eq 'bg') {
+                "Файл с изключения '$Path' (ред $rowNum): дублиран Id '$id' — запазва се първият запис."
+            } else {
+                "Exception file '$Path' (row $rowNum): duplicate Id '$id' - keeping first entry."
+            }
+            Write-Warning $warnMsg
+            continue
+        }
+
+        $result.Add([pscustomobject]@{
+            Id      = $id
+            Reason  = $reason
+            Expires = $parsedDate.Date
+        })
+    }
+
+    return @($result)
+}
+
+function Resolve-RuleException {
+    param(
+        [Parameter(Mandatory)]$Rule,
+        [object[]]$Exceptions,
+        [datetime]$Now = (Get-Date)
+    )
+    $list = @($Exceptions | Where-Object { $null -ne $_ })
+    if ($list.Count -eq 0 -or $null -eq $Rule) { return $null }
+
+    if ($Rule -is [System.Collections.IDictionary]) {
+        $Rule = [pscustomobject]$Rule
+    }
+    $ruleId = if ($Rule.PSObject.Properties.Name -contains 'Id' -and $null -ne $Rule.Id) { "$($Rule.Id)".Trim() } else { '' }
+    $ruleStigId = if ($Rule.PSObject.Properties.Name -contains 'StigId' -and $null -ne $Rule.StigId) { "$($Rule.StigId)".Trim() } else { '' }
+
+    if ([string]::IsNullOrWhiteSpace($ruleId) -and [string]::IsNullOrWhiteSpace($ruleStigId)) {
+        return $null
+    }
+
+    $today = $Now.Date
+    if (-not [string]::IsNullOrWhiteSpace($ruleId)) {
+        foreach ($ex in $list) {
+            if ("$($ex.Id)".Trim() -ieq $ruleId -and $today -le $ex.Expires.Date) {
+                return $ex
+            }
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ruleStigId)) {
+        foreach ($ex in $list) {
+            if ("$($ex.Id)".Trim() -ieq $ruleStigId -and $today -le $ex.Expires.Date) {
+                return $ex
+            }
+        }
+    }
+    return $null
+}
+
+function Get-ExpiredRuleException {
+    param(
+        [object[]]$Exceptions,
+        [datetime]$Now = (Get-Date)
+    )
+    $today = $Now.Date
+    return @($Exceptions | Where-Object { $null -ne $_ -and $today -gt $_.Expires.Date })
+}
+
+function Format-RuleExceptionReason {
+    param(
+        [Parameter(Mandatory)]$Exception,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $expDate = $Exception.Expires.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+    if ($Language -eq 'bg') {
+        return "{0} (изтича {1})" -f $Exception.Reason, $expDate
+    }
+    return "{0} (expires {1})" -f $Exception.Reason, $expDate
+}
+
+function Write-ExpiredRuleExceptionWarning {
+    param(
+        [object[]]$Exceptions,
+        [datetime]$Now = (Get-Date),
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    foreach ($ex in @(Get-ExpiredRuleException -Exceptions $Exceptions -Now $Now)) {
+        $expDate = $ex.Expires.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+        $warnMsg = if ($Language -eq 'bg') {
+            "Изключението за $($ex.Id) е изтекло на $expDate; правилото отново се проверява нормално."
+        } else {
+            "Exception for $($ex.Id) expired on $expDate; the rule is checked normally again."
+        }
+        Write-Warning $warnMsg
+    }
+}
+
+function Resolve-RuleExceptionState {
+    param(
+        [Parameter(Mandatory)][string]$State,
+        $Exception,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    if ($null -eq $Exception) {
+        return [pscustomobject]@{
+            State     = $State
+            SkipApply = $false
+            Reason    = ''
+        }
+    }
+    if ($State -eq 'DIFF') {
+        return [pscustomobject]@{
+            State     = 'EXCEPTION'
+            SkipApply = $true
+            Reason    = (Format-RuleExceptionReason -Exception $Exception -Language $Language)
+        }
+    }
+    return [pscustomobject]@{
+        State     = $State
+        SkipApply = $true
+        Reason    = ''
+    }
+}

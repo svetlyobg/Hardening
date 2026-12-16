@@ -31,6 +31,8 @@ param(
     [ValidateSet('CAT1', 'CAT2', 'CAT3')][string[]]$Severity,
     [string[]]$IncludeId,
     [object[]]$PlanItems,
+    [string]$ExceptionFile,
+    [object[]]$Exceptions,
     [string]$BackupDir,
     [switch]$SkipRestorePoint,
     [switch]$Quiet,
@@ -286,6 +288,14 @@ if ($PlanItems -and $PlanItems.Count -gt 0) {
 }
 $rows = Select-PolicyRow -Rows @(Import-Csv $PolicyFile) -Types $Type -TargetRole $Role -Severities $Severity -FilterIds $IncludeId
 
+$loadedExceptions = @()
+if ($Exceptions -and $Exceptions.Count -gt 0) {
+    $loadedExceptions = @($Exceptions)
+} elseif (-not [string]::IsNullOrWhiteSpace($ExceptionFile)) {
+    $loadedExceptions = @(Import-HardeningException -Path $ExceptionFile -Language $Language)
+    Write-ExpiredRuleExceptionWarning -Exceptions $loadedExceptions -Language $Language
+}
+
 $os = Get-CimInstance Win32_OperatingSystem
 if (-not $Quiet) {
     Write-Host ($msg.Header -f $os.Caption, $os.BuildNumber, $Mode, ($Type -join ','), $Role) -ForegroundColor Cyan
@@ -306,6 +316,14 @@ foreach ($r in $rows) {
     $reason = ''
     $planBlocked = $false
 
+    $activeEx = Resolve-RuleException -Rule $r -Exceptions $loadedExceptions
+    $exOutcome = Resolve-RuleExceptionState -State $state -Exception $activeEx -Language $Language
+    $waivedSkip = [bool]$exOutcome.SkipApply
+    if ($waivedSkip) {
+        $state = $exOutcome.State
+        if ($exOutcome.Reason) { $reason = $exOutcome.Reason }
+    }
+
     if ($Mode -eq 'Apply' -and $planById.ContainsKey("$($r.Id)")) {
         $seenPlanIds["$($r.Id)"] = $true
         $pi = $planById["$($r.Id)"]
@@ -322,14 +340,14 @@ foreach ($r in $rows) {
         }
     }
 
-    if (-not $res.Ok -and -not $planBlocked) {
+    if (-not $res.Ok -and -not $planBlocked -and -not $waivedSkip) {
         switch ($r.Type) {
             'Audit'   { $auditNeed["$($r.Key)"] = (@($auditNeed["$($r.Key)"], $r.Value) -join ' ') }
             'Account' { $accountSet[$r.Key] = $r.Value }
             'Right'   { $rightSet[$r.Key] = $r.Value }
         }
     }
-    $report += [pscustomobject]@{ Type = $r.Type; Id = $r.Id; Sev = $r.Severity; State = $state; Setting = $r.Key; Current = $res.Current; Wanted = $res.Wanted }
+    $report += [pscustomobject]@{ Type = $r.Type; Id = $r.Id; Sev = $r.Severity; State = $state; Setting = $r.Key; Current = $res.Current; Wanted = $res.Wanted; Reason = $reason }
     $structured += [pscustomobject]@{
         Engine           = 'Policy'
         Type             = $r.Type
@@ -351,7 +369,7 @@ if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
     foreach ($pi in $PlanItems) {
         if (-not $seenPlanIds.ContainsKey("$($pi.Id)")) {
             Write-Warning ("{0}: {1}" -f $pi.Id, $msg.RuleChanged)
-            $report += [pscustomobject]@{ Type = $pi.Type; Id = $pi.Id; Sev = $pi.Severity; State = 'SKIPPED'; Setting = $pi.Setting; Current = ''; Wanted = $pi.Wanted }
+            $report += [pscustomobject]@{ Type = $pi.Type; Id = $pi.Id; Sev = $pi.Severity; State = 'SKIPPED'; Setting = $pi.Setting; Current = ''; Wanted = $pi.Wanted; Reason = $msg.RuleChanged }
             $structured += [pscustomobject]@{
                 Engine           = 'Policy'
                 Type             = $pi.Type
@@ -450,17 +468,19 @@ function Get-StateColor([string]$State) {
     switch ($State) {
         { $_ -in 'OK', 'ОК', 'APPLIED', 'ПРИЛОЖЕНО' }         { 'Green' }
         { $_ -in 'DIFF', 'РАЗЛИКА', 'SKIPPED', 'ПРОПУСНАТО' } { 'Yellow' }
+        { $_ -in 'EXCEPTION', 'ИЗКЛЮЧЕНИЕ' }                  { 'DarkCyan' }
         { $_ -in 'FAILED', 'НЕУСПЕШНО' }                      { 'Red' }
         default                                               { 'White' }
     }
 }
 
 if (-not $Quiet) {
+    $hasReason = @($report | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Reason) }).Count -gt 0
     $tableLines = ($report | ForEach-Object {
         if ($Language -eq 'bg') {
             $tp = switch ($_.Type)  { 'Audit' { 'Одит' } 'Account' { 'Акаунт' } 'Right' { 'Права' } default { $_.Type } }
-            $st = switch ($_.State) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } 'SKIPPED' { 'ПРОПУСНАТО' } default { $_.State } }
-            [pscustomobject]@{
+            $st = switch ($_.State) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'EXCEPTION' { 'ИЗКЛЮЧЕНИЕ' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } 'SKIPPED' { 'ПРОПУСНАТО' } default { $_.State } }
+            $rowObj = [ordered]@{
                 'Тип'       = $tp
                 'ID'        = $_.Id
                 'Крит.'     = $_.Sev
@@ -469,8 +489,14 @@ if (-not $Quiet) {
                 'Текущо'    = Format-LocalizedValue "$($_.Current)" $Language
                 'Изисквано' = Format-LocalizedValue "$($_.Wanted)" $Language
             }
+            if ($hasReason) { $rowObj['Причина'] = $_.Reason }
+            [pscustomobject]$rowObj
         } else {
-            $_
+            if ($hasReason) {
+                $_
+            } else {
+                [pscustomobject]@{ Type = $_.Type; Id = $_.Id; Sev = $_.Sev; State = $_.State; Setting = $_.Setting; Current = $_.Current; Wanted = $_.Wanted }
+            }
         }
     } | Format-Table -AutoSize | Out-String) -split "`r?`n"
 
@@ -485,7 +511,7 @@ if (-not $Quiet) {
         if ($stateCol -ge 0 -and $line.Length -ge ($stateCol + $stateLen)) {
             $cell = $line.Substring($stateCol, $stateLen)
             $trimmed = $cell.Trim()
-            if ($trimmed -in 'OK', 'ОК', 'DIFF', 'РАЗЛИКА', 'APPLIED', 'ПРИЛОЖЕНО', 'FAILED', 'НЕУСПЕШНО', 'SKIPPED', 'ПРОПУСНАТО') {
+            if ($trimmed -in 'OK', 'ОК', 'DIFF', 'РАЗЛИКА', 'EXCEPTION', 'ИЗКЛЮЧЕНИЕ', 'APPLIED', 'ПРИЛОЖЕНО', 'FAILED', 'НЕУСПЕШНО', 'SKIPPED', 'ПРОПУСНАТО') {
                 Write-Host $line.Substring(0, $stateCol) -NoNewline
                 Write-Host $cell -NoNewline -ForegroundColor (Get-StateColor $trimmed)
                 Write-Host $line.Substring($stateCol + $stateLen)
@@ -499,7 +525,7 @@ if (-not $Quiet) {
     for ($i = 0; $i -lt $groups.Count; $i++) {
         $g = $groups[$i]
         $lbl = if ($Language -eq 'bg') {
-            switch ($g.Name) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } 'SKIPPED' { 'ПРОПУСНАТО' } default { $g.Name } }
+            switch ($g.Name) { 'OK' { 'ОК' } 'DIFF' { 'РАЗЛИКА' } 'EXCEPTION' { 'ИЗКЛЮЧЕНИЕ' } 'APPLIED' { 'ПРИЛОЖЕНО' } 'FAILED' { 'НЕУСПЕШНО' } 'SKIPPED' { 'ПРОПУСНАТО' } default { $g.Name } }
         } else { $g.Name }
         Write-Host "${lbl}: $($g.Count)" -NoNewline -ForegroundColor (Get-StateColor $g.Name)
         if ($i -lt $groups.Count - 1) { Write-Host ' | ' -NoNewline -ForegroundColor Gray }

@@ -25,6 +25,7 @@ Report folders under `Microsoft/Common/` (`report-*`) are git-ignored: they desc
 |---|---|
 | `OK` / `ОК` | already compliant |
 | `DIFF` / `РАЗЛИКА` | differs from the STIG (missing values count as DIFF) |
+| `EXCEPTION` / `ИЗКЛЮЧЕНИЕ` | non-compliant rule covered by an active waiver in `exceptions.csv` / `-ExceptionFile` (not modified by `Apply`, shown separately from compliant/open counts) |
 | `APPLIED` / `ПРИЛОЖЕНО` | changed by this run and verified |
 | `FAILED` / `НЕУСПЕШНО` | the change or the check failed; see the `Reason` column |
 | `NOT_APPLICABLE` / `НЕПРИЛОЖИМО` | the rule or baseline does not apply to this machine |
@@ -40,6 +41,7 @@ Open the `.cklb` file in **STIG Viewer 3** to review, comment and hand over find
 |---|---|
 | `OK`, `APPLIED` | `not_a_finding` |
 | `DIFF`, `FAILED` | `open` |
+| `EXCEPTION` | `open` (accepted risk — waiver reason and expiry date are included in `comments` and `finding_details`) |
 | `NOT_APPLICABLE` | `not_applicable` |
 | rules in `*-needs-review.csv` | `not_reviewed` |
 
