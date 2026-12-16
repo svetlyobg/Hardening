@@ -76,6 +76,7 @@ Rules are matched by `VulnId` (`V-xxxxxx`). Text fields (`Title`, `CheckText`, `
 | `SeverityChanged` | `CAT1`/`CAT2`/`CAT3` changed (`Up` shown first in Red, `Down` in Yellow). |
 | `Added` | Present only in the new release. |
 | `Removed` | Present only in the old release. |
+| `Renumbered` | A removed and an added rule with the same `StigId`: DISA gave the rule a new `VulnId`. Shown as old → new `VulnId`, with any severity change and changed text fields, and not counted as `Added`/`Removed`. |
 | `Modified` | At least one of `StigId`, `Title`, `CheckText`, or `FixText` changed. |
 | `RevisionOnly` | Only the `RuleId` revision changed. Counted in the summary; listed only with `-IncludeRevisionOnly`. |
 | `Unchanged` | Identical across both releases (counted only). |

@@ -395,7 +395,7 @@ Describe 'STIG release diff tool (Compare-StigRelease.ps1)' {
     }
 
     Context 'Real Windows 10 STIG zips (V2R2 vs V3R6)' -Tag 'RealData' {
-        It 'reports 17 added, 35 removed, and 4 severity changes' {
+        It 'reports 15 added, 33 removed, 2 renumbered, and 4 severity changes' {
             $oldZip = Join-Path $script:repoRoot 'files\U_MS_Windows_10_V2R2_STIG.zip'
             $newZip = Join-Path $script:repoRoot 'files\U_MS_Windows_10_V3R6_STIG.zip'
             if (-not (Test-Path -LiteralPath $oldZip) -or -not (Test-Path -LiteralPath $newZip)) {
@@ -408,9 +408,59 @@ Describe 'STIG release diff tool (Compare-StigRelease.ps1)' {
 
             $diff.OldCount | Should -Be 285
             $diff.NewCount | Should -Be 267
-            @($diff.Added).Count | Should -Be 17
-            @($diff.Removed).Count | Should -Be 35
+            @($diff.Added).Count | Should -Be 15
+            @($diff.Removed).Count | Should -Be 33
+            @($diff.Renumbered).Count | Should -Be 2
+            (@($diff.Renumbered | ForEach-Object { '{0}>{1}' -f $_.OldVulnId, $_.NewVulnId }) | Sort-Object) | Should -Be @('V-220804>V-250319', 'V-230220>V-252896')
             @($diff.SeverityChanged).Count | Should -Be 4
+        }
+    }
+
+    Context 'Renumbered rules and settings labels' {
+        It 'pairs a removed and an added rule with the same STIG ID as Renumbered, with severity and text changes' {
+            $old = @(
+                [pscustomobject]@{ VulnId = 'V-100'; RuleId = 'SV-100r1_rule'; RuleRevision = '1'; StigId = 'WN-001'; Severity = 'CAT2'; Title = 'Same rule'; CheckText = 'Check A'; FixText = 'Fix' }
+                [pscustomobject]@{ VulnId = 'V-200'; RuleId = 'SV-200r1_rule'; RuleRevision = '1'; StigId = 'WN-002'; Severity = 'CAT2'; Title = 'Really removed'; CheckText = 'c'; FixText = 'f' }
+                [pscustomobject]@{ VulnId = 'V-300'; RuleId = 'SV-300r1_rule'; RuleRevision = '1'; StigId = ''; Severity = 'CAT3'; Title = 'No STIG ID'; CheckText = 'c'; FixText = 'f' }
+            )
+            $new = @(
+                [pscustomobject]@{ VulnId = 'V-900'; RuleId = 'SV-900r5_rule'; RuleRevision = '5'; StigId = 'wn-001'; Severity = 'CAT1'; Title = 'Same rule'; CheckText = 'Check B'; FixText = 'Fix' }
+                [pscustomobject]@{ VulnId = 'V-950'; RuleId = 'SV-950r1_rule'; RuleRevision = '1'; StigId = 'WN-003'; Severity = 'CAT2'; Title = 'Really added'; CheckText = 'c'; FixText = 'f' }
+                [pscustomobject]@{ VulnId = 'V-960'; RuleId = 'SV-960r1_rule'; RuleRevision = '1'; StigId = ''; Severity = 'CAT3'; Title = 'No STIG ID'; CheckText = 'c'; FixText = 'f' }
+            )
+            $diff = Compare-StigReleaseRule -OldRules $old -NewRules $new
+
+            @($diff.Renumbered).Count | Should -Be 1
+            $rn = $diff.Renumbered[0]
+            $rn.OldVulnId | Should -Be 'V-100'
+            $rn.NewVulnId | Should -Be 'V-900'
+            $rn.OldSeverity | Should -Be 'CAT2'
+            $rn.NewSeverity | Should -Be 'CAT1'
+            $rn.Direction | Should -Be 'Up'
+            @($rn.ChangedFields) | Should -Be @('CheckText')
+            # an empty STIG ID never pairs
+            (@($diff.Removed | ForEach-Object VulnId) | Sort-Object) | Should -Be @('V-200', 'V-300')
+            (@($diff.Added | ForEach-Object VulnId) | Sort-Object) | Should -Be @('V-950', 'V-960')
+
+            $md = ConvertTo-StigReleaseMarkdown -Diff ([pscustomobject]@{ Old = $null; New = $null; Rules = $diff; Settings = $null })
+            $arrow = [string][char]0x2192
+            $md | Should -Match '\| Renumbered \| 1 \|'
+            $md | Should -Match '## Renumbered'
+            $md.Contains("| V-100 | V-900 | wn-001 | CAT2 $arrow CAT1 | CheckText | Same rule |") | Should -BeTrue
+        }
+
+        It 'labels settings files with their folder, since both are usually called stig-settings.csv' {
+            Get-StigSettingsFileLabel -Path 'C:\Repo\Microsoft\Windows 10\stig-settings.csv' | Should -Be 'Windows 10\stig-settings.csv'
+            Get-StigSettingsFileLabel -Path 'C:\stig-settings.csv' | Should -Be 'stig-settings.csv'
+
+            $csv = '"Id","Severity","Path","Name","Type","Value","Description","StigId"' + "`r`n" + '"V-1","CAT2","HKLM\SOFTWARE\X","A","DWord","1","d","S-1"'
+            $oldDir = Join-Path $TestDrive 'Windows 10'
+            $newDir = Join-Path $TestDrive 'regen'
+            $null = New-Item -ItemType Directory -Path $oldDir, $newDir -Force
+            Set-Content -LiteralPath (Join-Path $oldDir 'stig-settings.csv') -Value $csv -Encoding UTF8
+            Set-Content -LiteralPath (Join-Path $newDir 'stig-settings.csv') -Value $csv -Encoding UTF8
+            $out = & $script:compareScript -OldSettings (Join-Path $oldDir 'stig-settings.csv') -NewSettings (Join-Path $newDir 'stig-settings.csv') 6>&1 | Out-String
+            $out | Should -Match ([regex]::Escape('Windows 10\stig-settings.csv -> regen\stig-settings.csv'))
         }
     }
 }

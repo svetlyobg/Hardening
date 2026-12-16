@@ -506,6 +506,45 @@ function Compare-StigReleaseRule {
         }
     }
 
+    # A rule that kept its STIG ID but got a new VulnId (e.g. WN10-CC-000327: V-230220 -> V-252896)
+    # is renumbered, not removed + added. Pair them by StigId (first come, first served).
+    $renumbered = [System.Collections.Generic.List[object]]::new()
+    $addedByStigId = @{}
+    foreach ($a in @($added.ToArray() | Sort-Object VulnId)) {
+        $sk = "$($a.StigId)".Trim().ToUpperInvariant()
+        if (-not $sk) { continue }
+        if (-not $addedByStigId.ContainsKey($sk)) { $addedByStigId[$sk] = [System.Collections.Generic.Queue[object]]::new() }
+        $addedByStigId[$sk].Enqueue($a)
+    }
+    foreach ($rm in @($removed.ToArray() | Sort-Object VulnId)) {
+        $sk = "$($rm.StigId)".Trim().ToUpperInvariant()
+        if (-not $sk -or -not $addedByStigId.ContainsKey($sk) -or $addedByStigId[$sk].Count -eq 0) { continue }
+        $ad = $addedByStigId[$sk].Dequeue()
+        $oldRule = $oldMap[$rm.VulnId.ToUpperInvariant()]
+        $newRule = $newMap[$ad.VulnId.ToUpperInvariant()]
+        $rnFields = [System.Collections.Generic.List[string]]::new()
+        if ((ConvertTo-StigComparableText $oldRule.Title) -cne (ConvertTo-StigComparableText $newRule.Title)) { $rnFields.Add('Title') }
+        if ((ConvertTo-StigComparableText $oldRule.CheckText) -cne (ConvertTo-StigComparableText $newRule.CheckText)) { $rnFields.Add('CheckText') }
+        if ((ConvertTo-StigComparableText $oldRule.FixText) -cne (ConvertTo-StigComparableText $newRule.FixText)) { $rnFields.Add('FixText') }
+        $oldRank = if ($script:StigSeverityRank.ContainsKey($oldRule.Severity)) { $script:StigSeverityRank[$oldRule.Severity] } else { 0 }
+        $newRank = if ($script:StigSeverityRank.ContainsKey($newRule.Severity)) { $script:StigSeverityRank[$newRule.Severity] } else { 0 }
+        $rnDirection = if ($oldRule.Severity -ceq $newRule.Severity) { '' } elseif ($newRank -gt $oldRank) { 'Up' } elseif ($newRank -lt $oldRank) { 'Down' } else { 'Changed' }
+        $renumbered.Add([pscustomobject]@{
+            OldVulnId     = $oldRule.VulnId
+            NewVulnId     = $newRule.VulnId
+            VulnId        = $newRule.VulnId
+            StigId        = $newRule.StigId
+            OldSeverity   = $oldRule.Severity
+            NewSeverity   = $newRule.Severity
+            Severity      = $newRule.Severity
+            Direction     = $rnDirection
+            ChangedFields = @($rnFields.ToArray())
+            Title         = $newRule.Title
+        })
+        $null = $removed.Remove($rm)
+        $null = $added.Remove($ad)
+    }
+
     $sortedSev = @(
         $severityChanged.ToArray() | Sort-Object @{
             Expression = {
@@ -532,6 +571,7 @@ function Compare-StigReleaseRule {
         SeverityDownCount = @($sortedSev | Where-Object { $_.Direction -eq 'Down' }).Count
         Modified          = $sortedModified
         ModifiedCount     = $modifiedPrimaryCount
+        Renumbered        = @($renumbered.ToArray() | Sort-Object OldVulnId)
         RevisionOnly      = $sortedRevOnly
         UnchangedCount    = $unchangedCount
     }
@@ -835,6 +875,16 @@ function Compare-StigSettingsCsv {
     }
 }
 
+function Get-StigSettingsFileLabel {
+    # 'C:\...\Windows 10\stig-settings.csv' -> 'Windows 10\stig-settings.csv': both sides of the usual
+    # workflow are called stig-settings.csv, so the file name alone says nothing.
+    param([Parameter(Mandatory)][string]$Path)
+    $leaf = [IO.Path]::GetFileName($Path)
+    $parent = Split-Path -Leaf (Split-Path -Parent $Path)
+    if ([string]::IsNullOrWhiteSpace($parent) -or $parent -match '^[A-Za-z]:\\?$') { return $leaf }
+    return "$parent\$leaf"
+}
+
 function ConvertTo-StigMarkdownCell {
     param([AllowNull()][string]$Text)
     if ([string]::IsNullOrEmpty($Text)) { return '' }
@@ -883,6 +933,7 @@ function ConvertTo-StigReleaseMarkdown {
         $lines.Add("| SeverityChanged | $(@($r.SeverityChanged).Count) |")
         $lines.Add("| Added | $(@($r.Added).Count) |")
         $lines.Add("| Removed | $(@($r.Removed).Count) |")
+        $lines.Add("| Renumbered | $(@($r.Renumbered).Count) |")
         $lines.Add("| Modified | $($r.ModifiedCount) |")
         $lines.Add("| RevisionOnly | $(@($r.RevisionOnly).Count) |")
         $lines.Add("| Unchanged | $($r.UnchangedCount) |")
@@ -930,6 +981,19 @@ function ConvertTo-StigReleaseMarkdown {
             $lines.Add('| --- | --- | --- | --- |')
             foreach ($item in @($r.Removed)) {
                 $lines.Add("| $(ConvertTo-StigMarkdownCell $item.VulnId) | $(ConvertTo-StigMarkdownCell $item.StigId) | $(ConvertTo-StigMarkdownCell $item.Severity) | $(ConvertTo-StigMarkdownCell $item.Title) |")
+            }
+        }
+
+        if (@($r.Renumbered).Count -gt 0) {
+            $lines.Add('')
+            $lines.Add('## Renumbered')
+            $lines.Add('')
+            $lines.Add('| Old Vuln ID | New Vuln ID | STIG ID | Severity | Changed | Title |')
+            $lines.Add('| --- | --- | --- | --- | --- | --- |')
+            foreach ($item in @($r.Renumbered)) {
+                $sevText = if ($item.Direction) { "$($item.OldSeverity) $arrow $($item.NewSeverity)" } else { "$($item.NewSeverity)" }
+                $fields = @($item.ChangedFields) -join ', '
+                $lines.Add("| $(ConvertTo-StigMarkdownCell $item.OldVulnId) | $(ConvertTo-StigMarkdownCell $item.NewVulnId) | $(ConvertTo-StigMarkdownCell $item.StigId) | $(ConvertTo-StigMarkdownCell $sevText) | $(ConvertTo-StigMarkdownCell $fields) | $(ConvertTo-StigMarkdownCell $item.Title) |")
             }
         }
 
@@ -1081,13 +1145,13 @@ function Write-StigReleaseDiff {
     if ($null -ne $Diff.Rules) {
         $r = $Diff.Rules
         if ($isBg) {
-            Write-Host ("Правила: {0} -> {1} | SeverityChanged: {2} (+{3}/-{4}) | Added: {5} | Removed: {6} | Modified: {7} | RevisionOnly: {8} | Unchanged: {9}" -f `
+            Write-Host ("Правила: {0} -> {1} | SeverityChanged: {2} (+{3}/-{4}) | Added: {5} | Removed: {6} | Renumbered: {10} | Modified: {7} | RevisionOnly: {8} | Unchanged: {9}" -f `
                 $r.OldCount, $r.NewCount, @($r.SeverityChanged).Count, $r.SeverityUpCount, $r.SeverityDownCount, `
-                @($r.Added).Count, @($r.Removed).Count, $r.ModifiedCount, @($r.RevisionOnly).Count, $r.UnchangedCount) -ForegroundColor White
+                @($r.Added).Count, @($r.Removed).Count, $r.ModifiedCount, @($r.RevisionOnly).Count, $r.UnchangedCount, @($r.Renumbered).Count) -ForegroundColor White
         } else {
-            Write-Host ("Rules: {0} -> {1} | SeverityChanged: {2} (+{3}/-{4}) | Added: {5} | Removed: {6} | Modified: {7} | RevisionOnly: {8} | Unchanged: {9}" -f `
+            Write-Host ("Rules: {0} -> {1} | SeverityChanged: {2} (+{3}/-{4}) | Added: {5} | Removed: {6} | Renumbered: {10} | Modified: {7} | RevisionOnly: {8} | Unchanged: {9}" -f `
                 $r.OldCount, $r.NewCount, @($r.SeverityChanged).Count, $r.SeverityUpCount, $r.SeverityDownCount, `
-                @($r.Added).Count, @($r.Removed).Count, $r.ModifiedCount, @($r.RevisionOnly).Count, $r.UnchangedCount) -ForegroundColor White
+                @($r.Added).Count, @($r.Removed).Count, $r.ModifiedCount, @($r.RevisionOnly).Count, $r.UnchangedCount, @($r.Renumbered).Count) -ForegroundColor White
         }
 
         $sevUp = @($r.SeverityChanged | Where-Object { $_.Direction -eq 'Up' })
@@ -1121,6 +1185,17 @@ function Write-StigReleaseDiff {
             Write-Host "`n$hdr" -ForegroundColor Gray
             foreach ($item in @($r.Removed)) {
                 Write-Host ("  {0,-10} {1,-18} {2,-4}  {3}" -f $item.VulnId, $item.StigId, $item.Severity, (Format-StigShortTitle $item.Title)) -ForegroundColor Gray
+            }
+        }
+
+        if (@($r.Renumbered).Count -gt 0) {
+            $hdr = if ($isBg) { 'Преномерирани правила (Renumbered, нов VulnId със същия STIG ID):' } else { 'Renumbered rules (Renumbered, new VulnId with the same STIG ID):' }
+            Write-Host "`n$hdr" -ForegroundColor Magenta
+            foreach ($item in @($r.Renumbered)) {
+                $sevText = if ($item.Direction) { "$($item.OldSeverity) -> $($item.NewSeverity)" } else { "$($item.NewSeverity)" }
+                $fields = if (@($item.ChangedFields).Count -gt 0) { " [$(@($item.ChangedFields) -join ',')]" } else { '' }
+                $color = if ($item.Direction -eq 'Up') { 'Red' } else { 'Magenta' }
+                Write-Host ("  {0,-10} -> {1,-10} {2,-18} {3}{4}  {5}" -f $item.OldVulnId, $item.NewVulnId, $item.StigId, $sevText, $fields, (Format-StigShortTitle $item.Title)) -ForegroundColor $color
             }
         }
 
@@ -1246,14 +1321,14 @@ if ($csvOldPath) {
             Version  = ''
             Release  = ''
             FileName = $oldCsv.FileName
-            Label    = $oldCsv.FileName
+            Label    = (Get-StigSettingsFileLabel -Path $oldCsv.Path)
         }
         $newHeader = [pscustomobject]@{
             Title    = "Settings ($($newCsv.Format))"
             Version  = ''
             Release  = ''
             FileName = $newCsv.FileName
-            Label    = $newCsv.FileName
+            Label    = (Get-StigSettingsFileLabel -Path $newCsv.Path)
         }
     }
 }
