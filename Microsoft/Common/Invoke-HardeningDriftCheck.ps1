@@ -22,7 +22,8 @@ param(
     [string]$ProfileFile,
     [string[]]$Baseline,
     [string]$ExceptionFile,
-    [ValidateSet('Registry', 'Policy', 'Modular')]
+    # no [ValidateSet] here: the scheduled task (powershell.exe -File) passes 'Registry,Policy' as one
+    # string, so values are split and validated by Resolve-HardeningDriftEngineList instead
     [string[]]$Engine = @('Registry', 'Policy', 'Modular'),
     [string]$StateDir,
     [string]$EventSource = 'Hardening',
@@ -71,6 +72,47 @@ function Resolve-HardeningDriftPath {
 function Get-HardeningDriftDefaultStateDir {
     $progData = if ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
     return (Join-Path $progData 'Hardening\Drift')
+}
+
+function ConvertTo-HardeningDriftList {
+    <#
+      powershell.exe -File (how the scheduled task runs this script) does not split 'A,B' into an array:
+      the script receives one string. Split every value on commas, trim, drop empties and duplicates.
+    #>
+    param([string[]]$Value)
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $out = [System.Collections.Generic.List[string]]::new()
+    foreach ($v in @($Value)) {
+        foreach ($part in ("$v" -split ',')) {
+            $p = $part.Trim().Trim('"').Trim("'").Trim()
+            if (-not [string]::IsNullOrWhiteSpace($p) -and $seen.Add($p)) { $out.Add($p) }
+        }
+    }
+    return @($out)
+}
+
+function Resolve-HardeningDriftEngineList {
+    param(
+        [string[]]$Engine,
+        [ValidateSet('en', 'bg')][string]$Language = 'en'
+    )
+    $valid = @('Registry', 'Policy', 'Modular')
+    $list = @(ConvertTo-HardeningDriftList -Value $Engine)
+    if ($list.Count -eq 0) { return $valid }
+    $out = [System.Collections.Generic.List[string]]::new()
+    foreach ($e in $list) {
+        $match = @($valid | Where-Object { $_ -ieq $e })
+        if ($match.Count -eq 0) {
+            $errMsg = if ($Language -eq 'bg') {
+                "Невалиден двигател '$e' за -Engine. Допустими: Registry, Policy, Modular."
+            } else {
+                "Invalid -Engine value '$e'. Allowed: Registry, Policy, Modular."
+            }
+            throw $errMsg
+        }
+        if (-not $out.Contains($match[0])) { $out.Add($match[0]) }
+    }
+    return @($out)
 }
 
 function Get-DriftCheckParameterError {
@@ -210,6 +252,13 @@ function ConvertTo-DriftRuleLookup {
     return $map
 }
 
+function Get-HardeningDriftDocumentField {
+    param($Document, [Parameter(Mandatory)][string]$Name)
+    if ($null -eq $Document -or $Document -is [System.Collections.IDictionary]) { return $null }
+    if ($Document.PSObject.Properties.Name -contains $Name) { return $Document.$Name }
+    return $null
+}
+
 function Compare-HardeningDriftState {
     param(
         $Previous,
@@ -219,6 +268,33 @@ function Compare-HardeningDriftState {
     $isFirstRun = ($null -eq $Previous)
     $prevMap = if ($isFirstRun) { [hashtable]::new([System.StringComparer]::OrdinalIgnoreCase) } else { ConvertTo-DriftRuleLookup -StateOrRules $Previous }
     $currMap = ConvertTo-DriftRuleLookup -StateOrRules $Current
+
+    # A different TargetOS or profile is a different rule set, not drift: start over from this run.
+    $scopeChanged = $false
+    $scopeReasons = [System.Collections.Generic.List[string]]::new()
+    if (-not $isFirstRun) {
+        foreach ($field in @('TargetOS', 'Profile')) {
+            $pv = Get-HardeningDriftDocumentField -Document $Previous -Name $field
+            $cv = Get-HardeningDriftDocumentField -Document $Current -Name $field
+            if ($null -ne $pv -and $null -ne $cv -and "$pv".Trim() -ine "$cv".Trim()) {
+                $scopeChanged = $true
+                $pvTxt = if ([string]::IsNullOrWhiteSpace("$pv")) { 'Default' } else { "$pv" }
+                $cvTxt = if ([string]::IsNullOrWhiteSpace("$cv")) { 'Default' } else { "$cv" }
+                $scopeReasons.Add("$field $pvTxt -> $cvTxt")
+            }
+        }
+    }
+    # Engine|Set pairs the previous run covered. A rule of a pair it never saw (an engine skipped last
+    # time, e.g. Policy without elevation, or a baseline that just became applicable) is a new starting
+    # point, not drift. A new rule inside a covered pair (STIG update, expired waiver) still is drift.
+    $prevScopes = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($pv in $prevMap.Values) {
+        if ($null -eq $pv) { continue }
+        $pe = if ($pv.PSObject.Properties.Name -contains 'Engine') { "$($pv.Engine)".Trim() } else { '' }
+        $ps = if ($pv.PSObject.Properties.Name -contains 'Set' -and -not [string]::IsNullOrWhiteSpace("$($pv.Set)")) { "$($pv.Set)".Trim() } else { 'OS' }
+        $null = $prevScopes.Add("$pe|$ps")
+    }
+    $newScopeCount = 0
 
     $newDrift = [System.Collections.Generic.List[object]]::new()
     $resolved = [System.Collections.Generic.List[object]]::new()
@@ -272,7 +348,12 @@ function Compare-HardeningDriftState {
             $allDiff.Add($item)
         }
 
-        if ($isFirstRun) { continue }
+        if ($isFirstRun -or $scopeChanged) { continue }
+
+        if (-not $hasPrev -and -not $prevScopes.Contains("$($item.Engine.Trim())|$($item.Set.Trim())")) {
+            $newScopeCount++
+            continue
+        }
 
         $prevNonCompliant = $prevState -in @('DIFF', 'FAILED')
         $prevCompliantOrNeutral = (-not $hasPrev) -or ($prevState -in @('OK', 'APPLIED', 'EXCEPTION', 'NOT_APPLICABLE'))
@@ -292,6 +373,9 @@ function Compare-HardeningDriftState {
 
     return [pscustomobject]@{
         IsFirstRun         = $isFirstRun
+        ScopeChanged       = $scopeChanged
+        ScopeChangeReason  = ($scopeReasons -join '; ')
+        NewScopeCount      = $newScopeCount
         ReportAllDiff      = [bool]$ReportAllDiff
         NewDrift           = @($newDrift)
         Resolved           = @($resolved)
@@ -436,6 +520,9 @@ function Format-HardeningDriftSummaryMessage {
         "Profile: $prof"
         "Engines: $engStr"
         "FirstRun: $($Comparison.IsFirstRun)"
+        "ScopeChanged: $([bool]$Comparison.ScopeChanged)"
+        "ScopeChangeReason: $($Comparison.ScopeChangeReason)"
+        "NewScopeRules: $([int]$Comparison.NewScopeCount)"
         "Total: $($Comparison.TotalCount)"
         "OK: $($Comparison.OkCount)"
         "DIFF: $($Comparison.DiffCount)"
@@ -656,7 +743,8 @@ function Write-HardeningDriftEvent {
 function Format-PowerShellCliArg {
     param([Parameter(Mandatory)][string]$Value)
     $escaped = $Value.Replace('"', '\"')
-    if ($escaped -match '[\s,;''"`()]') {
+    # powershell.exe -File only splits on whitespace and quotes; no PowerShell parsing of ,;'`() happens
+    if ($escaped -match '[\s"]') {
         return ('"{0}"' -f $escaped)
     }
     return $escaped
@@ -704,7 +792,8 @@ function New-HardeningDriftTaskDefinition {
     $cleanBaselines = @($Baseline | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($cleanBaselines.Count -gt 0) {
         $argsList.Add('-Baseline')
-        $argsList.Add((($cleanBaselines | ForEach-Object { Format-PowerShellCliArg -Value $_ }) -join ','))
+        # one comma-joined argument; the script splits it again (powershell.exe -File passes it as one string)
+        $argsList.Add((Format-PowerShellCliArg -Value ($cleanBaselines -join ',')))
     }
     if (-not [string]::IsNullOrWhiteSpace($ExceptionFile)) {
         $argsList.Add('-ExceptionFile')
@@ -910,6 +999,13 @@ function Write-HardeningDriftConsoleSummary {
             "  First run: current state saved as baseline (no new drift). Total: $($Comparison.TotalCount) | OK: $($Comparison.OkCount) | DIFF: $($Comparison.DiffCount) | Excepted: $($Comparison.ExceptedCount)"
         }
         Write-Host $firstMsg -ForegroundColor Cyan
+    } elseif ($Comparison.ScopeChanged) {
+        $scopeMsg = if ($bg) {
+            "  Обхватът е променен ($($Comparison.ScopeChangeReason)): текущото състояние е новата отправна точка (няма нови отклонения). Общо: $($Comparison.TotalCount) | OK: $($Comparison.OkCount) | DIFF: $($Comparison.DiffCount)"
+        } else {
+            "  Scope changed ($($Comparison.ScopeChangeReason)): current state saved as the new starting point (no new drift). Total: $($Comparison.TotalCount) | OK: $($Comparison.OkCount) | DIFF: $($Comparison.DiffCount)"
+        }
+        Write-Host $scopeMsg -ForegroundColor Cyan
     } else {
         $sumMsg = if ($bg) {
             "  Общо: $($Comparison.TotalCount) | OK: $($Comparison.OkCount) | DIFF: $($Comparison.DiffCount) | Нови отклонения: $newCount | Оправени: $resCount | Все още с разлика: $stillCount | Изключения: $($Comparison.ExceptedCount)"
@@ -918,6 +1014,14 @@ function Write-HardeningDriftConsoleSummary {
         }
         $sumColor = if ($newCount -gt 0) { 'Yellow' } else { 'Green' }
         Write-Host $sumMsg -ForegroundColor $sumColor
+        if ([int]$Comparison.NewScopeCount -gt 0) {
+            $nsMsg = if ($bg) {
+                "  $($Comparison.NewScopeCount) правила от двигател или набор, който не е проверяван миналия път, са записани като отправна точка (не се отчитат като отклонение)."
+            } else {
+                "  $($Comparison.NewScopeCount) rules from an engine or set not checked last time were recorded as a starting point (not reported as drift)."
+            }
+            Write-Host $nsMsg -ForegroundColor Cyan
+        }
     }
 
     if ($newCount -gt 0) {
@@ -1057,6 +1161,10 @@ $paramErr = Get-DriftCheckParameterError `
     -LogName $LogName `
     -Language $Language
 if ($paramErr) { throw $paramErr }
+
+# normalise comma lists (the scheduled task passes them as one string)
+$Engine = @(Resolve-HardeningDriftEngineList -Engine $Engine -Language $Language)
+$Baseline = @(ConvertTo-HardeningDriftList -Value $Baseline)
 
 $effectiveStateDir = if ([string]::IsNullOrWhiteSpace($StateDir)) {
     Get-HardeningDriftDefaultStateDir

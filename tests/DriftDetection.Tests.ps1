@@ -435,4 +435,119 @@ Describe 'Scheduled Drift Detection (Invoke-HardeningDriftCheck.ps1)' {
             Get-DriftCheckParameterError -Time '03:00' -MaxRuleEvents 50 -Language en | Should -BeNullOrEmpty
         }
     }
+
+    Context 'Comma lists from the scheduled task (powershell.exe -File)' {
+        It 'splits, trims, de-duplicates and canonicalises -Engine values' {
+            Resolve-HardeningDriftEngineList -Engine @('Registry,Policy,Modular') | Should -Be @('Registry', 'Policy', 'Modular')
+            Resolve-HardeningDriftEngineList -Engine @(' registry , MODULAR ', 'Registry') | Should -Be @('Registry', 'Modular')
+            Resolve-HardeningDriftEngineList -Engine @('Policy') | Should -Be @('Policy')
+            Resolve-HardeningDriftEngineList -Engine @() | Should -Be @('Registry', 'Policy', 'Modular')
+        }
+
+        It 'rejects an unknown engine (EN and BG)' {
+            { Resolve-HardeningDriftEngineList -Engine @('Registry,Bogus') -Language en } | Should -Throw "*Invalid -Engine value 'Bogus'*"
+            { Resolve-HardeningDriftEngineList -Engine @('Bogus') -Language bg } | Should -Throw '*Невалиден двигател*'
+        }
+
+        It 'splits -Baseline lists the same way' {
+            ConvertTo-HardeningDriftList -Value @('Firewall,Defender', ' Edge ', 'firewall') | Should -Be @('Firewall', 'Defender', 'Edge')
+            @(ConvertTo-HardeningDriftList -Value @()).Count | Should -Be 0
+        }
+
+        It 'binds the task definition arguments when started like the scheduled task' {
+            $scriptPath = Join-Path $script:repoRoot 'Microsoft\Common\Invoke-HardeningDriftCheck.ps1'
+            $def = New-HardeningDriftTaskDefinition -ScriptPath $scriptPath -Engine @('Registry', 'Policy', 'Modular') -Baseline @('Firewall', 'Defender') -StateDir (Join-Path $TestDrive 'state dir')
+
+            # -Register -Unregister together stops at parameter validation: no audit, no task, no Event Log.
+            # Reaching that message proves powershell.exe bound -Engine/-Baseline without a ValidateSet error.
+            $psi = [System.Diagnostics.ProcessStartInfo]::new($def.Execute, ($def.Argument + ' -Register -Unregister'))
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $stdout = $proc.StandardOutput.ReadToEnd()
+            $stderr = $proc.StandardError.ReadToEnd()
+            $proc.WaitForExit()
+            $all = "$stdout`n$stderr"
+            $all | Should -Not -Match 'does not belong to the set'
+            $all | Should -Match '-Register and -Unregister cannot be used together'
+        }
+    }
+
+    Context 'Scope changes are a new starting point, not drift' {
+        It 'does not report rules of an engine the previous run skipped (Policy without elevation)' {
+            $prev = ConvertTo-HardeningDriftStateDocument -TargetOS 'Windows11' -ProfileName 'Recommended' -Rows @(
+                (New-TestRow -Id 'V-R1' -Engine 'Registry' -State 'OK' -Setting 'S1')
+            )
+            $curr = ConvertTo-HardeningDriftStateDocument -TargetOS 'Windows11' -ProfileName 'Recommended' -Rows @(
+                (New-TestRow -Id 'V-R1' -Engine 'Registry' -State 'OK' -Setting 'S1')
+                (New-TestRow -Id 'V-P1' -Engine 'Policy' -Set 'OS' -State 'DIFF' -Severity 'CAT1' -Setting 'LockoutDuration')
+                (New-TestRow -Id 'V-P2' -Engine 'Policy' -Set 'OS' -State 'DIFF' -Setting 'MinimumPasswordLength')
+            )
+            $cmp = Compare-HardeningDriftState -Previous $prev -Current $curr
+            $cmp.ScopeChanged | Should -BeFalse
+            @($cmp.NewDrift).Count | Should -Be 0
+            $cmp.NewScopeCount | Should -Be 2
+            Get-HardeningDriftExitCode -HasError $false -NewDriftCount @($cmp.NewDrift).Count | Should -Be 0
+        }
+
+        It 'does not report a baseline set that was not there before, but still reports a new rule in a covered set' {
+            $prev = ConvertTo-HardeningDriftStateDocument -Rows @(
+                (New-TestRow -Id 'V-1' -Set 'OS' -State 'OK' -Setting 'S1')
+            )
+            $curr = ConvertTo-HardeningDriftStateDocument -Rows @(
+                (New-TestRow -Id 'V-1' -Set 'OS' -State 'OK' -Setting 'S1')
+                (New-TestRow -Id 'V-NEW' -Set 'OS' -State 'DIFF' -Setting 'S2')
+                (New-TestRow -Id 'EDGE-1' -Set 'Edge' -State 'DIFF' -Setting 'S3')
+            )
+            $cmp = Compare-HardeningDriftState -Previous $prev -Current $curr
+            @($cmp.NewDrift | ForEach-Object { $_.Id }) | Should -Be @('V-NEW')
+            $cmp.NewScopeCount | Should -Be 1
+        }
+
+        It 'starts over when the profile or TargetOS changed, and says so in the summary event' {
+            $prev = ConvertTo-HardeningDriftStateDocument -TargetOS 'Windows11' -ProfileName 'Basic' -Rows @(
+                (New-TestRow -Id 'V-1' -State 'OK' -Setting 'S1')
+                (New-TestRow -Id 'V-2' -State 'DIFF' -Setting 'S2')
+            )
+            $curr = ConvertTo-HardeningDriftStateDocument -TargetOS 'Windows11' -ProfileName 'Maximum' -Rows @(
+                (New-TestRow -Id 'V-1' -State 'DIFF' -Setting 'S1')
+                (New-TestRow -Id 'V-2' -State 'OK' -Setting 'S2')
+                (New-TestRow -Id 'V-3' -State 'DIFF' -Setting 'S3')
+            )
+            $cmp = Compare-HardeningDriftState -Previous $prev -Current $curr
+            $cmp.ScopeChanged | Should -BeTrue
+            $cmp.ScopeChangeReason | Should -Be 'Profile Basic -> Maximum'
+            @($cmp.NewDrift).Count | Should -Be 0
+            @($cmp.Resolved).Count | Should -Be 0
+            $cmp.DiffCount | Should -Be 2
+
+            $msg = Format-HardeningDriftSummaryMessage -Comparison $cmp -TargetOS 'Windows11' -ProfileName 'Maximum'
+            $msg | Should -Match 'ScopeChanged: True'
+            $msg | Should -Match 'ScopeChangeReason: Profile Basic -> Maximum'
+
+            $osPrev = ConvertTo-HardeningDriftStateDocument -TargetOS 'Windows10' -Rows @((New-TestRow -Id 'V-1' -State 'OK' -Setting 'S1'))
+            $osCurr = ConvertTo-HardeningDriftStateDocument -TargetOS 'Windows11' -Rows @((New-TestRow -Id 'V-1' -State 'DIFF' -Setting 'S1'))
+            $osCmp = Compare-HardeningDriftState -Previous $osPrev -Current $osCurr
+            $osCmp.ScopeChanged | Should -BeTrue
+            @($osCmp.NewDrift).Count | Should -Be 0
+        }
+
+        It 'treats a previous state read back from JSON the same way' {
+            $statePath = Join-Path $TestDrive 'scope-state.json'
+            $prev = ConvertTo-HardeningDriftStateDocument -TargetOS 'Windows11' -ProfileName 'Recommended' -Rows @(
+                (New-TestRow -Id 'V-R1' -Engine 'Registry' -State 'OK' -Setting 'S1')
+            )
+            Save-HardeningDriftState -StateDocument $prev -StatePath $statePath
+            $loaded = Read-HardeningDriftState -StatePath $statePath
+            $curr = ConvertTo-HardeningDriftStateDocument -TargetOS 'Windows11' -ProfileName 'Recommended' -Rows @(
+                (New-TestRow -Id 'V-R1' -Engine 'Registry' -State 'DIFF' -Setting 'S1')
+                (New-TestRow -Id 'V-P1' -Engine 'Policy' -State 'DIFF' -Setting 'S9')
+            )
+            $cmp = Compare-HardeningDriftState -Previous $loaded.State -Current $curr
+            $cmp.ScopeChanged | Should -BeFalse
+            @($cmp.NewDrift | ForEach-Object { $_.Id }) | Should -Be @('V-R1')
+            $cmp.NewScopeCount | Should -Be 1
+        }
+    }
 }
