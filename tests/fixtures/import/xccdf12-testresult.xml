@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Benchmark xmlns="http://checklists.nist.gov/xccdf/1.2" id="xccdf_mil.disa.stig_benchmark_Windows_11_STIG">
+  <title>Windows 11 STIG</title>
+  <Group id="xccdf_mil.disa.stig_group_V-253256">
+    <title>Password Policy</title>
+    <Rule id="xccdf_mil.disa.stig_rule_SV-253256r829164_rule" severity="high">
+      <version>WN11-SO-000030</version>
+      <title>Audit policy subcategory settings must be forced</title>
+    </Rule>
+  </Group>
+  <Group id="xccdf_mil.disa.stig_group_V-253257">
+    <title>Guest Account</title>
+    <Rule id="xccdf_mil.disa.stig_rule_SV-253257r829167_rule" severity="medium">
+      <version>WN11-SO-000040</version>
+      <title>Built-in guest account must be disabled</title>
+    </Rule>
+  </Group>
+  <Group id="xccdf_mil.disa.stig_group_V-253258">
+    <title>SMB Signing</title>
+    <Rule id="xccdf_mil.disa.stig_rule_SV-253258r829170_rule" severity="medium">
+      <version>WN11-SO-000050</version>
+      <title>SMB client signing must be required</title>
+    </Rule>
+  </Group>
+  <Group id="xccdf_mil.disa.stig_group_V-253259">
+    <title>Domain Only Check</title>
+    <Rule id="xccdf_mil.disa.stig_rule_SV-253259r829173_rule" severity="low">
+      <version>WN11-SO-000060</version>
+      <title>Domain member secure channel</title>
+    </Rule>
+  </Group>
+  <Group id="xccdf_mil.disa.stig_group_V-253260">
+    <title>Manual Check</title>
+    <Rule id="xccdf_mil.disa.stig_rule_SV-253260r829176_rule" severity="medium">
+      <version>WN11-SO-000070</version>
+      <title>Manual BIOS password verification</title>
+    </Rule>
+  </Group>
+  <Group id="xccdf_mil.disa.stig_group_V-253261">
+    <title>Probe Error</title>
+    <Rule id="xccdf_mil.disa.stig_rule_SV-253261r829179_rule" severity="high">
+      <version>WN11-SO-000080</version>
+      <title>Probe error check</title>
+    </Rule>
+  </Group>
+  <TestResult id="xccdf_org.example_testresult_1" start-time="2026-01-10T08:00:00Z" end-time="2026-01-10T08:01:00Z">
+    <target>LAB-WKSTN-01</target>
+    <rule-result idref="xccdf_mil.disa.stig_rule_SV-253256r829164_rule" severity="high">
+      <result>pass</result>
+    </rule-result>
+    <rule-result idref="xccdf_mil.disa.stig_rule_SV-253257r829167_rule" severity="medium">
+      <result>fail</result>
+      <message>Guest account is enabled</message>
+    </rule-result>
+    <rule-result idref="xccdf_mil.disa.stig_rule_SV-253258r829170_rule" severity="medium">
+      <result>fixed</result>
+    </rule-result>
+    <rule-result idref="xccdf_mil.disa.stig_rule_SV-253259r829173_rule" severity="low">
+      <result>notapplicable</result>
+    </rule-result>
+    <rule-result idref="xccdf_mil.disa.stig_rule_SV-253260r829176_rule" severity="medium">
+      <result>notchecked</result>
+    </rule-result>
+    <rule-result idref="xccdf_mil.disa.stig_rule_SV-253261r829179_rule" severity="high">
+      <result>error</result>
+      <message>WMI query failed</message>
+    </rule-result>
+  </TestResult>
+</Benchmark>

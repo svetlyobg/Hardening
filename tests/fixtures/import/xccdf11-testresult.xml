@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TestResult xmlns="http://checklists.nist.gov/xccdf/1.1" id="tr-11-001">
+  <title>Windows 11 STIG 1.1</title>
+  <target>LAB-WKSTN-02</target>
+  <rule-result idref="xccdf_mil.disa.stig_rule_SV-253256r829164_rule" severity="high">
+    <result>pass</result>
+  </rule-result>
+  <rule-result idref="xccdf_mil.disa.stig_rule_SV-253257r829167_rule" severity="medium">
+    <result>fail</result>
+  </rule-result>
+  <rule-result idref="xccdf_mil.disa.stig_rule_SV-253258r829170_rule" severity="low">
+    <result>informational</result>
+  </rule-result>
+  <rule-result idref="xccdf_mil.disa.stig_rule_SV-253259r829173_rule" severity="medium">
+    <result>unknown</result>
+  </rule-result>
+</TestResult>

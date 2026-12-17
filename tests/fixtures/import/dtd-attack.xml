@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE foo [
+  <!ENTITY xxe SYSTEM "file:///C:/Windows/win.ini">
+]>
+<CHECKLIST>
+  <ASSET>
+    <HOST_NAME>&xxe;</HOST_NAME>
+  </ASSET>
+  <STIGS/>
+</CHECKLIST>

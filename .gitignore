@@ -5,6 +5,7 @@ Microsoft/Common/modular-backup-*/
 Microsoft/Common/gpo-export-*/
 Microsoft/Common/intune-export-*/
 Microsoft/Common/report-*/
+Microsoft/Common/import-*/
 Microsoft/Common/vm-roundtrip-*/
 Microsoft/vm-checks/
 Microsoft/reports/

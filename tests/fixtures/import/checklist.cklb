@@ -1,0 +1,60 @@
+{
+  "title": "LAB-WKSTN-01 - Windows 11 Checklist",
+  "id": "11111111-1111-1111-1111-111111111111",
+  "cklb_version": "1.0",
+  "target_data": {
+    "target_type": "Computing",
+    "host_name": "LAB-WKSTN-01",
+    "fqdn": "lab-wkstn-01.example.local"
+  },
+  "stigs": [
+    {
+      "stig_name": "Windows 11 STIG",
+      "display_name": "Windows 11 STIG",
+      "stig_id": "Windows_11_STIG",
+      "size": 4,
+      "rules": [
+        {
+          "group_id": "V-253256",
+          "rule_id": "SV-253256r829164_rule",
+          "rule_version": "WN11-SO-000030",
+          "severity": "high",
+          "status": "open",
+          "finding_details": "SCENoApplyLegacyAuditPolicy is 0",
+          "comments": "Regressed after patch",
+          "rule_title": "Audit policy subcategory settings must be forced"
+        },
+        {
+          "group_id": "V-253257",
+          "rule_id": "SV-253257r829167_rule",
+          "rule_version": "WN11-SO-000040",
+          "severity": "medium",
+          "status": "not_a_finding",
+          "finding_details": "Guest account disabled",
+          "comments": "Fixed in sprint 2",
+          "rule_title": "Built-in guest account must be disabled"
+        },
+        {
+          "group_id": "V-253259",
+          "rule_id": "SV-253259r829173_rule",
+          "rule_version": "WN11-SO-000060",
+          "severity": "low",
+          "status": "not_applicable",
+          "finding_details": "Workgroup host",
+          "comments": "Not domain joined",
+          "rule_title": "Domain member secure channel"
+        },
+        {
+          "group_id": "V-253263",
+          "rule_id": "SV-253263r900004_rule",
+          "rule_version": "WN11-SO-000100",
+          "severity": "medium",
+          "status": "not_reviewed",
+          "finding_details": "Pending review",
+          "comments": "New rule in CKLB",
+          "rule_title": "New CKLB manual check"
+        }
+      ]
+    }
+  ]
+}
