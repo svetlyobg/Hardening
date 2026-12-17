@@ -3,6 +3,7 @@
 **Getting started**
 - [Quick Start](Quick-Start)
 - [Бърз старт (БГ)](Quick-Start#бърз-старт-бг)
+- [Desktop GUI (WPF)](GUI)
 
 **Reference**
 - [Parameters](Parameters)

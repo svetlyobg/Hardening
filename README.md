@@ -83,6 +83,10 @@ PowerShell инструменти за одит и втвърдяване (harde
   .\Microsoft\Common\Compare-StigRelease.ps1 -Old .\files\U_MS_Windows_10_V2R2_STIG.zip -New .\files\U_MS_Windows_10_V3R6_STIG.zip -MarkdownPath .\stig-diff.md
   .\Microsoft\Common\Compare-StigRelease.ps1 -OldSettings '.\Microsoft\Windows 11\stig-settings.csv' -NewSettings <temp>\stig-settings.csv
   ```
+- **Графичен интерфейс (WPF GUI, EN/BG):** тънко десктоп приложение върху същите PowerShell скриптове (без допълнителни зависимости; работи на Windows PowerShell 5.1 и PowerShell 7+, включително Windows Home). Поддържа локален одит, интерактивен избор на правила с отметки и риск, преглед (`-WhatIf`), `Apply` с потвърждение, `Rollback`, отдалечен одит по списък с хостове или AD OU (**само Audit** в GUI — за отдалечен Apply/Rollback ползвайте CLI), експорт на HTML/JSON/`.cklb` и drag-and-drop импорт/сравнение/обединяване на резултати. Стартира без администраторски права за одит (с банер и бутон за рестарт като администратор за `Apply`/`Rollback`/Policy одит):
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\Microsoft\GUI\Start-HardeningGui.ps1 -Language bg
+  ```
 - **Двуезичен изход** (`-Language en|bg`) и правила, генерирани директно от официалния DISA STIG XML.
 
 ### Изисквания
@@ -102,6 +106,7 @@ PowerShell инструменти за одит и втвърдяване (harde
 | Страница | Какво ще намерите |
 |---|---|
 | [Бърз старт](https://github.com/svetlyobg/Hardening/wiki/Quick-Start#бърз-старт-бг) | Одит → Преглед → Връщане в три стъпки |
+| [Desktop GUI (WPF)](https://github.com/svetlyobg/Hardening/wiki/GUI) | двуезичен WPF интерфейс за одит, преглед, Apply, Rollback, Remote и Compare/Merge |
 | [Parameters](https://github.com/svetlyobg/Hardening/wiki/Parameters) | всички параметри на `Run-Hardening.ps1` и примери |
 | [Folder Structure](https://github.com/svetlyobg/Hardening/wiki/Folder-Structure) | какво има във всяка папка, къде отиват архивите и отчетите |
 | [Supported Systems and Baselines](https://github.com/svetlyobg/Hardening/wiki/Supported-Systems-and-Baselines) | версии на ОС, допълнителните набори, Entra ID |
@@ -184,6 +189,10 @@ You do not need to know Group Policy or the Windows Registry — the tool detect
   .\Microsoft\Common\Compare-StigRelease.ps1 -Old .\files\U_MS_Windows_10_V2R2_STIG.zip -New .\files\U_MS_Windows_10_V3R6_STIG.zip -MarkdownPath .\stig-diff.md
   .\Microsoft\Common\Compare-StigRelease.ps1 -OldSettings '.\Microsoft\Windows 11\stig-settings.csv' -NewSettings <temp>\stig-settings.csv
   ```
+- **Desktop GUI (WPF, EN/BG):** a thin desktop UI over the existing PowerShell scripts (no extra dependencies; works on Windows PowerShell 5.1 and PowerShell 7+, including Windows Home). Supports local Audit, checkbox-based rule and risk selection, `-WhatIf` preview, confirmed `Apply`, `Rollback`, remote Audit from a host list or AD OU (**Audit only** in the GUI — use the CLI for remote Apply/Rollback), HTML/JSON/`.cklb` export, and drag-and-drop Import/Compare/Merge. Starts non-elevated for read-only Audit and shows a "Restart as Administrator" banner for `Apply`/`Rollback`/Policy audit:
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\Microsoft\GUI\Start-HardeningGui.ps1 -Language en
+  ```
 - **Bilingual output** (`-Language en|bg`) and rules generated directly from the official DISA STIG XML.
 
 ### Requirements
@@ -203,6 +212,7 @@ You do not need to know Group Policy or the Windows Registry — the tool detect
 | Page | What you find there |
 |---|---|
 | [Quick Start](https://github.com/svetlyobg/Hardening/wiki/Quick-Start) | Audit → Review → Rollback in three steps |
+| [Desktop GUI (WPF)](https://github.com/svetlyobg/Hardening/wiki/GUI) | bilingual WPF interface for Audit, Review, Apply, Rollback, Remote, and Compare/Merge |
 | [Parameters](https://github.com/svetlyobg/Hardening/wiki/Parameters) | every `Run-Hardening.ps1` parameter, with examples |
 | [Folder Structure](https://github.com/svetlyobg/Hardening/wiki/Folder-Structure) | what is in each folder, where backups and reports go |
 | [Supported Systems and Baselines](https://github.com/svetlyobg/Hardening/wiki/Supported-Systems-and-Baselines) | OS rule sets, overlay baselines, Entra ID |
