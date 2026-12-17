@@ -964,7 +964,11 @@ function Invoke-GuiChildJob {
         [Parameter(Mandatory)]$JobSpec,
         [bool]$AllowCancel = $true,
         [string]$ResultPath = '',
-        [scriptblock]$OnCompleted
+        # OnCompleted runs later from the timer tick, where the caller's local variables no longer
+        # exist (PowerShell scriptblocks are not closures). Pass everything it needs in Context;
+        # it is handed back as the fourth callback argument.
+        [scriptblock]$OnCompleted,
+        [hashtable]$Context = @{}
     )
     if ($null -ne $script:AppState.ActiveJob) {
         [System.Windows.MessageBox]::Show((Get-GuiText 'JobAlreadyRunning'), (Get-GuiText 'WindowTitle'), 'OK', 'Warning') | Out-Null
@@ -1013,6 +1017,7 @@ function Invoke-GuiChildJob {
         AllowCancel = $AllowCancel
         Cancelled   = $false
         OnCompleted = $OnCompleted
+        Context     = $Context
     }
 
     Sync-GuiActionButton -Enabled $false
@@ -1064,6 +1069,7 @@ $script:JobTimer.Add_Tick({
         $cancelled = $job.Cancelled
         $logText = $job.LogBuffer.ToString()
         $callback = $job.OnCompleted
+        $callbackContext = $job.Context
         try { $job.Process.Dispose() } catch { $null = $_ }
         $script:AppState.ActiveJob = $null
 
@@ -1082,7 +1088,7 @@ $script:JobTimer.Add_Tick({
         Sync-GuiActionButton -Enabled $true
 
         if ($null -ne $callback) {
-            & $callback $exitCode $logText $cancelled
+            & $callback $exitCode $logText $cancelled $callbackContext
         }
         Invoke-NextPendingInspect
     }
@@ -1479,10 +1485,12 @@ function Invoke-GuiLocalAudit {
         return
     }
 
-    Invoke-GuiChildJob -Label (Get-GuiText 'BtnRunAudit') -JobSpec $spec -AllowCancel:$true -OnCompleted {
-        param($exitCode, $logText, $cancelled)
+    Invoke-GuiChildJob -Label (Get-GuiText 'BtnRunAudit') -JobSpec $spec -AllowCancel:$true -Context @{ RunDir = $runDir; PlanPath = $planPath } -OnCompleted {
+        param($exitCode, $logText, $cancelled, $jobContext)
         $null = $logText
         if ($cancelled -or $exitCode -ne 0) { return }
+        $runDir = $jobContext.RunDir
+        $planPath = $jobContext.PlanPath
         $repJson = Join-Path $runDir 'hardening-report.json'
         $repHtml = Join-Path $runDir 'hardening-report.html'
         $script:AppState.LastReportDir = $runDir
@@ -1516,9 +1524,11 @@ function Invoke-NextPendingInspect {
     $resPath = Join-Path $script:SessionDir ("inspect-{0}.json" -f ([guid]::NewGuid().ToString('N').Substring(0, 8)))
     $spec = Get-HardeningGuiJobParameter -Action 'InspectImport' -State @{ Path = $entry.Path; Language = $script:CurrentLanguage } -CommonDir $script:CommonDir
 
-    Invoke-GuiChildJob -Label 'Inspect' -JobSpec $spec -AllowCancel:$true -ResultPath $resPath -OnCompleted {
-        param($exitCode, $logText, $cancelled)
+    Invoke-GuiChildJob -Label 'Inspect' -JobSpec $spec -AllowCancel:$true -ResultPath $resPath -Context @{ ResPath = $resPath; Entry = $entry } -OnCompleted {
+        param($exitCode, $logText, $cancelled, $jobContext)
         $null = $logText
+        $resPath = $jobContext.ResPath
+        $entry = $jobContext.Entry
         if (-not $cancelled -and $exitCode -eq 0 -and (Test-Path -LiteralPath $resPath)) {
             try {
                 $obj = [IO.File]::ReadAllText($resPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
@@ -1909,10 +1919,12 @@ $ctl.BtnRunRemoteAudit.Add_Click({
         return
     }
 
-    Invoke-GuiChildJob -Label (Get-GuiText 'BtnRunRemoteAudit') -JobSpec $spec -AllowCancel:$true -OnCompleted {
-        param($exitCode, $logText, $cancelled)
+    Invoke-GuiChildJob -Label (Get-GuiText 'BtnRunRemoteAudit') -JobSpec $spec -AllowCancel:$true -Context @{ RemDir = $remDir; Hosts = $hosts } -OnCompleted {
+        param($exitCode, $logText, $cancelled, $jobContext)
         $null = $exitCode; $null = $logText
         if ($cancelled) { return }
+        $remDir = $jobContext.RemDir
+        $hosts = @($jobContext.Hosts)
         $script:AppState.LastRemoteReportDir = $remDir
         $rollJson = Join-Path $remDir 'rollup-report.json'
         $rollHtml = Join-Path $remDir 'rollup-report.html'
@@ -1996,10 +2008,11 @@ $ctl.BtnCompare.Add_Click({
         Language    = $script:CurrentLanguage
     } -CommonDir $script:CommonDir
 
-    Invoke-GuiChildJob -Label (Get-GuiText 'BtnCompare') -JobSpec $spec -AllowCancel:$true -OnCompleted {
-        param($exitCode, $logText, $cancelled)
+    Invoke-GuiChildJob -Label (Get-GuiText 'BtnCompare') -JobSpec $spec -AllowCancel:$true -Context @{ CmpDir = $cmpDir } -OnCompleted {
+        param($exitCode, $logText, $cancelled, $jobContext)
         $null = $logText
         if ($cancelled -or $exitCode -ne 0) { return }
+        $cmpDir = $jobContext.CmpDir
         $repJson = Join-Path $cmpDir 'hardening-report.json'
         $repHtml = Join-Path $cmpDir 'hardening-report.html'
         $script:AppState.LastReportDir = $cmpDir
@@ -2033,10 +2046,11 @@ $ctl.BtnMerge.Add_Click({
         Language      = $script:CurrentLanguage
     } -CommonDir $script:CommonDir
 
-    Invoke-GuiChildJob -Label (Get-GuiText 'BtnMerge') -JobSpec $spec -AllowCancel:$true -OnCompleted {
-        param($exitCode, $logText, $cancelled)
+    Invoke-GuiChildJob -Label (Get-GuiText 'BtnMerge') -JobSpec $spec -AllowCancel:$true -Context @{ MrgDir = $mrgDir } -OnCompleted {
+        param($exitCode, $logText, $cancelled, $jobContext)
         $null = $logText
         if ($cancelled -or $exitCode -ne 0) { return }
+        $mrgDir = $jobContext.MrgDir
         $repJson = Join-Path $mrgDir 'hardening-report.json'
         $repHtml = Join-Path $mrgDir 'hardening-report.html'
         $script:AppState.LastReportDir = $mrgDir
@@ -2065,7 +2079,15 @@ $ctl.BtnCancelJob.Add_Click({
 })
 
 $window.Add_Closing({
+    param($closingSender, $closingArgs)
+    $null = $closingSender
     $job = $script:AppState.ActiveJob
+    if ($null -ne $job -and -not $job.AllowCancel -and -not $job.Process.HasExited) {
+        # Apply/Rollback must not lose its stdout pipe half-way through a change.
+        $closingArgs.Cancel = $true
+        [System.Windows.MessageBox]::Show((Get-GuiText 'JobBlocksClose'), (Get-GuiText 'WindowTitle'), 'OK', 'Warning') | Out-Null
+        return
+    }
     if ($null -ne $job -and $job.AllowCancel) {
         try {
             if (-not $job.Process.HasExited) { $job.Process.Kill() }

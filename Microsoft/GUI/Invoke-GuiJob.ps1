@@ -72,9 +72,8 @@ try {
         & $scriptPath @splat
     }
 
-    if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
+    # The engines report failure by throwing (caught below), not by exit code. $LASTEXITCODE here
+    # would only hold the last native tool they ran (auditpol, secedit, icacls...), so ignore it.
     exit 0
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)

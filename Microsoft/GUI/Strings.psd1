@@ -203,6 +203,7 @@
         StatusFinishedError      = 'Finished with exit code {0} in {1}'
         StatusCancelled          = 'Job cancelled by user.'
         JobAlreadyRunning        = 'A job is already running. Wait for it to finish or cancel it.'
+        JobBlocksClose           = 'Apply or Rollback is still changing the system. Wait for it to finish before closing the window.'
     }
     bg = @{
         WindowTitle              = 'Закаляване на Windows (DISA STIG)'
@@ -408,5 +409,6 @@
         StatusFinishedError      = 'Завърши с код {0} за {1}'
         StatusCancelled          = 'Задачата беше прекъсната от потребителя.'
         JobAlreadyRunning        = 'Вече се изпълнява задача. Изчакайте да завърши или я прекъснете.'
+        JobBlocksClose           = 'Apply или Rollback все още променя системата. Изчакайте да завърши, преди да затворите прозореца.'
     }
 }

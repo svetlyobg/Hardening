@@ -66,6 +66,47 @@ Describe 'GUI resources and XAML contract' {
         }
         @($missing).Count | Should -Be 0
     }
+
+    It 'every -OnCompleted callback uses only its own variables, script-scope state or its job Context' {
+        # Callbacks run later from the DispatcherTimer tick: the caller's locals are gone by then
+        # (PowerShell scriptblocks are not closures), so they must come in through -Context.
+        $tokens = $null; $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:GuiScript, [ref]$tokens, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0
+
+        $calls = @($ast.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-GuiChildJob'
+        }, $true))
+        $calls.Count | Should -BeGreaterThan 5
+
+        $allowed = @('null', 'true', 'false', '_', 'args', 'ctl', 'window', 'PSScriptRoot', 'PSCommandPath', 'PID')
+        $offenders = [System.Collections.Generic.List[string]]::new()
+        $callbackCount = 0
+        foreach ($call in $calls) {
+            $els = @($call.CommandElements)
+            for ($i = 0; $i -lt $els.Count - 1; $i++) {
+                if ($els[$i] -isnot [System.Management.Automation.Language.CommandParameterAst] -or $els[$i].ParameterName -ne 'OnCompleted') { continue }
+                $sb = $els[$i + 1]
+                if ($sb -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) { continue }
+                $callbackCount++
+                $body = $sb.ScriptBlock
+                $own = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                foreach ($p in @($body.ParamBlock.Parameters)) { [void]$own.Add($p.Name.VariablePath.UserPath) }
+                foreach ($asg in @($body.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))) {
+                    if ($asg.Left -is [System.Management.Automation.Language.VariableExpressionAst]) { [void]$own.Add($asg.Left.VariablePath.UserPath) }
+                }
+                foreach ($v in @($body.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true))) {
+                    $vp = $v.VariablePath
+                    if (-not $vp.IsUnqualified) { continue }   # $script:, $global:, $env:
+                    if ($own.Contains($vp.UserPath) -or $vp.UserPath -in $allowed) { continue }
+                    $offenders.Add("line $($v.Extent.StartLineNumber): `$$($vp.UserPath)")
+                }
+            }
+        }
+        $callbackCount | Should -BeGreaterThan 5
+        @($offenders) -join '; ' | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Get-HardeningGuiString' {
