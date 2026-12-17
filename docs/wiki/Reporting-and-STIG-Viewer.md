@@ -60,3 +60,7 @@ Collect the `hardening-report.json` files from several computers and build one r
 ## Entra ID
 
 `Invoke-EntraAudit.ps1 -ReportDir <folder>` writes the same three formats for the tenant audit (see [Supported Systems and Baselines](Supported-Systems-and-Baselines#microsoft-entra-id-cloud)).
+
+## Importing, Comparing & Merging External Results
+
+See [Import, Compare & Merge Results](Import-and-Compare-Results) for importing XCCDF / SCC ARF / `.ckl` / `.cklb` / prior JSON reports, diffing two runs (`-CompareWith`), and merging manual checklists (`-MergeExternal`).

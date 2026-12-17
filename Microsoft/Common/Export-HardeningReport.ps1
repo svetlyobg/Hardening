@@ -8,6 +8,12 @@
   Optional *-needs-review.csv files whose rows are exported as not_reviewed in .cklb checklists.
 .PARAMETER MergeReports
   One or more per-machine JSON report files (or glob patterns) to aggregate into a multi-machine rollup report.
+.PARAMETER InputReport
+  Optional path to an existing report or checklist file (hardening-report.json, .ckl, .cklb, XCCDF XML) to load instead of -Rows.
+.PARAMETER CompareWith
+  Optional baseline file (any supported format: XCCDF XML, SCC ARF, .ckl, .cklb, Hardening JSON) to diff against.
+.PARAMETER MergeExternal
+  One or more external result files (.ckl, .cklb, XCCDF XML, SCC ARF) to merge with live results (live scan wins; conflicts are reported).
 .PARAMETER OutDir
   Output directory for generated reports.
 .PARAMETER Format
@@ -16,12 +22,19 @@
   en (default) or bg.
 .EXAMPLE
   .\Export-HardeningReport.ps1 -MergeReports '.\reports\*\hardening-report.json' -OutDir '.\rollup' -Language bg
+.EXAMPLE
+  .\Export-HardeningReport.ps1 -InputReport .\report\hardening-report.json -MergeExternal .\manual.ckl -OutDir .\merged
+.EXAMPLE
+  .\Export-HardeningReport.ps1 -Rows $rows -CompareWith .\last\hardening-report.json -OutDir .\now
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [object[]]$Rows,
     [object[]]$NeedsReviewFiles,
     [string[]]$MergeReports,
+    [string]$InputReport,
+    [string]$CompareWith,
+    [string[]]$MergeExternal,
     [string]$OutDir,
     [ValidateSet('Html', 'Json', 'Cklb')][string[]]$Format = @('Html', 'Json', 'Cklb'),
     [string]$TargetOS = 'Windows',
@@ -47,6 +60,7 @@ function ConvertTo-CklbStatus {
         { $_ -in 'OK', 'APPLIED' }                 { return 'not_a_finding' }
         { $_ -in 'DIFF', 'FAILED', 'EXCEPTION' }   { return 'open' }
         'NOT_APPLICABLE'                           { return 'not_applicable' }
+        'NOT_REVIEWED'                             { return 'not_reviewed' }
         default                                    { return 'not_reviewed' }
     }
 }
@@ -129,7 +143,7 @@ function ConvertTo-NormalizedReportRow {
     } else { '' }
     $reason = if ($Row.PSObject.Properties.Name -contains 'Reason' -and $null -ne $Row.Reason) { "$($Row.Reason)" } else { '' }
 
-    return [pscustomobject]@{
+    $out = [pscustomobject]@{
         Machine     = $machine
         Set         = $setName
         Engine      = $engine
@@ -144,6 +158,12 @@ function ConvertTo-NormalizedReportRow {
         Reason      = $reason
         Description = $desc
     }
+    foreach ($optProp in @('VulnId', 'RuleId', 'Source', 'Comments', 'FindingDetails')) {
+        if ($Row.PSObject.Properties.Name -contains $optProp -and -not [string]::IsNullOrWhiteSpace("$($Row.$optProp)")) {
+            $out | Add-Member -NotePropertyName $optProp -NotePropertyValue "$($Row.$optProp)" -Force
+        }
+    }
+    return $out
 }
 
 function Get-HardeningComplianceSummary {
@@ -225,7 +245,9 @@ function ConvertTo-HardeningReportDocument {
         [string]$Mode = 'Audit',
         [string]$HostName = $env:COMPUTERNAME,
         $Environment,
-        [ValidateSet('en', 'bg')][string]$Language = 'en'
+        [ValidateSet('en', 'bg')][string]$Language = 'en',
+        $Comparison = $null,
+        [object[]]$Conflicts = @()
     )
     $normRows = @($Rows | Where-Object { $null -ne $_ } | ForEach-Object { ConvertTo-NormalizedReportRow -Row $_ -DefaultMachine $HostName })
     $summary = Get-HardeningComplianceSummary -Rows $normRows -HostName $HostName
@@ -243,7 +265,7 @@ function ConvertTo-HardeningReportDocument {
         }
     } else { $null }
 
-    return [pscustomobject]@{
+    $doc = [pscustomobject]@{
         SchemaVersion   = 1
         ReportType      = 'SingleMachine'
         GeneratedAt     = (Get-Date).ToString('o')
@@ -257,6 +279,14 @@ function ConvertTo-HardeningReportDocument {
         TopFailingRules = @()
         Rows            = $normRows
     }
+    if ($null -ne $Comparison) {
+        $doc | Add-Member -NotePropertyName 'Comparison' -NotePropertyValue $Comparison -Force
+    }
+    $conflictList = @($Conflicts | Where-Object { $null -ne $_ })
+    if ($conflictList.Count -gt 0) {
+        $doc | Add-Member -NotePropertyName 'Conflicts' -NotePropertyValue $conflictList -Force
+    }
+    return $doc
 }
 
 function Merge-HardeningMachineReport {
@@ -342,9 +372,27 @@ function ConvertTo-StigChecklistDocument {
         if (-not $bySet.Contains($r.Set)) {
             $bySet[$r.Set] = [System.Collections.Generic.List[object]]::new()
         }
-        $details = "Setting: $($r.Setting)`nCurrent: $(if ($r.Current -eq '') { '<Absent>' } else { $r.Current })`nWanted: $($r.Wanted)`nState: $($r.State)"
-        if ($r.Reason) { $details += "`nReason: $($r.Reason)" }
-        $commentText = if ($r.State -eq 'EXCEPTION' -and $r.Reason) {
+        $rProps = @($r.PSObject.Properties.Name)
+        $extComments = if ($rProps -contains 'Comments' -and -not [string]::IsNullOrWhiteSpace("$($r.Comments)")) { "$($r.Comments)" } else { '' }
+        $extFd = if ($rProps -contains 'FindingDetails' -and -not [string]::IsNullOrWhiteSpace("$($r.FindingDetails)")) { "$($r.FindingDetails)" } else { '' }
+        $extSource = if ($rProps -contains 'Source' -and -not [string]::IsNullOrWhiteSpace("$($r.Source)")) { "$($r.Source)" } else { '' }
+        $extRuleId = if ($rProps -contains 'RuleId' -and -not [string]::IsNullOrWhiteSpace("$($r.RuleId)")) { "$($r.RuleId)" } else { '' }
+
+        $details = if ($extFd) {
+            $extFd
+        } else {
+            $d = "Setting: $($r.Setting)`nCurrent: $(if ($r.Current -eq '') { '<Absent>' } else { $r.Current })`nWanted: $($r.Wanted)`nState: $($r.State)"
+            if ($r.Reason) { $d += "`nReason: $($r.Reason)" }
+            $d
+        }
+        $commentText = if ($r.Engine -eq 'External' -or $extComments) {
+            $parts = [System.Collections.Generic.List[string]]::new()
+            if ($extComments) { $parts.Add($extComments) }
+            if ($extFd -and $extFd -ne $extComments) { $parts.Add("Finding Details: $extFd") }
+            $srcLabel = if ($extSource) { "Source: $extSource" } else { 'Source: External' }
+            $parts.Add($srcLabel)
+            $parts -join ' | '
+        } elseif ($r.State -eq 'EXCEPTION' -and $r.Reason) {
             "Exception: $($r.Reason) | Generated by Hardening ($TargetOS)"
         } elseif ($r.State -eq 'EXCEPTION') {
             "Exception active | Generated by Hardening ($TargetOS)"
@@ -353,7 +401,7 @@ function ConvertTo-StigChecklistDocument {
         }
         $bySet[$r.Set].Add([ordered]@{
             group_id        = $r.Id
-            rule_id         = if ($r.StigId) { $r.StigId } else { $r.Id }
+            rule_id         = if ($extRuleId) { $extRuleId } elseif ($r.StigId) { $r.StigId } else { $r.Id }
             rule_version    = if ($r.StigId) { $r.StigId } else { $r.Id }
             severity        = ConvertTo-CklbSeverity -Severity $r.Severity
             status          = ConvertTo-CklbStatus -State $r.State
@@ -462,6 +510,23 @@ function ConvertTo-HardeningHtmlReport {
             ColFails      = 'Провали (машини)'
             FilterSearch  = 'Търсене (ID, настройка, описание)...'
             FilterAll     = 'Всички статуси'
+            CompareTitle  = 'Сравнение с'
+            CmpNewFail    = 'Нови несъответствия'
+            CmpRemediated = 'Отстранени'
+            CmpStillFail  = 'Все още несъответстващи'
+            CmpUnchanged  = 'Без промяна (ОК)'
+            CmpChanged    = 'Променен статус'
+            CmpAdded      = 'Добавени'
+            CmpRemoved    = 'Премахнати'
+            CmpFilterAll  = 'Всички категории'
+            ColCategory   = 'Категория'
+            ColBaseline   = 'Базов статус'
+            ColCurrentSt  = 'Текущ статус'
+            ConflictsHdr  = 'Конфликти при обединяване с външни резултати'
+            ColLiveState  = 'Жив скан'
+            ColExtState   = 'Външен статус'
+            ColSource     = 'Източник'
+            ColComment    = 'Коментар'
         }
     } else {
         @{
@@ -497,6 +562,23 @@ function ConvertTo-HardeningHtmlReport {
             ColFails      = 'Failing Machines'
             FilterSearch  = 'Search (ID, setting, description)...'
             FilterAll     = 'All states'
+            CompareTitle  = 'Comparison with'
+            CmpNewFail    = 'Newly Failing'
+            CmpRemediated = 'Remediated'
+            CmpStillFail  = 'Still Failing'
+            CmpUnchanged  = 'Unchanged Compliant'
+            CmpChanged    = 'Status Changed'
+            CmpAdded      = 'Added'
+            CmpRemoved    = 'Removed'
+            CmpFilterAll  = 'All categories'
+            ColCategory   = 'Category'
+            ColBaseline   = 'Baseline'
+            ColCurrentSt  = 'Current'
+            ConflictsHdr  = 'External Merge Conflicts'
+            ColLiveState  = 'Live Scan'
+            ColExtState   = 'External'
+            ColSource     = 'Source'
+            ColComment    = 'Comment'
         }
     }
     $stateDisplayMap = if ($Language -eq 'bg') {
@@ -507,6 +589,7 @@ function ConvertTo-HardeningHtmlReport {
             EXCEPTION      = 'ИЗКЛЮЧЕНИЕ'
             FAILED         = 'НЕУСПЕШНО'
             NOT_APPLICABLE = 'НЕПРИЛОЖИМО'
+            NOT_REVIEWED   = 'НЕПРЕГЛЕДАНО'
             SKIPPED        = 'ПРОПУСНАТО'
             NEEDS_ADMIN    = 'НУЖНИ_ПРАВА'
             PENDING_REBOOT = 'ИЗИСКВА_РЕСТАРТ'
@@ -519,10 +602,20 @@ function ConvertTo-HardeningHtmlReport {
             EXCEPTION      = 'EXCEPTION'
             FAILED         = 'FAILED'
             NOT_APPLICABLE = 'NOT_APPLICABLE'
+            NOT_REVIEWED   = 'NOT_REVIEWED'
             SKIPPED        = 'SKIPPED'
             NEEDS_ADMIN    = 'NEEDS_ADMIN'
             PENDING_REBOOT = 'PENDING_REBOOT'
         }
+    }
+    $cmpCategoryMap = @{
+        NewlyFailing       = $t.CmpNewFail
+        Remediated         = $t.CmpRemediated
+        StillFailing       = $t.CmpStillFail
+        UnchangedCompliant = $t.CmpUnchanged
+        StatusChanged      = $t.CmpChanged
+        Added              = $t.CmpAdded
+        Removed            = $t.CmpRemoved
     }
 
     $ov = $ReportDocument.Summary.Overall
@@ -554,7 +647,11 @@ function ConvertTo-HardeningHtmlReport {
   .st-DIFF, .st-SKIPPED, .st-PENDING_REBOOT { background:rgba(234,179,8,.18); color:var(--diff); }
   .st-EXCEPTION { background:rgba(6,182,212,.18); color:var(--exc); }
   .st-FAILED, .st-NEEDS_ADMIN { background:rgba(239,68,68,.18); color:var(--fail); }
-  .st-NOT_APPLICABLE { background:rgba(100,116,139,.25); color:var(--muted); }
+  .st-NOT_APPLICABLE, .st-NOT_REVIEWED { background:rgba(100,116,139,.25); color:var(--muted); }
+  .cat-NewlyFailing { background:rgba(239,68,68,.2); color:var(--fail); }
+  .cat-Remediated { background:rgba(34,197,94,.2); color:var(--ok); }
+  .cat-StillFailing, .cat-StatusChanged { background:rgba(234,179,8,.2); color:var(--diff); }
+  .cat-Added, .cat-Removed { background:rgba(56,189,248,.2); color:var(--accent); }
   .controls { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
   .controls input, .controls select { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:0.86rem; }
 </style>
@@ -612,9 +709,52 @@ function ConvertTo-HardeningHtmlReport {
         }
     }
 
+    # Comparison section (when -CompareWith was used)
+    if ($ReportDocument.PSObject.Properties.Name -contains 'Comparison' -and $null -ne $ReportDocument.Comparison) {
+        $cmp = $ReportDocument.Comparison
+        $cs = $cmp.Summary
+        [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $t.CompareTitle) $(ConvertTo-HtmlEncoded "$($cmp.BaselineLabel)")</h2>")
+        [void]$sb.AppendLine('<div class="cards">')
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpNewFail)</div><div class=`"val`" style=`"color:var(--fail)`">$($cs.NewlyFailing)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpRemediated)</div><div class=`"val`" style=`"color:var(--ok)`">$($cs.Remediated)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpStillFail)</div><div class=`"val`" style=`"color:var(--diff)`">$($cs.StillFailing)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpUnchanged)</div><div class=`"val`" style=`"color:var(--muted)`">$($cs.UnchangedCompliant)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpChanged)</div><div class=`"val`" style=`"color:var(--diff)`">$($cs.StatusChanged)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpAdded) / $(ConvertTo-HtmlEncoded $t.CmpRemoved)</div><div class=`"val`" style=`"color:var(--accent)`">$($cs.Added) / $($cs.Removed)</div></div>")
+        [void]$sb.AppendLine('</div>')
+
+        $cmpRows = @(@($cmp.NewlyFailing) + @($cmp.Remediated) + @($cmp.StatusChanged) + @($cmp.Added) + @($cmp.Removed) + @($cmp.StillFailing))
+        if ($cmpRows.Count -gt 0) {
+            $cmpOptHtml = (@('NewlyFailing', 'Remediated', 'StatusChanged', 'Added', 'Removed', 'StillFailing') | ForEach-Object {
+                "<option value=`"$_`">$(ConvertTo-HtmlEncoded $cmpCategoryMap[$_])</option>"
+            }) -join ''
+            [void]$sb.AppendLine("<div class=`"controls`"><input id=`"cmpQ`" type=`"search`" placeholder=`"$(ConvertTo-HtmlEncoded $t.FilterSearch)`" oninput=`"filterComparison()`"><select id=`"cmpCat`" onchange=`"filterComparison()`"><option value=`"`">$(ConvertTo-HtmlEncoded $t.CmpFilterAll)</option>$cmpOptHtml</select></div>")
+            [void]$sb.AppendLine("<table id=`"comparison`"><thead><tr><th>$(ConvertTo-HtmlEncoded $t.ColCategory)</th><th>$(ConvertTo-HtmlEncoded $t.ColId)</th><th>$(ConvertTo-HtmlEncoded $t.ColSev)</th><th>$(ConvertTo-HtmlEncoded $t.ColBaseline)</th><th>$(ConvertTo-HtmlEncoded $t.ColCurrentSt)</th><th>$(ConvertTo-HtmlEncoded $t.ColDesc)</th></tr></thead><tbody>")
+            foreach ($ci in $cmpRows) {
+                $catLbl = if ($cmpCategoryMap.ContainsKey($ci.Category)) { $cmpCategoryMap[$ci.Category] } else { $ci.Category }
+                $bLbl = if ($ci.BaselineState -and $stateDisplayMap.ContainsKey($ci.BaselineState)) { $stateDisplayMap[$ci.BaselineState] } else { "$($ci.BaselineState)" }
+                $cLbl = if ($ci.CurrentState -and $stateDisplayMap.ContainsKey($ci.CurrentState)) { $stateDisplayMap[$ci.CurrentState] } else { "$($ci.CurrentState)" }
+                [void]$sb.AppendLine("<tr data-cat=`"$(ConvertTo-HtmlEncoded $ci.Category)`"><td><span class=`"badge cat-$(ConvertTo-HtmlEncoded $ci.Category)`">$(ConvertTo-HtmlEncoded $catLbl)</span></td><td>$(ConvertTo-HtmlEncoded "$($ci.Id)")</td><td>$(ConvertTo-HtmlEncoded "$($ci.Severity)")</td><td>$(ConvertTo-HtmlEncoded $bLbl)</td><td>$(ConvertTo-HtmlEncoded $cLbl)</td><td>$(ConvertTo-HtmlEncoded "$($ci.Description)")</td></tr>")
+            }
+            [void]$sb.AppendLine('</tbody></table>')
+        }
+    }
+
+    # External Merge Conflicts section (when -MergeExternal had differing statuses)
+    if ($ReportDocument.PSObject.Properties.Name -contains 'Conflicts' -and @($ReportDocument.Conflicts).Count -gt 0) {
+        [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $t.ConflictsHdr)</h2>")
+        [void]$sb.AppendLine("<table id=`"conflicts`"><thead><tr><th>$(ConvertTo-HtmlEncoded $t.ColId)</th><th>$(ConvertTo-HtmlEncoded $t.ColSev)</th><th>$(ConvertTo-HtmlEncoded $t.ColSet)</th><th>$(ConvertTo-HtmlEncoded $t.ColLiveState)</th><th>$(ConvertTo-HtmlEncoded $t.ColExtState)</th><th>$(ConvertTo-HtmlEncoded $t.ColSource)</th><th>$(ConvertTo-HtmlEncoded $t.ColComment)</th></tr></thead><tbody>")
+        foreach ($cf in @($ReportDocument.Conflicts)) {
+            $lLbl = if ($cf.LiveState -and $stateDisplayMap.ContainsKey($cf.LiveState)) { $stateDisplayMap[$cf.LiveState] } else { "$($cf.LiveState)" }
+            $eLbl = if ($cf.ExternalState -and $stateDisplayMap.ContainsKey($cf.ExternalState)) { $stateDisplayMap[$cf.ExternalState] } else { "$($cf.ExternalState)" }
+            [void]$sb.AppendLine("<tr><td>$(ConvertTo-HtmlEncoded "$($cf.Id)")</td><td>$(ConvertTo-HtmlEncoded "$($cf.Severity)")</td><td>$(ConvertTo-HtmlEncoded "$($cf.Set)")</td><td>$(ConvertTo-HtmlEncoded $lLbl)</td><td>$(ConvertTo-HtmlEncoded $eLbl)</td><td>$(ConvertTo-HtmlEncoded "$($cf.ExternalSource)")</td><td>$(ConvertTo-HtmlEncoded "$($cf.ExternalComment)")</td></tr>")
+        }
+        [void]$sb.AppendLine('</tbody></table>')
+    }
+
     # Detailed findings table with client-side filter
     [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $t.Findings)</h2>")
-    $optStates = @('DIFF', 'EXCEPTION', 'FAILED', 'OK', 'APPLIED', 'NOT_APPLICABLE', 'SKIPPED', 'NEEDS_ADMIN')
+    $optStates = @('DIFF', 'EXCEPTION', 'FAILED', 'OK', 'APPLIED', 'NOT_APPLICABLE', 'NOT_REVIEWED', 'SKIPPED', 'NEEDS_ADMIN')
     $optHtml = ($optStates | ForEach-Object {
         $lbl = if ($stateDisplayMap.ContainsKey($_)) { $stateDisplayMap[$_] } else { $_ }
         "<option value=`"$_`">$(ConvertTo-HtmlEncoded $lbl)</option>"
@@ -632,6 +772,9 @@ function ConvertTo-HardeningHtmlReport {
         } else {
             $r.Description
         }
+        if ($r.PSObject.Properties.Name -contains 'Comments' -and -not [string]::IsNullOrWhiteSpace("$($r.Comments)")) {
+            $descText = if ([string]::IsNullOrWhiteSpace($descText)) { "$($r.Comments)" } else { "$descText [$($r.Comments)]" }
+        }
         [void]$sb.Append("<tr data-state=`"$(ConvertTo-HtmlEncoded $r.State)`">")
         if ($showMachineCol) { [void]$sb.Append("<td>$(ConvertTo-HtmlEncoded $r.Machine)</td>") }
         [void]$sb.Append("<td>$(ConvertTo-HtmlEncoded $r.Set)</td><td>$(ConvertTo-HtmlEncoded $r.Id)</td><td>$(ConvertTo-HtmlEncoded $r.Severity)</td><td><span class=`"badge $stClass`">$(ConvertTo-HtmlEncoded $stLabel)</span></td><td>$(ConvertTo-HtmlEncoded $r.Setting)</td><td>$(ConvertTo-HtmlEncoded $r.Current)</td><td>$(ConvertTo-HtmlEncoded $r.Wanted)</td><td>$(ConvertTo-HtmlEncoded $descText)</td></tr>`r`n")
@@ -648,6 +791,20 @@ function filterRows(){
     var okSt=!st || r.getAttribute('data-state')===st;
     var okQ=!q || r.textContent.toLowerCase().indexOf(q)!==-1;
     r.style.display=(okSt && okQ)?'':'none';
+  }
+}
+function filterComparison(){
+  var qEl=document.getElementById('cmpQ');
+  var cEl=document.getElementById('cmpCat');
+  if(!qEl || !cEl) return;
+  var q=(qEl.value||'').toLowerCase();
+  var cat=cEl.value||'';
+  var trs=document.querySelectorAll('#comparison tbody tr');
+  for(var i=0;i<trs.length;i++){
+    var r=trs[i];
+    var okCat=!cat || r.getAttribute('data-cat')===cat;
+    var okQ=!q || r.textContent.toLowerCase().indexOf(q)!==-1;
+    r.style.display=(okCat && okQ)?'':'none';
   }
 }
 </script>
@@ -672,13 +829,32 @@ function Save-TextFileAtomic {
 
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests
 
+$needsImportHelpers = (
+    -not [string]::IsNullOrWhiteSpace($InputReport) -or
+    -not [string]::IsNullOrWhiteSpace($CompareWith) -or
+    ($MergeExternal -and $MergeExternal.Count -gt 0)
+)
+if ($needsImportHelpers) {
+    $ownParams = @{}
+    foreach ($pn in $MyInvocation.MyCommand.Parameters.Keys) {
+        $pv = Get-Variable -Name $pn -Scope Local -ErrorAction SilentlyContinue
+        if ($null -ne $pv) { $ownParams[$pn] = $pv.Value }
+    }
+    . (Join-Path $PSScriptRoot 'Import-HardeningResults.ps1')
+    foreach ($kv in $ownParams.GetEnumerator()) {
+        Set-Variable -Name $kv.Key -Value $kv.Value -Scope Local -WhatIf:$false -Confirm:$false
+    }
+}
+
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
     $OutDir = Join-Path $PSScriptRoot ("report-{0}-{1}" -f ($TargetOS -replace '\s+', ''), $stamp)
+} else {
+    $OutDir = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir))
 }
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $written = [System.Collections.Generic.List[string]]::new()
+$actionWrite = if ($Language -eq 'bg') { 'Запис на отчет' } else { 'Write report' }
 
 if ($MergeReports -and $MergeReports.Count -gt 0) {
     $resolvedFiles = @($MergeReports | ForEach-Object { Get-ChildItem -Path $_ -File -ErrorAction SilentlyContinue } | Sort-Object FullName -Unique)
@@ -690,25 +866,78 @@ if ($MergeReports -and $MergeReports.Count -gt 0) {
     $doc = Merge-HardeningMachineReport -Reports $loaded -Language $Language
     if ($Format -contains 'Json') {
         $p = Join-Path $OutDir 'rollup-report.json'
-        Save-TextFileAtomic -Path $p -Content ($doc | ConvertTo-Json -Depth 10)
-        $written.Add($p)
+        if ($PSCmdlet.ShouldProcess($p, $actionWrite)) {
+            Save-TextFileAtomic -Path $p -Content ($doc | ConvertTo-Json -Depth 10)
+            $written.Add($p)
+        }
     }
     if ($Format -contains 'Html') {
         $p = Join-Path $OutDir 'rollup-report.html'
-        Save-TextFileAtomic -Path $p -Content (ConvertTo-HardeningHtmlReport -ReportDocument $doc -Language $Language)
-        $written.Add($p)
+        if ($PSCmdlet.ShouldProcess($p, $actionWrite)) {
+            Save-TextFileAtomic -Path $p -Content (ConvertTo-HardeningHtmlReport -ReportDocument $doc -Language $Language)
+            $written.Add($p)
+        }
     }
 } else {
-    $doc = ConvertTo-HardeningReportDocument -Rows $Rows -TargetOS $TargetOS -ProfileName $ProfileName -Mode $Mode -HostName $HostName -Environment $Environment -Language $Language
+    $effectiveRows = @($Rows)
+    $currentLabel = "$HostName ($TargetOS)"
+
+    if (-not [string]::IsNullOrWhiteSpace($InputReport)) {
+        $imported = Import-HardeningResult -Path $InputReport -Language $Language
+        $effectiveRows = @($imported.Rows)
+        $currentLabel = [IO.Path]::GetFileName($imported.SourcePath)
+        if (-not $PSBoundParameters.ContainsKey('HostName') -and -not [string]::IsNullOrWhiteSpace($imported.HostName)) {
+            $HostName = $imported.HostName
+        }
+        if (-not $PSBoundParameters.ContainsKey('TargetOS') -and -not [string]::IsNullOrWhiteSpace($imported.TargetOS)) {
+            $TargetOS = $imported.TargetOS
+        }
+        if (-not $PSBoundParameters.ContainsKey('ProfileName') -and -not [string]::IsNullOrWhiteSpace($imported.Profile)) {
+            $ProfileName = $imported.Profile
+        }
+        if (-not $PSBoundParameters.ContainsKey('Mode') -and -not [string]::IsNullOrWhiteSpace($imported.Mode)) {
+            $Mode = $imported.Mode
+        }
+        if (-not $PSBoundParameters.ContainsKey('Environment') -and $imported.PSObject.Properties.Name -contains 'Environment' -and $null -ne $imported.Environment) {
+            $Environment = $imported.Environment
+        }
+    }
+
+    $conflicts = @()
+    if ($MergeExternal -and $MergeExternal.Count -gt 0) {
+        $allExtRows = [System.Collections.Generic.List[object]]::new()
+        foreach ($extFile in @($MergeExternal)) {
+            if ([string]::IsNullOrWhiteSpace($extFile)) { continue }
+            $extData = Import-HardeningResult -Path $extFile -Language $Language
+            foreach ($er in @($extData.Rows)) { $allExtRows.Add($er) }
+        }
+        $mergedExt = Merge-HardeningExternalResult -LiveRows $effectiveRows -ExternalRows @($allExtRows) -Language $Language
+        $effectiveRows = @($mergedExt.Rows)
+        $conflicts = @($mergedExt.Conflicts)
+    }
+
+    $comparison = $null
+    if (-not [string]::IsNullOrWhiteSpace($CompareWith)) {
+        $baseline = Import-HardeningResult -Path $CompareWith -Language $Language
+        $baseLabel = [IO.Path]::GetFileName($baseline.SourcePath)
+        $comparison = Compare-HardeningResult -Baseline $baseline.Rows -Current $effectiveRows -BaselineLabel $baseLabel -CurrentLabel $currentLabel -Language $Language
+        Write-HardeningComparisonConsole -Comparison $comparison -Language $Language
+    }
+
+    $doc = ConvertTo-HardeningReportDocument -Rows $effectiveRows -TargetOS $TargetOS -ProfileName $ProfileName -Mode $Mode -HostName $HostName -Environment $Environment -Language $Language -Comparison $comparison -Conflicts $conflicts
     if ($Format -contains 'Json') {
         $p = Join-Path $OutDir 'hardening-report.json'
-        Save-TextFileAtomic -Path $p -Content ($doc | ConvertTo-Json -Depth 10)
-        $written.Add($p)
+        if ($PSCmdlet.ShouldProcess($p, $actionWrite)) {
+            Save-TextFileAtomic -Path $p -Content ($doc | ConvertTo-Json -Depth 10)
+            $written.Add($p)
+        }
     }
     if ($Format -contains 'Html') {
         $p = Join-Path $OutDir 'hardening-report.html'
-        Save-TextFileAtomic -Path $p -Content (ConvertTo-HardeningHtmlReport -ReportDocument $doc -Language $Language)
-        $written.Add($p)
+        if ($PSCmdlet.ShouldProcess($p, $actionWrite)) {
+            Save-TextFileAtomic -Path $p -Content (ConvertTo-HardeningHtmlReport -ReportDocument $doc -Language $Language)
+            $written.Add($p)
+        }
     }
     if ($Format -contains 'Cklb') {
         $nrRows = [System.Collections.Generic.List[object]]::new()
@@ -723,16 +952,20 @@ if ($MergeReports -and $MergeReports.Count -gt 0) {
                 }
             }
         }
-        $cklb = ConvertTo-StigChecklistDocument -Rows $Rows -NeedsReviewRows @($nrRows) -TargetOS $TargetOS -HostName $HostName -Environment $Environment
+        $cklb = ConvertTo-StigChecklistDocument -Rows $effectiveRows -NeedsReviewRows @($nrRows) -TargetOS $TargetOS -HostName $HostName -Environment $Environment
         $p = Join-Path $OutDir ("{0}-{1}.cklb" -f $HostName, ($TargetOS -replace '\s+', ''))
-        Save-TextFileAtomic -Path $p -Content ($cklb | ConvertTo-Json -Depth 10)
-        $written.Add($p)
+        if ($PSCmdlet.ShouldProcess($p, $actionWrite)) {
+            Save-TextFileAtomic -Path $p -Content ($cklb | ConvertTo-Json -Depth 10)
+            $written.Add($p)
+        }
     }
 }
 
-$savedMsg = if ($Language -eq 'bg') { "Отчетите са записани в: $OutDir" } else { "Reports saved to: $OutDir" }
-Write-Host $savedMsg -ForegroundColor Cyan
-foreach ($w in $written) { Write-Host "  - $w" -ForegroundColor Gray }
+if ($written.Count -gt 0) {
+    $savedMsg = if ($Language -eq 'bg') { "Отчетите са записани в: $OutDir" } else { "Reports saved to: $OutDir" }
+    Write-Host $savedMsg -ForegroundColor Cyan
+    foreach ($w in $written) { Write-Host "  - $w" -ForegroundColor Gray }
+}
 
 if ($PassThru) {
     [pscustomobject]@{

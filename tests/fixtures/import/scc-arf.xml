@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<arf:asset-report-collection xmlns:arf="http://scap.nist.gov/schema/asset-reporting-format/1.1"
+                             xmlns:ai="http://scap.nist.gov/schema/asset-identification/1.1"
+                             xmlns:xccdf="http://checklists.nist.gov/xccdf/1.2">
+  <arf:report-requests>
+    <arf:report-request id="req-1">
+      <arf:content>
+        <xccdf:Benchmark id="xccdf_mil.disa.stig_benchmark_Windows_11_STIG">
+          <xccdf:title>SCC Windows 11 STIG</xccdf:title>
+          <xccdf:Group id="xccdf_mil.disa.stig_group_V-253256">
+            <xccdf:Rule id="xccdf_mil.disa.stig_rule_SV-253256r829164_rule" severity="high">
+              <xccdf:version>WN11-SO-000030</xccdf:version>
+              <xccdf:title>Audit policy subcategory settings must be forced</xccdf:title>
+            </xccdf:Rule>
+          </xccdf:Group>
+          <xccdf:Group id="xccdf_mil.disa.stig_group_V-253257">
+            <xccdf:Rule id="xccdf_mil.disa.stig_rule_SV-253257r829167_rule" severity="medium">
+              <xccdf:version>WN11-SO-000040</xccdf:version>
+              <xccdf:title>Built-in guest account must be disabled</xccdf:title>
+            </xccdf:Rule>
+          </xccdf:Group>
+          <xccdf:Group id="xccdf_mil.disa.stig_group_V-253262">
+            <xccdf:Rule id="xccdf_mil.disa.stig_rule_SV-253262r829182_rule" severity="low">
+              <xccdf:version>WN11-SO-000090</xccdf:version>
+              <xccdf:title>Legacy rule removed in newer scan</xccdf:title>
+            </xccdf:Rule>
+          </xccdf:Group>
+        </xccdf:Benchmark>
+      </arf:content>
+    </arf:report-request>
+  </arf:report-requests>
+  <arf:assets>
+    <arf:asset id="asset-1">
+      <ai:computing-device>
+        <ai:fqdn>lab-wkstn-01.example.local</ai:fqdn>
+      </ai:computing-device>
+    </arf:asset>
+  </arf:assets>
+  <arf:reports>
+    <arf:report id="rep-1">
+      <arf:content>
+        <xccdf:TestResult id="tr-scc-1">
+          <xccdf:target>LAB-WKSTN-01</xccdf:target>
+          <xccdf:rule-result idref="xccdf_mil.disa.stig_rule_SV-253256r829164_rule" severity="high">
+            <xccdf:result>pass</xccdf:result>
+          </xccdf:rule-result>
+          <xccdf:rule-result idref="xccdf_mil.disa.stig_rule_SV-253257r829167_rule" severity="medium">
+            <xccdf:result>fail</xccdf:result>
+          </xccdf:rule-result>
+          <xccdf:rule-result idref="xccdf_mil.disa.stig_rule_SV-253262r829182_rule" severity="low">
+            <xccdf:result>pass</xccdf:result>
+          </xccdf:rule-result>
+        </xccdf:TestResult>
+      </arf:content>
+    </arf:report>
+  </arf:reports>
+</arf:asset-report-collection>
