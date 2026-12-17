@@ -8,6 +8,7 @@ PowerShell tooling that audits and hardens Windows against the DISA STIG. No bui
 |---|---|---|
 | `Microsoft/Windows 10`, `Windows 11`, `Windows Server 2016/2019/2022/2025` | per-OS `Run-Hardening.ps1` wrapper + generated rule CSVs | `Microsoft/Common/CLAUDE.md` |
 | `Microsoft/Common/` | engines (Registry, Policy, Modular, Review/Plan), environment detection, profiles, reports, GPO/Intune export, STIG converters | `Microsoft/Common/CLAUDE.md` |
+| `Microsoft/GUI/` | thin bilingual (EN/BG) WPF desktop UI (`Start-HardeningGui.ps1`, `MainWindow.xaml`, `Strings.psd1`, `Invoke-GuiJob.ps1`); runs engines in child processes via `Invoke-GuiJob.ps1`, no check/report logic of its own; session output in `Microsoft/Common/gui-*/` | - |
 | `Microsoft/Common/Providers/` | modular providers (Service, Feature, Firewall, Defender, IIS, Exchange, SQL, MySQL, ...) | `Microsoft/Common/Providers/CLAUDE.md` |
 | `Microsoft/Baselines/<Name>/` | OS-independent overlay STIGs (Firewall, Defender, browsers, Office, IIS, SQL, ...) | `Microsoft/Baselines/CLAUDE.md` |
 | `Microsoft/EntraID/` | standalone read-only Entra ID STIG V1R2 audit (`Invoke-EntraAudit.ps1` + `entra-stig-rules.csv`: 10 rules `ENTR-ID-000030`–`ENTR-ID-003350`, `Invoke-MgGraphRequest` with read-only scopes, `-ReportDir` → `Common/Export-HardeningReport.ps1`) | - |

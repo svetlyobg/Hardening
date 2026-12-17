@@ -12,6 +12,7 @@ PowerShell tooling that **audits and hardens Windows against the DISA STIG**: Wi
 | Page | What you find there |
 |---|---|
 | [Quick Start](Quick-Start) | Audit → Review → Rollback in three steps (EN / BG) |
+| [Desktop GUI (WPF)](GUI) | bilingual WPF interface for Audit, Review, Apply, Rollback, Remote, and Compare/Merge |
 | [Parameters](Parameters) | every `Run-Hardening.ps1` parameter, examples, what cannot be combined |
 | [Folder Structure](Folder-Structure) | what is in each folder, where backups and reports go |
 | [Supported Systems and Baselines](Supported-Systems-and-Baselines) | OS rule sets, the 16 overlay baselines, Entra ID |
