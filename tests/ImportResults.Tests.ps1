@@ -209,6 +209,33 @@ Describe 'External results import, Diff, and Merge (issue #14)' {
             @($lookup.Entries).Count | Should -Be 1
             $lookup.ByVulnId['V-253256'].State | Should -Be 'OK'
         }
+
+        It 'aggregates split -N rows from an external file without a duplicate warning' {
+            $extRows = @(
+                [pscustomobject]@{ Engine = 'External'; Id = 'V-253256-1'; State = 'OK'; Severity = 'CAT1' }
+                [pscustomobject]@{ Engine = 'External'; Id = 'V-253256-2'; State = 'DIFF'; Severity = 'CAT1' }
+            )
+            $warnings = $null
+            $lookup = ConvertTo-HardeningResultLookup -Rows $extRows -WarningVariable warnings -WarningAction SilentlyContinue
+            @($warnings).Count | Should -Be 0
+            @($lookup.Entries).Count | Should -Be 1
+            $lookup.ByVulnId['V-253256'].State | Should -Be 'DIFF'
+        }
+
+        It 'compares a Hardening JSON report with its own .cklb as unchanged (no NewlyFailing)' {
+            $json = Join-Path $script:fixturesDir 'hardening-report-new.json'
+            $out = Join-Path $TestDrive 'self-cklb'
+            & $script:exportScript -InputReport $json -OutDir $out -Format Cklb 6>$null | Out-Null
+            $cklb = @(Get-ChildItem -Path $out -Filter '*.cklb')[0].FullName
+            $base = Import-HardeningResult -Path $cklb
+            $curr = Import-HardeningResult -Path $json
+            $cmp = Compare-HardeningResult -Baseline $base.Rows -Current $curr.Rows -WarningAction SilentlyContinue
+            $cmp.Summary.NewlyFailing | Should -Be 0
+            $cmp.Summary.Remediated | Should -Be 0
+            $cmp.Summary.Added | Should -Be 0
+            $cmp.Summary.Removed | Should -Be 0
+            @($cmp.StillFailing | Where-Object { $_.Id -like 'V-253256*' }).Count | Should -Be 1
+        }
     }
 
     Context 'Diff mode (Compare-HardeningResult)' {

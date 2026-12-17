@@ -905,7 +905,9 @@ function ConvertTo-HardeningResultLookup {
 
         $engine = if ($rowProps -contains 'Engine' -and -not [string]::IsNullOrWhiteSpace("$($row.Engine)")) { "$($row.Engine)".Trim() } else { 'Registry' }
         $effPolicy = if ($DuplicatePolicy -eq 'Auto') {
-            if ($engine -eq 'External') { 'FirstWins' } else { 'Aggregate' }
+            # Split multi-value rules (V-xxxxx-1, V-xxxxx-2, as Hardening's own .cklb writes them)
+            # are parts of one rule and aggregate; only an exact duplicate in an external file is first-wins.
+            if ($engine -ne 'External' -or $rowId -match '(?i)^V-\d+-\d+$') { 'Aggregate' } else { 'FirstWins' }
         } else {
             $DuplicatePolicy
         }
