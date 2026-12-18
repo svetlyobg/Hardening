@@ -6,6 +6,8 @@
   Creates an appcmd / applicationHost.config backup before applying changes.
 #>
 
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'Get-HardeningString.ps1')
+
 function Get-IISProviderInfo {
     @{
         Name          = 'IIS'
@@ -205,10 +207,8 @@ function Get-IisAuditOnlyReason {
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
     if ($Section.Trim() -imatch '(^|/)security/requestFiltering$' -and $Property.Trim() -ieq 'fileExtensions.allowUnlisted') {
-        if ($Language -eq 'bg') {
-            return 'Само проверка (Audit-only): allowUnlisted=false без списък с разрешени разширения блокира всички файлове (HTTP 404.7). Добавете разширенията на сайта в requestFiltering/fileExtensions и задайте стойността ръчно.'
-        }
-        return 'Audit-only check: allowUnlisted=false without a list of allowed extensions blocks every file (HTTP 404.7). Add the site''s extensions to requestFiltering/fileExtensions and set it manually.'
+        $text = Get-HardeningStringTable -Name 'Providers' -Language $Language
+        return $text.IisAllowUnlistedAuditOnly
     }
     return $null
 }
@@ -610,16 +610,14 @@ function Set-IISState {
         else { 'en' }
     } else { 'en' }
 
+    $uiLang = if ($lang -eq 'bg') { 'bg' } else { 'en' }
+
     if ($parsed.Scope -in 'SamplePaths', 'PathAcl') {
-        $reason = if ($lang -eq 'bg') {
-            'Само проверка (Audit-only): изтриването на примерни файлове и промяната на NTFS права се извършват ръчно.'
-        } else {
-            'Audit-only check: removing sample files and modifying NTFS ACLs require manual remediation.'
-        }
-        return @{ Skipped = $true; Reason = $reason }
+        $text = Get-HardeningStringTable -Name 'Providers' -Language $uiLang
+        return @{ Skipped = $true; Reason = $text.IisSampleOrAclAuditOnly }
     }
 
-    $auditOnly = Get-IisAuditOnlyReason -Section $parsed.Section -Property "$($Rule.Property)" -Language $(if ($lang -eq 'bg') { 'bg' } else { 'en' })
+    $auditOnly = Get-IisAuditOnlyReason -Section $parsed.Section -Property "$($Rule.Property)" -Language $uiLang
     if ($auditOnly) {
         Write-Warning "$($Rule.Id): $auditOnly"
         return @{ Skipped = $true; Reason = $auditOnly }

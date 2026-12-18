@@ -4,6 +4,8 @@
   Includes a remote-access safety guard so Apply never blocks active WinRM/RDP sessions.
 #>
 
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'Get-HardeningString.ps1')
+
 function Get-FirewallProviderInfo {
     @{
         Name          = 'Firewall'
@@ -191,14 +193,11 @@ function Set-FirewallState {
     } else {
         Test-RemoteSessionActive
     }
-    $lang = if ($Context -and $Context.Language) { $Context.Language } else { 'en' }
+    $lang = if ($Context -and $Context.Language -eq 'bg') { 'bg' } else { 'en' }
 
     if (Test-FirewallRemoteAccessRisk -Rule $Rule -RemoteAccessInUse $remoteActive -Current $Current) {
-        $reason = if ($lang -eq 'bg') {
-            "Пропуснато за безопасност: активна е отдалечена сесия (RDP/WinRM) и промяната на $($Rule.Target).$($Rule.Property) може да прекъсне достъпа."
-        } else {
-            "Skipped for safety: active remote session (RDP/WinRM) detected and changing $($Rule.Target).$($Rule.Property) could block remote access."
-        }
+        $text = Get-HardeningStringTable -Name 'Providers' -Language $lang
+        $reason = $text.FirewallRemoteAccessSkipped -f $Rule.Target, $Rule.Property
         Write-Warning $reason
         return @{ Skipped = $true; Reason = $reason }
     }

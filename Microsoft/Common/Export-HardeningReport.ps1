@@ -47,6 +47,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
+
 # ---------- pure helpers (unit-testable; dot-source guard below) ----------
 function ConvertTo-HtmlEncoded {
     param([string]$Text)
@@ -476,146 +478,27 @@ function ConvertTo-HardeningHtmlReport {
         [Parameter(Mandatory)]$ReportDocument,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $t = if ($Language -eq 'bg') {
-        @{
-            Title         = 'Отчет за съответствие (Windows Hardening)'
-            Generated     = 'Генериран'
-            Host          = 'Машина'
-            TargetOS      = 'Целева ОС'
-            Profile       = 'Профил'
-            Mode          = 'Режим'
-            Compliance    = 'Съответствие'
-            Compliant     = 'Съответстващи'
-            NonCompliant  = 'Несъответстващи'
-            Excepted      = 'Изключения'
-            NotApplicable = 'Неприложими'
-            NotReviewed   = 'Непрегледани'
-            BySeverity    = 'Съответствие по критичност (CAT1 / CAT2 / CAT3)'
-            BySet         = 'Съответствие по набор (Baseline)'
-            ByMachine     = 'Съответствие по машина'
-            TopFailing    = 'Най-често провалящи се правила'
-            Findings      = 'Детайлни резултати'
-            ColSev        = 'Крит.'
-            ColSet        = 'Набор'
-            ColMachine    = 'Машина'
-            ColId         = 'ID'
-            ColState      = 'Статус'
-            ColSetting    = 'Настройка'
-            ColCurrent    = 'Текущо'
-            ColWanted     = 'Изисквано'
-            ColDesc       = 'Описание'
-            ColTotal      = 'Общо'
-            ColExc        = 'Изкл.'
-            ColPct        = '%'
-            ColFails      = 'Провали (машини)'
-            FilterSearch  = 'Търсене (ID, настройка, описание)...'
-            FilterAll     = 'Всички статуси'
-            CompareTitle  = 'Сравнение с'
-            CmpNewFail    = 'Нови несъответствия'
-            CmpRemediated = 'Отстранени'
-            CmpStillFail  = 'Все още несъответстващи'
-            CmpUnchanged  = 'Без промяна (ОК)'
-            CmpChanged    = 'Променен статус'
-            CmpAdded      = 'Добавени'
-            CmpRemoved    = 'Премахнати'
-            CmpFilterAll  = 'Всички категории'
-            ColCategory   = 'Категория'
-            ColBaseline   = 'Базов статус'
-            ColCurrentSt  = 'Текущ статус'
-            ConflictsHdr  = 'Конфликти при обединяване с външни резултати'
-            ColLiveState  = 'Жив скан'
-            ColExtState   = 'Външен статус'
-            ColSource     = 'Източник'
-            ColComment    = 'Коментар'
-        }
-    } else {
-        @{
-            Title         = 'Windows Hardening Compliance Report'
-            Generated     = 'Generated'
-            Host          = 'Host'
-            TargetOS      = 'Target OS'
-            Profile       = 'Profile'
-            Mode          = 'Mode'
-            Compliance    = 'Compliance'
-            Compliant     = 'Compliant'
-            NonCompliant  = 'Non-Compliant'
-            Excepted      = 'Excepted'
-            NotApplicable = 'Not Applicable'
-            NotReviewed   = 'Not Reviewed'
-            BySeverity    = 'Compliance by Severity (CAT1 / CAT2 / CAT3)'
-            BySet         = 'Compliance by Baseline Set'
-            ByMachine     = 'Compliance by Machine'
-            TopFailing    = 'Most Frequently Failing Rules'
-            Findings      = 'Detailed Findings'
-            ColSev        = 'Sev'
-            ColSet        = 'Set'
-            ColMachine    = 'Machine'
-            ColId         = 'ID'
-            ColState      = 'State'
-            ColSetting    = 'Setting'
-            ColCurrent    = 'Current'
-            ColWanted     = 'Wanted'
-            ColDesc       = 'Description'
-            ColTotal      = 'Total'
-            ColExc        = 'Exc'
-            ColPct        = '%'
-            ColFails      = 'Failing Machines'
-            FilterSearch  = 'Search (ID, setting, description)...'
-            FilterAll     = 'All states'
-            CompareTitle  = 'Comparison with'
-            CmpNewFail    = 'Newly Failing'
-            CmpRemediated = 'Remediated'
-            CmpStillFail  = 'Still Failing'
-            CmpUnchanged  = 'Unchanged Compliant'
-            CmpChanged    = 'Status Changed'
-            CmpAdded      = 'Added'
-            CmpRemoved    = 'Removed'
-            CmpFilterAll  = 'All categories'
-            ColCategory   = 'Category'
-            ColBaseline   = 'Baseline'
-            ColCurrentSt  = 'Current'
-            ConflictsHdr  = 'External Merge Conflicts'
-            ColLiveState  = 'Live Scan'
-            ColExtState   = 'External'
-            ColSource     = 'Source'
-            ColComment    = 'Comment'
-        }
-    }
-    $stateDisplayMap = if ($Language -eq 'bg') {
-        @{
-            OK             = 'ОК'
-            APPLIED        = 'ПРИЛОЖЕНО'
-            DIFF           = 'РАЗЛИКА'
-            EXCEPTION      = 'ИЗКЛЮЧЕНИЕ'
-            FAILED         = 'НЕУСПЕШНО'
-            NOT_APPLICABLE = 'НЕПРИЛОЖИМО'
-            NOT_REVIEWED   = 'НЕПРЕГЛЕДАНО'
-            SKIPPED        = 'ПРОПУСНАТО'
-            NEEDS_ADMIN    = 'НУЖНИ_ПРАВА'
-            PENDING_REBOOT = 'ИЗИСКВА_РЕСТАРТ'
-        }
-    } else {
-        @{
-            OK             = 'OK'
-            APPLIED        = 'APPLIED'
-            DIFF           = 'DIFF'
-            EXCEPTION      = 'EXCEPTION'
-            FAILED         = 'FAILED'
-            NOT_APPLICABLE = 'NOT_APPLICABLE'
-            NOT_REVIEWED   = 'NOT_REVIEWED'
-            SKIPPED        = 'SKIPPED'
-            NEEDS_ADMIN    = 'NEEDS_ADMIN'
-            PENDING_REBOOT = 'PENDING_REBOOT'
-        }
+    $text = Get-HardeningStringTable -Name 'Report' -Language $Language
+    $stateDisplayMap = @{
+        OK             = $text.StateOk
+        APPLIED        = $text.StateApplied
+        DIFF           = $text.StateDiff
+        EXCEPTION      = $text.StateException
+        FAILED         = $text.StateFailed
+        NOT_APPLICABLE = $text.StateNotApplicable
+        NOT_REVIEWED   = $text.StateNotReviewed
+        SKIPPED        = $text.StateSkipped
+        NEEDS_ADMIN    = $text.StateNeedsAdmin
+        PENDING_REBOOT = $text.StatePendingReboot
     }
     $cmpCategoryMap = @{
-        NewlyFailing       = $t.CmpNewFail
-        Remediated         = $t.CmpRemediated
-        StillFailing       = $t.CmpStillFail
-        UnchangedCompliant = $t.CmpUnchanged
-        StatusChanged      = $t.CmpChanged
-        Added              = $t.CmpAdded
-        Removed            = $t.CmpRemoved
+        NewlyFailing       = $text.CmpNewFail
+        Remediated         = $text.CmpRemediated
+        StillFailing       = $text.CmpStillFail
+        UnchangedCompliant = $text.CmpUnchanged
+        StatusChanged      = $text.CmpChanged
+        Added              = $text.CmpAdded
+        Removed            = $text.CmpRemoved
     }
 
     $ov = $ReportDocument.Summary.Overall
@@ -623,7 +506,7 @@ function ConvertTo-HardeningHtmlReport {
     [void]$sb.AppendLine('<!DOCTYPE html>')
     [void]$sb.AppendLine("<html lang=`"$Language`">")
     [void]$sb.AppendLine('<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">')
-    [void]$sb.AppendLine("<title>$(ConvertTo-HtmlEncoded $t.Title) - $(ConvertTo-HtmlEncoded "$($ReportDocument.ComputerName)")</title>")
+    [void]$sb.AppendLine("<title>$(ConvertTo-HtmlEncoded $text.Title) - $(ConvertTo-HtmlEncoded "$($ReportDocument.ComputerName)")</title>")
     [void]$sb.AppendLine(@'
 <style>
   :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --ok:#22c55e; --diff:#eab308; --exc:#06b6d4; --fail:#ef4444; --na:#64748b; --accent:#38bdf8; }
@@ -657,33 +540,33 @@ function ConvertTo-HardeningHtmlReport {
 </style>
 '@)
     [void]$sb.AppendLine('</head><body>')
-    [void]$sb.AppendLine("<h1>$(ConvertTo-HtmlEncoded $t.Title)</h1>")
-    $metaLine = "$($t.Host): $($ReportDocument.ComputerName) | $($t.TargetOS): $($ReportDocument.TargetOS) | $($t.Mode): $($ReportDocument.Mode)"
-    if ($ReportDocument.Profile) { $metaLine += " | $($t.Profile): $($ReportDocument.Profile)" }
-    $metaLine += " | $($t.Generated): $($ReportDocument.GeneratedAt)"
+    [void]$sb.AppendLine("<h1>$(ConvertTo-HtmlEncoded $text.Title)</h1>")
+    $metaLine = "$($text.Host): $($ReportDocument.ComputerName) | $($text.TargetOS): $($ReportDocument.TargetOS) | $($text.Mode): $($ReportDocument.Mode)"
+    if ($ReportDocument.Profile) { $metaLine += " | $($text.Profile): $($ReportDocument.Profile)" }
+    $metaLine += " | $($text.Generated): $($ReportDocument.GeneratedAt)"
     [void]$sb.AppendLine("<div class=`"meta`">$(ConvertTo-HtmlEncoded $metaLine)</div>")
 
     # Summary cards
     [void]$sb.AppendLine('<div class="cards">')
-    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.Compliance)</div><div class=`"val`" style=`"color:var(--accent)`">$($ov.CompliancePercent)%</div></div>")
-    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.Compliant)</div><div class=`"val`" style=`"color:var(--ok)`">$($ov.Compliant)</div></div>")
-    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.NonCompliant)</div><div class=`"val`" style=`"color:var(--diff)`">$($ov.NonCompliant)</div></div>")
+    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.Compliance)</div><div class=`"val`" style=`"color:var(--accent)`">$($ov.CompliancePercent)%</div></div>")
+    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.Compliant)</div><div class=`"val`" style=`"color:var(--ok)`">$($ov.Compliant)</div></div>")
+    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.NonCompliant)</div><div class=`"val`" style=`"color:var(--diff)`">$($ov.NonCompliant)</div></div>")
     $ovExc = if ($ov.PSObject.Properties.Name -contains 'Excepted') { $ov.Excepted } else { 0 }
-    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.Excepted)</div><div class=`"val`" style=`"color:var(--exc)`">$ovExc</div></div>")
-    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.NotApplicable)</div><div class=`"val`" style=`"color:var(--muted)`">$($ov.NotApplicable)</div></div>")
-    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.NotReviewed)</div><div class=`"val`">$($ov.NotReviewed)</div></div>")
+    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.Excepted)</div><div class=`"val`" style=`"color:var(--exc)`">$ovExc</div></div>")
+    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.NotApplicable)</div><div class=`"val`" style=`"color:var(--muted)`">$($ov.NotApplicable)</div></div>")
+    [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.NotReviewed)</div><div class=`"val`">$($ov.NotReviewed)</div></div>")
     [void]$sb.AppendLine('</div>')
 
     # CAT1/2/3 and Set breakdown side-by-side
     [void]$sb.AppendLine('<div class="grid2"><div>')
-    [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $t.BySeverity)</h2>")
-    [void]$sb.AppendLine("<table><thead><tr><th>$(ConvertTo-HtmlEncoded $t.ColSev)</th><th>$(ConvertTo-HtmlEncoded $t.ColTotal)</th><th>OK</th><th>DIFF</th><th>$(ConvertTo-HtmlEncoded $t.ColPct)</th><th></th></tr></thead><tbody>")
+    [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $text.BySeverity)</h2>")
+    [void]$sb.AppendLine("<table><thead><tr><th>$(ConvertTo-HtmlEncoded $text.ColSev)</th><th>$(ConvertTo-HtmlEncoded $text.ColTotal)</th><th>OK</th><th>DIFF</th><th>$(ConvertTo-HtmlEncoded $text.ColPct)</th><th></th></tr></thead><tbody>")
     foreach ($s in @($ReportDocument.Summary.BySeverity)) {
         [void]$sb.AppendLine("<tr><td>$(ConvertTo-HtmlEncoded $s.Severity)</td><td>$($s.Total)</td><td>$($s.Compliant)</td><td>$($s.NonCompliant)</td><td>$($s.CompliancePercent)%</td><td><div class=`"bar`"><span style=`"width:$($s.CompliancePercent)%`"></span></div></td></tr>")
     }
     [void]$sb.AppendLine('</tbody></table></div><div>')
-    [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $t.BySet)</h2>")
-    [void]$sb.AppendLine("<table><thead><tr><th>$(ConvertTo-HtmlEncoded $t.ColSet)</th><th>$(ConvertTo-HtmlEncoded $t.ColTotal)</th><th>OK</th><th>DIFF</th><th>$(ConvertTo-HtmlEncoded $t.ColPct)</th><th></th></tr></thead><tbody>")
+    [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $text.BySet)</h2>")
+    [void]$sb.AppendLine("<table><thead><tr><th>$(ConvertTo-HtmlEncoded $text.ColSet)</th><th>$(ConvertTo-HtmlEncoded $text.ColTotal)</th><th>OK</th><th>DIFF</th><th>$(ConvertTo-HtmlEncoded $text.ColPct)</th><th></th></tr></thead><tbody>")
     foreach ($s in @($ReportDocument.Summary.BySet)) {
         [void]$sb.AppendLine("<tr><td>$(ConvertTo-HtmlEncoded $s.Set)</td><td>$($s.Total)</td><td>$($s.Compliant)</td><td>$($s.NonCompliant)</td><td>$($s.CompliancePercent)%</td><td><div class=`"bar`"><span style=`"width:$($s.CompliancePercent)%`"></span></div></td></tr>")
     }
@@ -691,8 +574,8 @@ function ConvertTo-HardeningHtmlReport {
 
     # Multi-machine breakdown and Top Failing Rules (when >1 machine or MultiMachine report)
     if (@($ReportDocument.Summary.ByMachine).Count -gt 1 -or $ReportDocument.ReportType -eq 'MultiMachine') {
-        [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $t.ByMachine)</h2>")
-        [void]$sb.AppendLine("<table><thead><tr><th>$(ConvertTo-HtmlEncoded $t.ColMachine)</th><th>$(ConvertTo-HtmlEncoded $t.ColTotal)</th><th>OK</th><th>DIFF</th><th>$(ConvertTo-HtmlEncoded $t.ColExc)</th><th>CAT1</th><th>CAT2</th><th>CAT3</th><th>$(ConvertTo-HtmlEncoded $t.ColPct)</th></tr></thead><tbody>")
+        [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $text.ByMachine)</h2>")
+        [void]$sb.AppendLine("<table><thead><tr><th>$(ConvertTo-HtmlEncoded $text.ColMachine)</th><th>$(ConvertTo-HtmlEncoded $text.ColTotal)</th><th>OK</th><th>DIFF</th><th>$(ConvertTo-HtmlEncoded $text.ColExc)</th><th>CAT1</th><th>CAT2</th><th>CAT3</th><th>$(ConvertTo-HtmlEncoded $text.ColPct)</th></tr></thead><tbody>")
         foreach ($m in @($ReportDocument.Summary.ByMachine)) {
             $mExc = if ($m.PSObject.Properties.Name -contains 'Excepted') { $m.Excepted } else { 0 }
             [void]$sb.AppendLine("<tr><td>$(ConvertTo-HtmlEncoded $m.Machine)</td><td>$($m.Total)</td><td>$($m.Compliant)</td><td>$($m.NonCompliant)</td><td>$mExc</td><td>$($m.Cat1Open)</td><td>$($m.Cat2Open)</td><td>$($m.Cat3Open)</td><td>$($m.CompliancePercent)%</td></tr>")
@@ -700,8 +583,8 @@ function ConvertTo-HardeningHtmlReport {
         [void]$sb.AppendLine('</tbody></table>')
 
         if (@($ReportDocument.TopFailingRules).Count -gt 0) {
-            [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $t.TopFailing)</h2>")
-            [void]$sb.AppendLine("<table><thead><tr><th>$(ConvertTo-HtmlEncoded $t.ColSet)</th><th>$(ConvertTo-HtmlEncoded $t.ColId)</th><th>$(ConvertTo-HtmlEncoded $t.ColSev)</th><th>$(ConvertTo-HtmlEncoded $t.ColFails)</th><th>$(ConvertTo-HtmlEncoded $t.ColSetting)</th><th>$(ConvertTo-HtmlEncoded $t.ColDesc)</th></tr></thead><tbody>")
+            [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $text.TopFailing)</h2>")
+            [void]$sb.AppendLine("<table><thead><tr><th>$(ConvertTo-HtmlEncoded $text.ColSet)</th><th>$(ConvertTo-HtmlEncoded $text.ColId)</th><th>$(ConvertTo-HtmlEncoded $text.ColSev)</th><th>$(ConvertTo-HtmlEncoded $text.ColFails)</th><th>$(ConvertTo-HtmlEncoded $text.ColSetting)</th><th>$(ConvertTo-HtmlEncoded $text.ColDesc)</th></tr></thead><tbody>")
             foreach ($f in @($ReportDocument.TopFailingRules)) {
                 [void]$sb.AppendLine("<tr><td>$(ConvertTo-HtmlEncoded $f.Set)</td><td>$(ConvertTo-HtmlEncoded $f.Id)</td><td>$(ConvertTo-HtmlEncoded $f.Severity)</td><td>$($f.FailCount)/$($f.MachineCount) ($($f.FailPercent)%)</td><td>$(ConvertTo-HtmlEncoded $f.Setting)</td><td>$(ConvertTo-HtmlEncoded $f.Description)</td></tr>")
             }
@@ -713,14 +596,14 @@ function ConvertTo-HardeningHtmlReport {
     if ($ReportDocument.PSObject.Properties.Name -contains 'Comparison' -and $null -ne $ReportDocument.Comparison) {
         $cmp = $ReportDocument.Comparison
         $cs = $cmp.Summary
-        [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $t.CompareTitle) $(ConvertTo-HtmlEncoded "$($cmp.BaselineLabel)")</h2>")
+        [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $text.CompareTitle) $(ConvertTo-HtmlEncoded "$($cmp.BaselineLabel)")</h2>")
         [void]$sb.AppendLine('<div class="cards">')
-        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpNewFail)</div><div class=`"val`" style=`"color:var(--fail)`">$($cs.NewlyFailing)</div></div>")
-        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpRemediated)</div><div class=`"val`" style=`"color:var(--ok)`">$($cs.Remediated)</div></div>")
-        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpStillFail)</div><div class=`"val`" style=`"color:var(--diff)`">$($cs.StillFailing)</div></div>")
-        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpUnchanged)</div><div class=`"val`" style=`"color:var(--muted)`">$($cs.UnchangedCompliant)</div></div>")
-        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpChanged)</div><div class=`"val`" style=`"color:var(--diff)`">$($cs.StatusChanged)</div></div>")
-        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $t.CmpAdded) / $(ConvertTo-HtmlEncoded $t.CmpRemoved)</div><div class=`"val`" style=`"color:var(--accent)`">$($cs.Added) / $($cs.Removed)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.CmpNewFail)</div><div class=`"val`" style=`"color:var(--fail)`">$($cs.NewlyFailing)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.CmpRemediated)</div><div class=`"val`" style=`"color:var(--ok)`">$($cs.Remediated)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.CmpStillFail)</div><div class=`"val`" style=`"color:var(--diff)`">$($cs.StillFailing)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.CmpUnchanged)</div><div class=`"val`" style=`"color:var(--muted)`">$($cs.UnchangedCompliant)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.CmpChanged)</div><div class=`"val`" style=`"color:var(--diff)`">$($cs.StatusChanged)</div></div>")
+        [void]$sb.AppendLine("<div class=`"card`"><div class=`"label`">$(ConvertTo-HtmlEncoded $text.CmpAdded) / $(ConvertTo-HtmlEncoded $text.CmpRemoved)</div><div class=`"val`" style=`"color:var(--accent)`">$($cs.Added) / $($cs.Removed)</div></div>")
         [void]$sb.AppendLine('</div>')
 
         $cmpRows = @(@($cmp.NewlyFailing) + @($cmp.Remediated) + @($cmp.StatusChanged) + @($cmp.Added) + @($cmp.Removed) + @($cmp.StillFailing))
@@ -728,8 +611,8 @@ function ConvertTo-HardeningHtmlReport {
             $cmpOptHtml = (@('NewlyFailing', 'Remediated', 'StatusChanged', 'Added', 'Removed', 'StillFailing') | ForEach-Object {
                 "<option value=`"$_`">$(ConvertTo-HtmlEncoded $cmpCategoryMap[$_])</option>"
             }) -join ''
-            [void]$sb.AppendLine("<div class=`"controls`"><input id=`"cmpQ`" type=`"search`" placeholder=`"$(ConvertTo-HtmlEncoded $t.FilterSearch)`" oninput=`"filterComparison()`"><select id=`"cmpCat`" onchange=`"filterComparison()`"><option value=`"`">$(ConvertTo-HtmlEncoded $t.CmpFilterAll)</option>$cmpOptHtml</select></div>")
-            [void]$sb.AppendLine("<table id=`"comparison`"><thead><tr><th>$(ConvertTo-HtmlEncoded $t.ColCategory)</th><th>$(ConvertTo-HtmlEncoded $t.ColId)</th><th>$(ConvertTo-HtmlEncoded $t.ColSev)</th><th>$(ConvertTo-HtmlEncoded $t.ColBaseline)</th><th>$(ConvertTo-HtmlEncoded $t.ColCurrentSt)</th><th>$(ConvertTo-HtmlEncoded $t.ColDesc)</th></tr></thead><tbody>")
+            [void]$sb.AppendLine("<div class=`"controls`"><input id=`"cmpQ`" type=`"search`" placeholder=`"$(ConvertTo-HtmlEncoded $text.FilterSearch)`" oninput=`"filterComparison()`"><select id=`"cmpCat`" onchange=`"filterComparison()`"><option value=`"`">$(ConvertTo-HtmlEncoded $text.CmpFilterAll)</option>$cmpOptHtml</select></div>")
+            [void]$sb.AppendLine("<table id=`"comparison`"><thead><tr><th>$(ConvertTo-HtmlEncoded $text.ColCategory)</th><th>$(ConvertTo-HtmlEncoded $text.ColId)</th><th>$(ConvertTo-HtmlEncoded $text.ColSev)</th><th>$(ConvertTo-HtmlEncoded $text.ColBaseline)</th><th>$(ConvertTo-HtmlEncoded $text.ColCurrentSt)</th><th>$(ConvertTo-HtmlEncoded $text.ColDesc)</th></tr></thead><tbody>")
             foreach ($ci in $cmpRows) {
                 $catLbl = if ($cmpCategoryMap.ContainsKey($ci.Category)) { $cmpCategoryMap[$ci.Category] } else { $ci.Category }
                 $bLbl = if ($ci.BaselineState -and $stateDisplayMap.ContainsKey($ci.BaselineState)) { $stateDisplayMap[$ci.BaselineState] } else { "$($ci.BaselineState)" }
@@ -742,8 +625,8 @@ function ConvertTo-HardeningHtmlReport {
 
     # External Merge Conflicts section (when -MergeExternal had differing statuses)
     if ($ReportDocument.PSObject.Properties.Name -contains 'Conflicts' -and @($ReportDocument.Conflicts).Count -gt 0) {
-        [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $t.ConflictsHdr)</h2>")
-        [void]$sb.AppendLine("<table id=`"conflicts`"><thead><tr><th>$(ConvertTo-HtmlEncoded $t.ColId)</th><th>$(ConvertTo-HtmlEncoded $t.ColSev)</th><th>$(ConvertTo-HtmlEncoded $t.ColSet)</th><th>$(ConvertTo-HtmlEncoded $t.ColLiveState)</th><th>$(ConvertTo-HtmlEncoded $t.ColExtState)</th><th>$(ConvertTo-HtmlEncoded $t.ColSource)</th><th>$(ConvertTo-HtmlEncoded $t.ColComment)</th></tr></thead><tbody>")
+        [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $text.ConflictsHdr)</h2>")
+        [void]$sb.AppendLine("<table id=`"conflicts`"><thead><tr><th>$(ConvertTo-HtmlEncoded $text.ColId)</th><th>$(ConvertTo-HtmlEncoded $text.ColSev)</th><th>$(ConvertTo-HtmlEncoded $text.ColSet)</th><th>$(ConvertTo-HtmlEncoded $text.ColLiveState)</th><th>$(ConvertTo-HtmlEncoded $text.ColExtState)</th><th>$(ConvertTo-HtmlEncoded $text.ColSource)</th><th>$(ConvertTo-HtmlEncoded $text.ColComment)</th></tr></thead><tbody>")
         foreach ($cf in @($ReportDocument.Conflicts)) {
             $lLbl = if ($cf.LiveState -and $stateDisplayMap.ContainsKey($cf.LiveState)) { $stateDisplayMap[$cf.LiveState] } else { "$($cf.LiveState)" }
             $eLbl = if ($cf.ExternalState -and $stateDisplayMap.ContainsKey($cf.ExternalState)) { $stateDisplayMap[$cf.ExternalState] } else { "$($cf.ExternalState)" }
@@ -753,17 +636,17 @@ function ConvertTo-HardeningHtmlReport {
     }
 
     # Detailed findings table with client-side filter
-    [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $t.Findings)</h2>")
+    [void]$sb.AppendLine("<h2>$(ConvertTo-HtmlEncoded $text.Findings)</h2>")
     $optStates = @('DIFF', 'EXCEPTION', 'FAILED', 'OK', 'APPLIED', 'NOT_APPLICABLE', 'NOT_REVIEWED', 'SKIPPED', 'NEEDS_ADMIN')
     $optHtml = ($optStates | ForEach-Object {
         $lbl = if ($stateDisplayMap.ContainsKey($_)) { $stateDisplayMap[$_] } else { $_ }
         "<option value=`"$_`">$(ConvertTo-HtmlEncoded $lbl)</option>"
     }) -join ''
-    [void]$sb.AppendLine("<div class=`"controls`"><input id=`"q`" type=`"search`" placeholder=`"$(ConvertTo-HtmlEncoded $t.FilterSearch)`" oninput=`"filterRows()`"><select id=`"st`" onchange=`"filterRows()`"><option value=`"`">$(ConvertTo-HtmlEncoded $t.FilterAll)</option>$optHtml</select></div>")
+    [void]$sb.AppendLine("<div class=`"controls`"><input id=`"q`" type=`"search`" placeholder=`"$(ConvertTo-HtmlEncoded $text.FilterSearch)`" oninput=`"filterRows()`"><select id=`"st`" onchange=`"filterRows()`"><option value=`"`">$(ConvertTo-HtmlEncoded $text.FilterAll)</option>$optHtml</select></div>")
     $showMachineCol = (@($ReportDocument.Summary.ByMachine).Count -gt 1)
     [void]$sb.AppendLine('<table id="findings"><thead><tr>')
-    if ($showMachineCol) { [void]$sb.AppendLine("<th>$(ConvertTo-HtmlEncoded $t.ColMachine)</th>") }
-    [void]$sb.AppendLine("<th>$(ConvertTo-HtmlEncoded $t.ColSet)</th><th>$(ConvertTo-HtmlEncoded $t.ColId)</th><th>$(ConvertTo-HtmlEncoded $t.ColSev)</th><th>$(ConvertTo-HtmlEncoded $t.ColState)</th><th>$(ConvertTo-HtmlEncoded $t.ColSetting)</th><th>$(ConvertTo-HtmlEncoded $t.ColCurrent)</th><th>$(ConvertTo-HtmlEncoded $t.ColWanted)</th><th>$(ConvertTo-HtmlEncoded $t.ColDesc)</th></tr></thead><tbody>")
+    if ($showMachineCol) { [void]$sb.AppendLine("<th>$(ConvertTo-HtmlEncoded $text.ColMachine)</th>") }
+    [void]$sb.AppendLine("<th>$(ConvertTo-HtmlEncoded $text.ColSet)</th><th>$(ConvertTo-HtmlEncoded $text.ColId)</th><th>$(ConvertTo-HtmlEncoded $text.ColSev)</th><th>$(ConvertTo-HtmlEncoded $text.ColState)</th><th>$(ConvertTo-HtmlEncoded $text.ColSetting)</th><th>$(ConvertTo-HtmlEncoded $text.ColCurrent)</th><th>$(ConvertTo-HtmlEncoded $text.ColWanted)</th><th>$(ConvertTo-HtmlEncoded $text.ColDesc)</th></tr></thead><tbody>")
     foreach ($r in @($ReportDocument.Rows)) {
         $stClass = "st-$($r.State -replace '[^A-Z_]','')"
         $stLabel = if ($stateDisplayMap.ContainsKey($r.State)) { $stateDisplayMap[$r.State] } else { $r.State }
@@ -853,14 +736,14 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) {
     $OutDir = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir))
 }
 
+$text = Get-HardeningStringTable -Name 'Report' -Language $Language
 $written = [System.Collections.Generic.List[string]]::new()
-$actionWrite = if ($Language -eq 'bg') { 'Запис на отчет' } else { 'Write report' }
+$actionWrite = $text.ActionWriteReport
 
 if ($MergeReports -and $MergeReports.Count -gt 0) {
     $resolvedFiles = @($MergeReports | ForEach-Object { Get-ChildItem -Path $_ -File -ErrorAction SilentlyContinue } | Sort-Object FullName -Unique)
     if ($resolvedFiles.Count -eq 0) {
-        $errMsg = if ($Language -eq 'bg') { 'Не са намерени JSON отчетни файлове за обединяване.' } else { 'No JSON report files found to merge.' }
-        throw $errMsg
+        throw $text.NoJsonToMerge
     }
     $loaded = @(foreach ($f in $resolvedFiles) { Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json })
     $doc = Merge-HardeningMachineReport -Reports $loaded -Language $Language
@@ -962,8 +845,7 @@ if ($MergeReports -and $MergeReports.Count -gt 0) {
 }
 
 if ($written.Count -gt 0) {
-    $savedMsg = if ($Language -eq 'bg') { "Отчетите са записани в: $OutDir" } else { "Reports saved to: $OutDir" }
-    Write-Host $savedMsg -ForegroundColor Cyan
+    Write-Host ($text.ReportsSavedTo -f $OutDir) -ForegroundColor Cyan
     foreach ($w in $written) { Write-Host "  - $w" -ForegroundColor Gray }
 }
 

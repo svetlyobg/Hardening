@@ -1,0 +1,33 @@
+﻿@{
+    InvalidEngine                 = "Невалиден двигател '{0}' за -Engine. Допустими: Registry, Policy, Modular."
+    RegisterAndUnregisterConflict = '-Register и -Unregister не могат да се използват заедно.'
+    TimeAndEveryHoursConflict     = 'Използвайте -Time или -EveryHours, не и двете заедно.'
+    EveryHoursMin                 = '-EveryHours трябва да е поне 1.'
+    InvalidTimeFormat             = "Невалиден формат за -Time '{0}'. Използвайте HH:mm (напр. 03:00)."
+    InvalidTimeRange              = "Невалиден час за -Time '{0}'. Допустими стойности: 00:00 до 23:59."
+    MaxRuleEventsMin              = '-MaxRuleEvents трябва да е поне 1.'
+    EmptyEventSource              = '-EventSource не може да бъде празен.'
+    EmptyLogName                  = '-LogName не може да бъде празен.'
+    CorruptStateWarning           = "Файлът със състоянието '{0}' е повреден или несъвместим ({1}). Запазен е като '{2}' и текущото изпълнение ще се третира като първо."
+    EventSourceNeedAdmin          = "Източникът за Event Log '{0}' не съществува (или не може да бъде проверен без администраторски права). Стартирайте -Register веднъж като администратор."
+    EventSourceCreateAction       = "Създаване на източник '{0}' в Windows Event Log '{1}'"
+    RegisterNeedAdmin             = 'Регистрирането на планираната задача (-Register) изисква администраторски права.'
+    RegisterTaskAction            = 'Регистриране на планирана задача ({0}): {1} {2}'
+    UnregisterNeedAdmin           = 'Премахването на планираната задача (-Unregister) изисква администраторски права.'
+    TaskNotFound                  = 'Планираната задача {0} не е намерена.'
+    UnregisterTaskAction          = 'Премахване на планираната задача'
+    TaskRemoved                   = 'Премахната задача: {0}'
+    TaskRemovedCleanupNote        = "Забележка: Източникът за Event Log ('{0}') и папката със състоянието ('{1}') са запазени. За ръчно изтриване: [System.Diagnostics.EventLog]::DeleteEventSource('{0}') и Remove-Item -Recurse -Force '{1}'"
+    SummaryHeader                 = 'Проверка за отклонение (Drift) [{0}] | Двигатели: {1}'
+    SummaryFirstRun               = '  Първо изпълнение: текущото състояние е базово (няма нови отклонения). Общо: {0} | OK: {1} | DIFF: {2} | Изключения: {3}'
+    SummaryScopeChanged           = '  Обхватът е променен ({0}): текущото състояние е новата отправна точка (няма нови отклонения). Общо: {1} | OK: {2} | DIFF: {3}'
+    SummaryNormal                 = '  Общо: {0} | OK: {1} | DIFF: {2} | Нови отклонения: {3} | Оправени: {4} | Все още с разлика: {5} | Изключения: {6}'
+    SummaryNewScope               = '  {0} правила от двигател или набор, който не е проверяван миналия път, са записани като отправна точка (не се отчитат като отклонение).'
+    NewDriftHeader                = 'Нови отклонения (NewDrift):'
+    ResolvedHeader                = 'Оправени правила (Resolved):'
+    StateFileLabel                = 'Файл със състояние'
+    StateNotSavedWarn             = 'Поне един двигател завърши с грешка; файлът със състоянието НЕ беше обновен, за да не се отчетат липсващи правила като оправени.'
+    TaskRegistered                = "Регистрирана задача {0}{1}. Внимание: задачата сочи към '{2}' — при преместване на папката стартирайте -Register отново."
+    PolicySkippedNonAdmin         = 'Двигателят Policy изисква администраторски права дори за Audit и се пропуска в това изпълнение.'
+    NoEnginesLeft                 = 'Няма останали двигатели за изпълнение. Стартирайте като администратор за Policy или изберете -Engine Registry,Modular.'
+}

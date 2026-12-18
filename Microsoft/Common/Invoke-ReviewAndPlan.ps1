@@ -31,42 +31,9 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'Get-SystemEnvironment.ps1')
 . (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
 
-$msg = if ($Language -eq 'bg') {
-    @{
-        NeedAdminApply    = 'Стартирайте PowerShell като администратор, за да приложите плана.'
-        PolicySkippedWarn = 'Не сте администратор — правилата за политики (auditpol/secedit) са пропуснати в прегледа.'
-        NothingToChange   = 'Няма настройки за промяна — системата вече отговаря на избраните правила.'
-        ReviewTitle       = 'Преглед на планираните промени ({0} елемента):'
-        PlanSaved         = 'Планът е запазен: {0}'
-        PlanNotFound      = 'Файлът с план не е намерен: {0}'
-        WhatIfReviewNote  = 'Режим -WhatIf: само преглед, не са направени промени.'
-        PromptConfirm     = 'Да се приложат ли тези {0} промени? [y/N]'
-        Cancelled         = 'Отказано — не са направени промени.'
-        NonInteractive    = 'Неинтерактивна сесия — по подразбиране отказ (N). Не са направени промени.'
-        RiskSummary       = 'Риск — Висок: {0} | Среден: {1} | Нисък: {2}'
-        BackupSummaryHdr  = 'Създадени архиви и команди за връщане (Rollback):'
-        NoBackupsCreated  = 'Не бяха създадени архиви (няма приложени промени).'
-        ApplyingPlan      = 'Прилагане на план ({0} елемента)...'
-    }
-} else {
-    @{
-        NeedAdminApply    = 'Run from an elevated (Administrator) PowerShell to apply the plan.'
-        PolicySkippedWarn = 'Not running as Administrator - Policy rules (auditpol/secedit) are omitted from this review.'
-        NothingToChange   = 'Nothing to change - system already matches the selected rules.'
-        ReviewTitle       = 'Planned changes review ({0} item(s)):'
-        PlanSaved         = 'Plan saved: {0}'
-        PlanNotFound      = 'Plan file not found: {0}'
-        WhatIfReviewNote  = '-WhatIf mode: preview only, no changes were made.'
-        PromptConfirm     = 'Apply these {0} change(s)? [y/N]'
-        Cancelled         = 'Cancelled - no changes were made.'
-        NonInteractive    = 'Non-interactive host detected - defaulting to No. No changes were made.'
-        RiskSummary       = 'Risk - High: {0} | Medium: {1} | Low: {2}'
-        BackupSummaryHdr  = 'Backups created and exact Rollback commands:'
-        NoBackupsCreated  = 'No backups were created (no changes were applied).'
-        ApplyingPlan      = 'Applying plan ({0} item(s))...'
-    }
-}
+$text = Get-HardeningStringTable -Name 'ReviewAndPlan' -Language $Language
 
 function Test-IsAdmin {
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -100,22 +67,11 @@ function Write-ReviewTable {
         [object[]]$Items,
         [string]$Lang
     )
-    $riskLabels = if ($Lang -eq 'bg') {
-        @{ High = 'Висок'; Medium = 'Среден'; Low = 'Нисък' }
-    } else {
-        @{ High = 'High'; Medium = 'Medium'; Low = 'Low' }
-    }
-    $stateLabels = if ($Lang -eq 'bg') {
-        @{ DIFF = 'РАЗЛИКА'; SKIPPED = 'ПРОПУСНАТО'; EXCEPTION = 'ИЗКЛЮЧЕНИЕ' }
-    } else {
-        @{ DIFF = 'DIFF'; SKIPPED = 'SKIPPED'; EXCEPTION = 'EXCEPTION' }
-    }
+    $text = Get-HardeningStringTable -Name 'ReviewAndPlan' -Language $Lang
+    $riskLabels = @{ High = $text.RiskHigh; Medium = $text.RiskMedium; Low = $text.RiskLow }
+    $stateLabels = @{ DIFF = $text.StateDiff; SKIPPED = $text.StateSkipped; EXCEPTION = $text.StateException }
     $riskColors = @{ High = 'Red'; Medium = 'Yellow'; Low = 'Green'; '-' = 'DarkGray' }
-    $headers = if ($Lang -eq 'bg') {
-        @('Набор', 'ID', 'Тип', 'Ниво', 'Статус', 'Настройка', 'Текуща', 'Желана', 'Риск')
-    } else {
-        @('Set', 'Id', 'Type', 'Sev', 'State', 'Setting', 'Current', 'Wanted', 'Risk')
-    }
+    $headers = @($text.ColSet, $text.ColId, $text.ColType, $text.ColSeverity, $text.ColState, $text.ColSetting, $text.ColCurrent, $text.ColWanted, $text.ColRisk)
 
     $rows = @(foreach ($it in $Items) {
         $setColVal = if ($it.PSObject.Properties.Name -contains 'Set' -and -not [string]::IsNullOrWhiteSpace("$($it.Set)")) { "$($it.Set)" } else { 'OS' }
@@ -173,8 +129,9 @@ function Invoke-PlanExecution {
     )
     $null = Test-HardeningPlanDocument -Plan $Plan -TargetOS $TargetOSName -TargetHostName $env:COMPUTERNAME -Language $Lang
 
+    $text = Get-HardeningStringTable -Name 'ReviewAndPlan' -Language $Lang
     $availBaselines = @(Get-AvailableBaseline -Language $Lang)
-    $skipLbl = if ($Lang -eq 'bg') { 'ПРОПУСНАТО' } else { 'SKIPPED' }
+    $skipLbl = $text.StateSkipped
 
     # 1. Re-check baseline applicability against current environment (Fix #5)
     $appCheck = Test-ApplyPlanBaselineApplicability -PlanItems @($Plan.Items) -AvailableBaselines $availBaselines -Environment $EnvInfo -Language $Lang
@@ -188,7 +145,7 @@ function Invoke-PlanExecution {
     if ($exList.Count -gt 0 -and $items.Count -gt 0) {
         $planSplit = Split-WaivedHardeningRow -Rows $items -Exceptions $exList
         foreach ($w in @($planSplit.Waived)) {
-            $exReason = if ($Lang -eq 'bg') { "активно изключение ($($w.Reason) (изтича $($w.Expires)))" } else { "exception active ($($w.Reason) (expires $($w.Expires)))" }
+            $exReason = $text.ExceptionActive -f $w.Reason, $w.Expires
             Write-Host ("[{0}] {1}: {2}" -f $skipLbl, $w.Id, $exReason) -ForegroundColor DarkCyan
         }
         $items = @($planSplit.Kept)
@@ -224,11 +181,11 @@ function Invoke-PlanExecution {
     $null = Test-ApplyPlanElevationRequirement -Items $items -IsAdmin (Test-IsAdmin) -WhatIfMode:$WhatIfMode -Language $Lang
 
     if ($items.Count -eq 0) {
-        Write-Host $msg.NothingToChange -ForegroundColor Green
+        Write-Host $text.NothingToChange -ForegroundColor Green
         return
     }
 
-    Write-Host ($msg.ApplyingPlan -f $items.Count) -ForegroundColor Cyan
+    Write-Host ($text.ApplyingPlan -f $items.Count) -ForegroundColor Cyan
 
     # Single shared System Restore point (or Server VM snapshot note) for the entire combined Apply
     if (-not $SkipRp) {
@@ -339,19 +296,18 @@ function Invoke-PlanExecution {
 
     Write-Host ''
     if ($backups.Count -gt 0) {
-        Write-Host $msg.BackupSummaryHdr -ForegroundColor Yellow
+        Write-Host $text.BackupSummaryHdr -ForegroundColor Yellow
         foreach ($b in $backups) {
             Write-Host ("  [{0}] {1}" -f $b.Engine, $b.Path) -ForegroundColor Yellow
             Write-Host ("       Rollback: {0}" -f $b.Command) -ForegroundColor Cyan
         }
     } else {
-        Write-Host $msg.NoBackupsCreated -ForegroundColor DarkGray
+        Write-Host $text.NoBackupsCreated -ForegroundColor DarkGray
     }
 }
 
 if (-not $Review -and -not $ApplyPlan) {
-    $errMsg = if ($Language -eq 'bg') { 'Задайте -Review или -ApplyPlan.' } else { 'Specify -Review or -ApplyPlan.' }
-    throw $errMsg
+    throw $text.NeedReviewOrApplyPlan
 }
 
 $envInfo = Get-HardeningEnvironment
@@ -366,7 +322,7 @@ if ($resolvedExFile) {
 # ---------- -ApplyPlan ----------
 if ($ApplyPlan) {
     if (-not (Test-Path -LiteralPath $ApplyPlan)) {
-        throw ($msg.PlanNotFound -f $ApplyPlan)
+        throw ($text.PlanNotFound -f $ApplyPlan)
     }
     $planObj = Get-Content -LiteralPath $ApplyPlan -Raw -Encoding UTF8 | ConvertFrom-Json
     Invoke-PlanExecution -Plan $planObj -TargetOSName $TargetOS -TargetOsDir $OsDir -EnvInfo $envInfo -Exceptions $loadedExceptions -SkipRp:$SkipRestorePoint -WhatIfMode:$WhatIfPreference -Lang $Language
@@ -398,8 +354,7 @@ if ($Baseline -and $Baseline.Count -gt 0) {
     $availBaselines = @(Get-AvailableBaseline -Language $Language)
     $resolvedBaselines = Resolve-RequestedBaseline -Requested $Baseline -Available $availBaselines -Environment $envInfo -Language $Language
     foreach ($ib in @($resolvedBaselines.Inapplicable)) {
-        $naLbl = if ($Language -eq 'bg') { 'НЕПРИЛОЖИМО' } else { 'NOT_APPLICABLE' }
-        Write-Host ("[{0}] {1}: {2}" -f $naLbl, $ib.Name, $ib.Reason) -ForegroundColor DarkGray
+        Write-Host ("[{0}] {1}: {2}" -f $text.StateNotApplicable, $ib.Name, $ib.Reason) -ForegroundColor DarkGray
     }
     foreach ($ab in @($resolvedBaselines.Applicable)) {
         if ($ab.CsvFiles.Count -gt 0) {
@@ -522,7 +477,7 @@ if (Test-Path -LiteralPath $polCsv) {
             })
         }
     } else {
-        Write-Warning $msg.PolicySkippedWarn
+        Write-Warning $text.PolicySkippedWarn
     }
 }
 
@@ -650,46 +605,46 @@ if ($ReportDir) {
 }
 
 if ($planItems.Count -eq 0 -and $displayItems.Count -eq 0) {
-    Write-Host $msg.NothingToChange -ForegroundColor Green
+    Write-Host $text.NothingToChange -ForegroundColor Green
     if ($SavePlan) {
         Save-PlanAtomic -Path $SavePlan -PlanObject $planDoc
-        Write-Host ($msg.PlanSaved -f $SavePlan) -ForegroundColor Cyan
+        Write-Host ($text.PlanSaved -f $SavePlan) -ForegroundColor Cyan
     }
     return
 }
 
-Write-Host ($msg.ReviewTitle -f $planItems.Count) -ForegroundColor Cyan
+Write-Host ($text.ReviewTitle -f $planItems.Count) -ForegroundColor Cyan
 Write-ReviewTable -Items @($displayItems) -Lang $Language
 
 $highCnt = @($planItems | Where-Object { $_.Risk -eq 'High' }).Count
 $medCnt  = @($planItems | Where-Object { $_.Risk -eq 'Medium' }).Count
 $lowCnt  = @($planItems | Where-Object { $_.Risk -eq 'Low' }).Count
-Write-Host ($msg.RiskSummary -f $highCnt, $medCnt, $lowCnt) -ForegroundColor Cyan
+Write-Host ($text.RiskSummary -f $highCnt, $medCnt, $lowCnt) -ForegroundColor Cyan
 
 if ($SavePlan) {
     Save-PlanAtomic -Path $SavePlan -PlanObject $planDoc
-    Write-Host ($msg.PlanSaved -f $SavePlan) -ForegroundColor Cyan
+    Write-Host ($text.PlanSaved -f $SavePlan) -ForegroundColor Cyan
 }
 
 if ($planItems.Count -eq 0) { return }
 if ($NoPrompt) { return }
 if ($WhatIfPreference) {
-    Write-Host $msg.WhatIfReviewNote -ForegroundColor Yellow
+    Write-Host $text.WhatIfReviewNote -ForegroundColor Yellow
     return
 }
 if (-not (Test-InteractivePrompt)) {
-    Write-Host $msg.NonInteractive -ForegroundColor Yellow
+    Write-Host $text.NonInteractive -ForegroundColor Yellow
     return
 }
 
-$answer = Read-Host ($msg.PromptConfirm -f $planItems.Count)
+$answer = Read-Host ($text.PromptConfirm -f $planItems.Count)
 if ([string]::IsNullOrWhiteSpace($answer) -or $answer.Trim() -notin 'y', 'Y', 'yes', 'YES', 'Yes', 'д', 'Д', 'да', 'ДА', 'Да') {
-    Write-Host $msg.Cancelled -ForegroundColor Yellow
+    Write-Host $text.Cancelled -ForegroundColor Yellow
     return
 }
 
 if (-not (Test-IsAdmin)) {
-    throw $msg.NeedAdminApply
+    throw $text.NeedAdminApply
 }
 
 # Execute the exact in-memory plan through the same ApplyPlan path

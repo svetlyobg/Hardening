@@ -1,0 +1,32 @@
+﻿@{
+    OldNewTogether           = 'Параметрите -Old и -New трябва да се подават заедно.'
+    OldNewSettingsTogether   = 'Параметрите -OldSettings и -NewSettings трябва да се подават заедно.'
+    ProvideOldNewOrSettings  = 'Подайте -Old и -New (STIG .zip/.xml или .csv) и/или -OldSettings и -NewSettings.'
+    OldNewSameKind           = 'И двата файла -Old и -New трябва да са от един и същи вид (STIG .zip/.xml или .csv).'
+    NoSeparateSettingsWithCsv = 'Когато -Old и -New са .csv файлове, не подавайте отделно -OldSettings и -NewSettings.'
+    NoXccdfInArchive         = 'В архива не е намерен *-xccdf.xml файл.'
+    NoBenchmarkMatch         = "Нито един XCCDF файл не съвпада с -Benchmark '{0}'. Налични: {1}"
+    MultipleBenchmarkMatches = "Няколко XCCDF файла съвпадат с -Benchmark '{0}': {1}"
+    MultipleXccdfInArchive   = 'В архива има няколко XCCDF файла. Изберете един с -Benchmark. Налични: {0}'
+    FileNotFound             = 'Файлът не е намерен: {0}'
+    UnknownCsvHeader         = 'Непознат формат на CSV заглавие: {0}'
+    CsvFileNotFound          = 'CSV файлът не е намерен: {0}'
+    CsvFileEmpty             = 'CSV файлът е празен: {0}'
+    MismatchedCsvFormats     = "Несъвместими CSV формати: старият файл е '{0}', а новият е '{1}'."
+    MarkdownParentMissing    = 'Целевата папка за Markdown отчета не съществува: {0}'
+    RulesSummary             = 'Правила: {0} -> {1} | SeverityChanged: {2} (+{3}/-{4}) | Added: {5} | Removed: {6} | Renumbered: {10} | Modified: {7} | RevisionOnly: {8} | Unchanged: {9}'
+    SeverityUpHeader         = 'Повишена критичност (SeverityChanged - Up):'
+    SeverityDownHeader       = 'Понижена критичност (SeverityChanged - Down):'
+    AddedRulesHeader         = 'Добавени правила (Added):'
+    RemovedRulesHeader       = 'Премахнати правила (Removed):'
+    RenumberedRulesHeader    = 'Преномерирани правила (Renumbered, нов VulnId със същия STIG ID):'
+    ModifiedRulesHeader      = 'Променени правила (Modified):'
+    RevisionOnlyHeader       = 'Само променена ревизия (RevisionOnly):'
+    SettingsSummary          = 'Настройки ({0}): {1} -> {2} | SeverityChanged: {3} | ValueChanged: {4} | Renumbered: {5} | Added: {6} | Removed: {7}'
+    SettingsSevChangedHeader = 'Настройки с променена критичност (SeverityChanged):'
+    SettingsValChangedHeader = 'Настройки с променена стойност (ValueChanged):'
+    SettingsRenumberedHeader = 'Преномерирани настройки (Renumbered):'
+    SettingsAddedHeader      = 'Добавени настройки (Added):'
+    SettingsRemovedHeader    = 'Премахнати настройки (Removed):'
+    MarkdownWritten          = 'Markdown отчетът е записан в: {0}'
+}

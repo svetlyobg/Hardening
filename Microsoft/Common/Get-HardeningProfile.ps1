@@ -4,6 +4,8 @@
   plan validation helpers, and shared System Restore point helper.
 #>
 
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
+
 $script:AllowedSeverities  = @('CAT1', 'CAT2', 'CAT3')
 $script:AllowedPolicyTypes = @('Audit', 'Account', 'Right')
 $script:AllowedRisks       = @('Low', 'Medium', 'High')
@@ -25,12 +27,8 @@ function Get-AvailableBaseline {
         $meta = Import-PowerShellDataFile -LiteralPath $manifestPath
         foreach ($reqKey in @('Name', 'DisplayName', 'StigFile', 'Detect')) {
             if (-not $meta.ContainsKey($reqKey) -or $null -eq $meta[$reqKey] -or [string]::IsNullOrWhiteSpace("$($meta[$reqKey])")) {
-                $errMsg = if ($Language -eq 'bg') {
-                    "Невалиден baseline.psd1 в '$($dir.FullName)': липсва задължителният ключ '$reqKey'."
-                } else {
-                    "Invalid baseline.psd1 in '$($dir.FullName)': missing required key '$reqKey'."
-                }
-                throw $errMsg
+                $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
+                throw ($text.InvalidBaselineManifest -f $dir.FullName, $reqKey)
             }
         }
         $csvs = @()
@@ -69,15 +67,11 @@ function Resolve-RequestedBaseline {
     $availList = @($Available | Sort-Object Name)
     $validNames = (@($availList | ForEach-Object { $_.Name }) + @('Auto', 'None')) -join ', '
 
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     $hasNone = @($reqList | Where-Object { $_ -ieq 'None' }).Count -gt 0
     if ($hasNone) {
         if ($reqList.Count -gt 1) {
-            $errMsg = if ($Language -eq 'bg') {
-                "Не може да комбинирате -Baseline None с други набори ($($reqList -join ', '))."
-            } else {
-                "Cannot combine -Baseline None with other baselines ($($reqList -join ', '))."
-            }
-            throw $errMsg
+            throw ($text.CannotCombineBaselineNone -f ($reqList -join ', '))
         }
         return [pscustomobject]@{ Applicable = @(); Inapplicable = @() }
     }
@@ -96,12 +90,7 @@ function Resolve-RequestedBaseline {
         if ($req -ieq 'Auto') { continue }
         $match = $availList | Where-Object { $_.Name -ieq $req -or $_.FolderName -ieq $req } | Select-Object -First 1
         if ($null -eq $match) {
-            $errMsg = if ($Language -eq 'bg') {
-                "Непознат набор (baseline) '$req'. Валидни стойности: $validNames"
-            } else {
-                "Unknown baseline '$req'. Valid values: $validNames"
-            }
-            throw $errMsg
+            throw ($text.UnknownBaseline -f $req, $validNames)
         }
         if ($seenNames.Add($match.Name)) { $selected.Add($match) }
     }
@@ -137,15 +126,14 @@ function Import-HardeningProfileConfig {
         [string[]]$KnownBaselines,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     if (-not (Test-Path -LiteralPath $Path)) {
-        $errMsg = if ($Language -eq 'bg') { "Файлът с профили не е намерен: $Path" } else { "Profile data file not found: $Path" }
-        throw $errMsg
+        throw ($text.ProfileFileNotFound -f $Path)
     }
 
     $data = Import-PowerShellDataFile -LiteralPath $Path
     if ($null -eq $data -or -not ($data -is [hashtable]) -or -not $data.ContainsKey('Profiles')) {
-        $errMsg = if ($Language -eq 'bg') { "Невалиден файл с профили (липсва секция 'Profiles'): $Path" } else { "Invalid profile data file (missing 'Profiles' section): $Path" }
-        throw $errMsg
+        throw ($text.InvalidProfileFile -f $Path)
     }
 
     $validRuleTypes = if ($KnownRuleTypes -and $KnownRuleTypes.Count -gt 0) { $KnownRuleTypes } else { $script:DefaultKnownRuleTypes }
@@ -162,68 +150,38 @@ function Import-HardeningProfileConfig {
         }
         foreach ($s in @($p.Severity)) {
             if ($s -notin $script:AllowedSeverities) {
-                $errMsg = if ($Language -eq 'bg') {
-                    "Невалидна стойност Severity '$s' в профил '$pName' ($Path). Позволени: $($script:AllowedSeverities -join ', ')"
-                } else {
-                    "Unknown Severity '$s' in profile '$pName' ($Path). Allowed: $($script:AllowedSeverities -join ', ')"
-                }
-                throw $errMsg
+                throw ($text.UnknownSeverityInProfile -f $s, $pName, $Path, ($script:AllowedSeverities -join ', '))
             }
         }
         foreach ($pt in @($p.PolicyType)) {
             if ($pt -notin $script:AllowedPolicyTypes) {
-                $errMsg = if ($Language -eq 'bg') {
-                    "Невалиден PolicyType '$pt' в профил '$pName' ($Path). Позволени: $($script:AllowedPolicyTypes -join ', ')"
-                } else {
-                    "Unknown PolicyType '$pt' in profile '$pName' ($Path). Allowed: $($script:AllowedPolicyTypes -join ', ')"
-                }
-                throw $errMsg
+                throw ($text.UnknownPolicyTypeInProfile -f $pt, $pName, $Path, ($script:AllowedPolicyTypes -join ', '))
             }
         }
         foreach ($rt in @($p.RuleType)) {
             if ($rt -notin $validRuleTypes) {
-                $errMsg = if ($Language -eq 'bg') {
-                    "Невалиден RuleType '$rt' в профил '$pName' ($Path). Позволени: $($validRuleTypes -join ', ')"
-                } else {
-                    "Unknown RuleType '$rt' in profile '$pName' ($Path). Allowed: $($validRuleTypes -join ', ')"
-                }
-                throw $errMsg
+                throw ($text.UnknownRuleTypeInProfile -f $rt, $pName, $Path, ($validRuleTypes -join ', '))
             }
         }
         if ($p.ContainsKey('Baselines') -and $null -ne $p.Baselines) {
             foreach ($bl in @($p.Baselines)) {
                 if ([string]::IsNullOrWhiteSpace("$bl")) { continue }
                 if ($validBaselines.Count -gt 0 -and "$bl" -notin $validBaselines) {
-                    $errMsg = if ($Language -eq 'bg') {
-                        "Невалиден набор Baselines '$bl' в профил '$pName' ($Path). Позволени: $($validBaselines -join ', ')"
-                    } else {
-                        "Unknown baseline '$bl' in profile '$pName' ($Path). Allowed: $($validBaselines -join ', ')"
-                    }
-                    throw $errMsg
+                    throw ($text.UnknownBaselineInProfile -f $bl, $pName, $Path, ($validBaselines -join ', '))
                 }
             }
         }
         if ($p.ContainsKey('AsrMode') -and -not [string]::IsNullOrWhiteSpace("$($p.AsrMode)")) {
             $am = "$($p.AsrMode)".Trim()
             if ($am -notin $script:AllowedAsrModes) {
-                $errMsg = if ($Language -eq 'bg') {
-                    "Невалиден AsrMode '$am' в профил '$pName' ($Path). Позволени: $($script:AllowedAsrModes -join ', ')"
-                } else {
-                    "Unknown AsrMode '$am' in profile '$pName' ($Path). Allowed: $($script:AllowedAsrModes -join ', ')"
-                }
-                throw $errMsg
+                throw ($text.UnknownAsrModeInProfile -f $am, $pName, $Path, ($script:AllowedAsrModes -join ', '))
             }
         }
     }
 
     $defRisk = if ($data.ContainsKey('DefaultRisk') -and $data.DefaultRisk) { "$($data.DefaultRisk)" } else { 'Low' }
     if ($defRisk -notin $script:AllowedRisks) {
-        $errMsg = if ($Language -eq 'bg') {
-            "Невалиден DefaultRisk '$defRisk' в $Path. Позволени: $($script:AllowedRisks -join ', ')"
-        } else {
-            "Unknown DefaultRisk '$defRisk' in $Path. Allowed: $($script:AllowedRisks -join ', ')"
-        }
-        throw $errMsg
+        throw ($text.UnknownDefaultRisk -f $defRisk, $Path, ($script:AllowedRisks -join ', '))
     }
 
     if ($data.ContainsKey('RiskRules') -and $null -ne $data.RiskRules) {
@@ -231,12 +189,7 @@ function Import-HardeningProfileConfig {
         foreach ($rr in @($data.RiskRules)) {
             $idx++
             if (-not $rr.ContainsKey('Risk') -or "$($rr.Risk)" -notin $script:AllowedRisks) {
-                $errMsg = if ($Language -eq 'bg') {
-                    "Невалиден Risk '$($rr.Risk)' в RiskRules[$idx] ($Path). Позволени: $($script:AllowedRisks -join ', ')"
-                } else {
-                    "Unknown Risk '$($rr.Risk)' in RiskRules[$idx] ($Path). Allowed: $($script:AllowedRisks -join ', ')"
-                }
-                throw $errMsg
+                throw ($text.UnknownRiskInRule -f $rr.Risk, $idx, $Path, ($script:AllowedRisks -join ', '))
             }
         }
     }
@@ -256,18 +209,14 @@ function Resolve-HardeningProfile {
         [string[]]$KnownBaselines,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     $matchedKey = $null
     foreach ($k in $Config.Profiles.Keys) {
         if ("$k" -ieq $ProfileName) { $matchedKey = $k; break }
     }
     if ($null -eq $matchedKey) {
         $validNames = (@($Config.Profiles.Keys) | Sort-Object) -join ', '
-        $errMsg = if ($Language -eq 'bg') {
-            "Непознат профил '$ProfileName'. Валидни профили: $validNames"
-        } else {
-            "Unknown profile '$ProfileName'. Valid profiles: $validNames"
-        }
-        throw $errMsg
+        throw ($text.UnknownProfile -f $ProfileName, $validNames)
     }
 
     $p = $Config.Profiles[$matchedKey]
@@ -275,32 +224,17 @@ function Resolve-HardeningProfile {
     if ($KnownBaselines -and $KnownBaselines.Count -gt 0) {
         foreach ($bl in $profBaselines) {
             if ("$bl" -notin $KnownBaselines) {
-                $errMsg = if ($Language -eq 'bg') {
-                    "Невалиден набор Baselines '$bl' в профил '$matchedKey'. Позволени: $($KnownBaselines -join ', ')"
-                } else {
-                    "Unknown baseline '$bl' in profile '$matchedKey'. Allowed: $($KnownBaselines -join ', ')"
-                }
-                throw $errMsg
+                throw ($text.UnknownBaselineInResolvedProfile -f $bl, $matchedKey, ($KnownBaselines -join ', '))
             }
         }
     }
     $profAsrMode = if ($p.ContainsKey('AsrMode') -and -not [string]::IsNullOrWhiteSpace("$($p.AsrMode)")) { "$($p.AsrMode)".Trim() } else { '' }
     if ($profAsrMode -and $profAsrMode -notin $script:AllowedAsrModes) {
-        $errMsg = if ($Language -eq 'bg') {
-            "Невалиден AsrMode '$profAsrMode' в профил '$matchedKey'. Позволени: $($script:AllowedAsrModes -join ', ')"
-        } else {
-            "Unknown AsrMode '$profAsrMode' in profile '$matchedKey'. Allowed: $($script:AllowedAsrModes -join ', ')"
-        }
-        throw $errMsg
+        throw ($text.UnknownAsrModeInResolvedProfile -f $profAsrMode, $matchedKey, ($script:AllowedAsrModes -join ', '))
     }
     $resolvedAsrMode = if (-not [string]::IsNullOrWhiteSpace($ExplicitAsrMode)) { $ExplicitAsrMode.Trim() } else { $profAsrMode }
     if ($resolvedAsrMode -and $resolvedAsrMode -notin $script:AllowedAsrModes) {
-        $errMsg = if ($Language -eq 'bg') {
-            "Невалиден AsrMode '$resolvedAsrMode'. Позволени: $($script:AllowedAsrModes -join ', ')"
-        } else {
-            "Unknown AsrMode '$resolvedAsrMode'. Allowed: $($script:AllowedAsrModes -join ', ')"
-        }
-        throw $errMsg
+        throw ($text.UnknownAsrMode -f $resolvedAsrMode, ($script:AllowedAsrModes -join ', '))
     }
 
     $resolvedBaselines = if ($ExplicitBaseline -and $ExplicitBaseline.Count -gt 0) {
@@ -348,23 +282,15 @@ function Resolve-AsrRuleWantedValue {
             Note            = ''
         }
     }
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     $modeKey = $AsrMode.Trim()
     if (-not $script:AsrModeValueMap.ContainsKey($modeKey)) {
-        $errMsg = if ($Language -eq 'bg') {
-            "Невалиден AsrMode '$modeKey'. Позволени: $($script:AllowedAsrModes -join ', ')"
-        } else {
-            "Unknown AsrMode '$modeKey'. Allowed: $($script:AllowedAsrModes -join ', ')"
-        }
-        throw $errMsg
+        throw ($text.UnknownAsrMode -f $modeKey, ($script:AllowedAsrModes -join ', '))
     }
     $targetVal = $script:AsrModeValueMap[$modeKey]
     $note = ''
     if ($stigVal -eq '1' -and $targetVal -ne '1') {
-        $note = if ($Language -eq 'bg') {
-            "$modeKey (STIG изисква Block)"
-        } else {
-            "$modeKey (STIG requires Block)"
-        }
+        $note = $text.AsrStigRequiresBlock -f $modeKey
     }
     return [pscustomobject]@{
         WantedValue     = $targetVal
@@ -472,13 +398,9 @@ function Test-ModularAsrManagedByBaseline {
         return [pscustomobject]@{ IsManaged = $false; Reason = '' }
     }
 
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     $modeLabel = if (-not [string]::IsNullOrWhiteSpace($AsrMode)) { $AsrMode.Trim() } else { 'STIG' }
-    $reason = if ($Language -eq 'bg') {
-        "управлява се от набор Defender (AsrMode=$modeLabel)"
-    } else {
-        "managed by the Defender baseline (AsrMode=$modeLabel)"
-    }
-    return [pscustomobject]@{ IsManaged = $true; Reason = $reason }
+    return [pscustomobject]@{ IsManaged = $true; Reason = ($text.AsrManagedByDefender -f $modeLabel) }
 }
 
 function Test-ApplyPlanElevationRequirement {
@@ -489,23 +411,14 @@ function Test-ApplyPlanElevationRequirement {
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
     if ($IsAdmin) { return $true }
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     if (-not $WhatIfMode) {
-        $errMsg = if ($Language -eq 'bg') {
-            'Стартирайте PowerShell като администратор, за да приложите плана.'
-        } else {
-            'Run from an elevated (Administrator) PowerShell to apply the plan.'
-        }
-        throw $errMsg
+        throw $text.NeedAdminApplyPlan
     }
     $elevEngines = @($Items | Where-Object { $_.Engine -in 'Policy', 'Modular' } | ForEach-Object { "$($_.Engine)" } | Select-Object -Unique)
     if ($elevEngines.Count -gt 0) {
         $list = $elevEngines -join '/'
-        $errMsg = if ($Language -eq 'bg') {
-            "Планът съдържа $list елементи, които изискват администраторски права дори при -WhatIf. Стартирайте PowerShell като администратор."
-        } else {
-            "This plan includes $list items, which require Administrator privileges even with -WhatIf. Run from an elevated PowerShell."
-        }
-        throw $errMsg
+        throw ($text.PlanNeedsAdminWhatIf -f $list)
     }
     return $true
 }
@@ -793,51 +706,27 @@ function Test-HardeningPlanDocument {
         [Parameter(Mandatory)][string]$TargetHostName,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     if ($null -eq $Plan -or $Plan.SchemaVersion -ne 1) {
         $ver = if ($Plan) { $Plan.SchemaVersion } else { 'null' }
-        $errMsg = if ($Language -eq 'bg') {
-            "Неподдържана версия на плана (SchemaVersion='$ver'; очаква се 1). Промени не са направени."
-        } else {
-            "Unsupported plan SchemaVersion '$ver' (expected 1). No changes were made."
-        }
-        throw $errMsg
+        throw ($text.UnsupportedPlanSchemaVersion -f $ver)
     }
 
     if ("$($Plan.TargetOS)" -ine $TargetOS) {
-        $errMsg = if ($Language -eq 'bg') {
-            "Планът е за '$($Plan.TargetOS)', а текущият скрипт е за '$TargetOS'. Промени не са направени."
-        } else {
-            "Plan targets '$($Plan.TargetOS)', but this wrapper is for '$TargetOS'. No changes were made."
-        }
-        throw $errMsg
+        throw ($text.PlanTargetOsMismatch -f $Plan.TargetOS, $TargetOS)
     }
 
     $planHost = if ($Plan.Host) { "$($Plan.Host.ComputerName)" } else { '' }
     if ([string]::IsNullOrWhiteSpace($planHost) -or $planHost -ine $TargetHostName) {
-        $errMsg = if ($Language -eq 'bg') {
-            "Планът е създаден за хост '$planHost', а текущата машина е '$TargetHostName'. Промени не са направени."
-        } else {
-            "Plan was created for host '$planHost', but this machine is '$TargetHostName'. No changes were made."
-        }
-        throw $errMsg
+        throw ($text.PlanHostMismatch -f $planHost, $TargetHostName)
     }
 
     foreach ($item in @($Plan.Items)) {
         if ("$($item.Type)" -in $script:AuditOnlyRuleTypes) {
-            $errMsg = if ($Language -eq 'bg') {
-                "Планът съдържа невалиден запис само за одит: $($item.Id) (Type=$($item.Type)). Промени не са направени."
-            } else {
-                "Plan contains an invalid audit-only item: $($item.Id) (Type=$($item.Type)). No changes were made."
-            }
-            throw $errMsg
+            throw ($text.PlanAuditOnlyItem -f $item.Id, $item.Type)
         }
         if ([string]::IsNullOrWhiteSpace("$($item.Engine)") -or [string]::IsNullOrWhiteSpace("$($item.Type)") -or [string]::IsNullOrWhiteSpace("$($item.Id)")) {
-            $errMsg = if ($Language -eq 'bg') {
-                "Планът съдържа непълен запис (липсва Engine, Type или Id). Промени не са направени."
-            } else {
-                "Plan contains an incomplete item (missing Engine, Type, or Id). No changes were made."
-            }
-            throw $errMsg
+            throw $text.PlanIncompleteItem
         }
     }
 
@@ -866,11 +755,9 @@ function Format-ModularNeedsAdminWarning {
     )
     $uniqueIds = @($Ids | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
     if ($uniqueIds.Count -eq 0) { return $null }
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     $list = $uniqueIds -join ', '
-    if ($Language -eq 'bg') {
-        return "{0} модулни правила изискват администраторски права и бяха пропуснати в този преглед: {1}" -f $uniqueIds.Count, $list
-    }
-    return "{0} modular rule(s) need Administrator and were left out of this review: {1}" -f $uniqueIds.Count, $list
+    return ($text.ModularNeedsAdminWarn -f $uniqueIds.Count, $list)
 }
 
 # ---------- shared System Restore point helper ----------
@@ -884,18 +771,13 @@ function Invoke-HardeningRestorePoint {
     )
     if ($SkipRestorePoint) { return $false }
 
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     if ($IsServer) {
-        $serverNote = if ($Language -eq 'bg') {
-            'Windows Server не поддържа System Restore. Препоръчително е да направите VM checkpoint/snapshot (напр. Checkpoint-VM в Hyper-V) или Windows Server Backup преди Apply.'
-        } else {
-            'Windows Server does not support System Restore. Create a VM checkpoint/snapshot (e.g. Checkpoint-VM on Hyper-V) or Windows Server Backup before Apply.'
-        }
-        Write-Host $serverNote -ForegroundColor Cyan
+        Write-Host $text.ServerNoSystemRestore -ForegroundColor Cyan
         return $false
     }
 
-    $actionText = if ($Language -eq 'bg') { 'Създаване на точка за възстановяване (System Restore)' } else { 'Create System Restore point' }
-    if (-not $PSCmdlet.ShouldProcess($Description, $actionText)) {
+    if (-not $PSCmdlet.ShouldProcess($Description, $text.CreateRestorePointAction)) {
         return $false
     }
 
@@ -906,28 +788,13 @@ function Invoke-HardeningRestorePoint {
             EventType        = [uint32]100
         } -ErrorAction Stop
         if ($rpRes.ReturnValue -eq 0) {
-            $okMsg = if ($Language -eq 'bg') {
-                "Създадена е точка за възстановяване (System Restore): $Description"
-            } else {
-                "System Restore point created: $Description"
-            }
-            Write-Host $okMsg -ForegroundColor Cyan
+            Write-Host ($text.RestorePointCreated -f $Description) -ForegroundColor Cyan
             return $true
         }
-        $failMsg = if ($Language -eq 'bg') {
-            "Неуспешно създаване на System Restore точка (код $($rpRes.ReturnValue); Windows позволява макс. 1 на 24 ч. или System Restore е изключен). Продължаваме с архива."
-        } else {
-            "Could not create System Restore point (code $($rpRes.ReturnValue); Windows allows at most 1 per 24h or System Restore is disabled). Continuing with backup."
-        }
-        Write-Warning $failMsg
+        Write-Warning ($text.RestorePointFailedCode -f $rpRes.ReturnValue)
         return $false
     } catch {
-        $failMsg = if ($Language -eq 'bg') {
-            "Неуспешно създаване на System Restore точка ($($_.Exception.Message)). Продължаваме с архива."
-        } else {
-            "Could not create System Restore point ($($_.Exception.Message)). Continuing with backup."
-        }
-        Write-Warning $failMsg
+        Write-Warning ($text.RestorePointFailedError -f $_.Exception.Message)
         return $false
     }
 }
@@ -941,12 +808,8 @@ function Resolve-HardeningExceptionFile {
     )
     if (-not [string]::IsNullOrWhiteSpace($ExceptionFile)) {
         if (-not (Test-Path -LiteralPath $ExceptionFile)) {
-            $errMsg = if ($Language -eq 'bg') {
-                "Файлът с изключения не е намерен: $ExceptionFile"
-            } else {
-                "Exception file not found: $ExceptionFile"
-            }
-            throw $errMsg
+            $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
+            throw ($text.ExceptionFileNotFound -f $ExceptionFile)
         }
         return (Resolve-Path -LiteralPath $ExceptionFile).Path
     }
@@ -965,13 +828,9 @@ function Import-HardeningException {
         [Parameter(Mandatory)][string]$Path,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     if (-not (Test-Path -LiteralPath $Path)) {
-        $errMsg = if ($Language -eq 'bg') {
-            "Файлът с изключения не е намерен: $Path"
-        } else {
-            "Exception file not found: $Path"
-        }
-        throw $errMsg
+        throw ($text.ExceptionFileNotFound -f $Path)
     }
 
     $rawLines = @(Get-Content -LiteralPath $Path -Encoding UTF8 -ErrorAction Stop)
@@ -992,12 +851,7 @@ function Import-HardeningException {
     $headerCols = @($lines[0] -split ',' | ForEach-Object { $_.Trim().Trim('"').Trim([char]0xFEFF) })
     foreach ($reqCol in @('Id', 'Reason', 'Expires')) {
         if (@($headerCols | Where-Object { $_ -ieq $reqCol }).Count -eq 0) {
-            $errMsg = if ($Language -eq 'bg') {
-                "Невалиден файл с изключения '$Path': липсва задължителната колона '$reqCol'."
-            } else {
-                "Invalid exception file '$Path': missing required column '$reqCol'."
-            }
-            throw $errMsg
+            throw ($text.InvalidExceptionFileColumn -f $Path, $reqCol)
         }
     }
 
@@ -1019,21 +873,11 @@ function Import-HardeningException {
         $expStr = if ($null -ne $row.Expires) { "$($row.Expires)".Trim() } else { '' }
 
         if ([string]::IsNullOrWhiteSpace($id)) {
-            $warnMsg = if ($Language -eq 'bg') {
-                "Файл с изключения '$Path' (ред $rowNum): празен Id — редът е пропуснат."
-            } else {
-                "Exception file '$Path' (line $rowNum): empty Id - row skipped."
-            }
-            Write-Warning $warnMsg
+            Write-Warning ($text.ExceptionEmptyId -f $Path, $rowNum)
             continue
         }
         if ([string]::IsNullOrWhiteSpace($reason)) {
-            $warnMsg = if ($Language -eq 'bg') {
-                "Файл с изключения '$Path' (ред $rowNum, Id '$id'): празна причина (Reason) — редът е пропуснат."
-            } else {
-                "Exception file '$Path' (line $rowNum, Id '$id'): empty Reason - row skipped."
-            }
-            Write-Warning $warnMsg
+            Write-Warning ($text.ExceptionEmptyReason -f $Path, $rowNum, $id)
             continue
         }
 
@@ -1042,22 +886,12 @@ function Import-HardeningException {
             if ([string]::IsNullOrWhiteSpace($expStr)) { throw 'empty' }
             $parsedDate = [datetime]::ParseExact($expStr, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
         } catch {
-            $warnMsg = if ($Language -eq 'bg') {
-                "Файл с изключения '$Path' (ред $rowNum, Id '$id'): невалидна дата Expires '$expStr' (очаква се yyyy-MM-dd) — редът е пропуснат."
-            } else {
-                "Exception file '$Path' (line $rowNum, Id '$id'): invalid Expires date '$expStr' (expected yyyy-MM-dd) - row skipped."
-            }
-            Write-Warning $warnMsg
+            Write-Warning ($text.ExceptionInvalidExpires -f $Path, $rowNum, $id, $expStr)
             continue
         }
 
         if (-not $seenIds.Add($id)) {
-            $warnMsg = if ($Language -eq 'bg') {
-                "Файл с изключения '$Path' (ред $rowNum): дублиран Id '$id' — запазва се първият запис."
-            } else {
-                "Exception file '$Path' (line $rowNum): duplicate Id '$id' - keeping first entry."
-            }
-            Write-Warning $warnMsg
+            Write-Warning ($text.ExceptionDuplicateId -f $Path, $rowNum, $id)
             continue
         }
 
@@ -1122,11 +956,9 @@ function Format-RuleExceptionReason {
         [Parameter(Mandatory)]$Exception,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
     $expDate = $Exception.Expires.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
-    if ($Language -eq 'bg') {
-        return "{0} (изтича {1})" -f $Exception.Reason, $expDate
-    }
-    return "{0} (expires {1})" -f $Exception.Reason, $expDate
+    return ($text.ExceptionReasonFormat -f $Exception.Reason, $expDate)
 }
 
 function Write-ExpiredRuleExceptionWarning {
@@ -1135,14 +967,12 @@ function Write-ExpiredRuleExceptionWarning {
         [datetime]$Now = (Get-Date),
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    foreach ($ex in @(Get-ExpiredRuleException -Exceptions $Exceptions -Now $Now)) {
+    $expired = @(Get-ExpiredRuleException -Exceptions $Exceptions -Now $Now)
+    if ($expired.Count -eq 0) { return }
+    $text = Get-HardeningStringTable -Name 'Profile' -Language $Language
+    foreach ($ex in $expired) {
         $expDate = $ex.Expires.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
-        $warnMsg = if ($Language -eq 'bg') {
-            "Изключението за $($ex.Id) е изтекло на $expDate; правилото отново се проверява нормално."
-        } else {
-            "Exception for $($ex.Id) expired on $expDate; the rule is checked normally again."
-        }
-        Write-Warning $warnMsg
+        Write-Warning ($text.ExceptionExpiredWarning -f $ex.Id, $expDate)
     }
 }
 

@@ -53,6 +53,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot '..\Common\Get-HardeningBackup.ps1')
+. (Join-Path $PSScriptRoot '..\Common\Get-HardeningString.ps1')
+$text = Get-HardeningStringTable -Name 'RunHardening' -Language $Language
 
 # Validate mutually exclusive modes and dependent parameters
 $modeErr = Get-WrapperModeError `
@@ -98,19 +100,13 @@ if ($PSBoundParameters.ContainsKey('RemoveBackupsOlderThan')) {
     $rmRes = Remove-HardeningBackup -Backups $backups -OlderThanDays $RemoveBackupsOlderThan -AllowedRoots $effectiveBackupRoots -Language $Language -WhatIf:$WhatIfPreference
     $delCount = @($rmRes.Deleted).Count
     $keptCount = @($rmRes.Kept).Count
-    $sumMsg = if ($Language -eq 'bg') {
-        "Почистване на архиви: изтрити $delCount, запазени $keptCount."
-    } else {
-        "Backup cleanup complete: deleted $delCount, kept $keptCount."
-    }
+    $sumMsg = $text.BackupCleanupSummary -f $delCount, $keptCount
     Write-Host $sumMsg -ForegroundColor Cyan
     foreach ($d in @($rmRes.Deleted)) {
-        $lbl = if ($Language -eq 'bg') { 'ИЗТРИТ' } else { 'DELETED' }
-        Write-Host "  [$lbl] $($d.Engine) | $($d.Name) ($($d.Path))" -ForegroundColor Yellow
+        Write-Host "  [$($text.LabelDeleted)] $($d.Engine) | $($d.Name) ($($d.Path))" -ForegroundColor Yellow
     }
     foreach ($k in @($rmRes.Kept)) {
-        $lbl = if ($Language -eq 'bg') { 'ЗАПАЗЕН' } else { 'KEPT' }
-        Write-Host "  [$lbl] $($k.Backup.Engine) | $($k.Backup.Name) - $($k.Reason)" -ForegroundColor Gray
+        Write-Host "  [$($text.LabelKept)] $($k.Backup.Engine) | $($k.Backup.Name) - $($k.Reason)" -ForegroundColor Gray
     }
     return
 }
@@ -212,31 +208,16 @@ if ($Mode -eq 'Rollback') {
         $chosen = Select-LatestHardeningBackup -Backups $allBk -Engine $rbEngine
         if ($null -eq $chosen) {
             $rootsTxt = ($effectiveBackupRoots -join ', ')
-            $errMsg = if ($Language -eq 'bg') {
-                "Не е намерен валиден архив за $rbEngine в: $rootsTxt"
-            } else {
-                "No valid $rbEngine backup found in: $rootsTxt"
-            }
-            throw $errMsg
+            throw ($text.NoValidBackupFound -f $rbEngine, $rootsTxt)
         }
-        $chosenMsg = if ($Language -eq 'bg') {
-            "Избран най-нов валиден архив ($rbEngine): $($chosen.Path)"
-        } else {
-            "Selected latest valid backup ($rbEngine): $($chosen.Path)"
-        }
-        Write-Host $chosenMsg -ForegroundColor Cyan
+        Write-Host ($text.SelectedLatestBackup -f $rbEngine, $chosen.Path) -ForegroundColor Cyan
         if ($rbEngine -eq 'Registry') { $BackupFile = $chosen.Path } else { $BackupDir = $chosen.Path }
     }
 
     $rbTargetPath = if ($rbEngine -eq 'Registry') { $BackupFile } else { $BackupDir }
     if ([string]::IsNullOrWhiteSpace($rbTargetPath)) {
         $flagName = if ($rbEngine -eq 'Registry') { '-BackupFile' } else { '-BackupDir' }
-        $errMsg = if ($Language -eq 'bg') {
-            "Rollback за $rbEngine изисква $flagName или -Latest."
-        } else {
-            "$rbEngine Rollback requires $flagName or -Latest."
-        }
-        throw $errMsg
+        throw ($text.RollbackRequiresPath -f $rbEngine, $flagName)
     }
     $null = Confirm-HardeningRollbackBackup -Path $rbTargetPath -Engine $rbEngine -Language $Language
 }

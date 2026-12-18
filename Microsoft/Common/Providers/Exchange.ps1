@@ -6,6 +6,8 @@
   and supports atomic backup & verified Rollback.
 #>
 
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'Get-HardeningString.ps1')
+
 function Get-ExchangeProviderInfo {
     @{
         Name          = 'Exchange'
@@ -250,14 +252,11 @@ function Set-ExchangeState {
         elseif ($Context.PSObject.Properties.Name -contains 'Language') { "$($Context.Language)" }
         else { 'en' }
     } else { 'en' }
+    $uiLang = if ($lang -eq 'bg') { 'bg' } else { 'en' }
 
     if ($Current -and $Current.PSObject.Properties.Name -contains 'ShellAvailable' -and -not [bool]$Current.ShellAvailable) {
-        $reason = if ($lang -eq 'bg') {
-            'Exchange Management Shell snap-in не е наличен в тази PowerShell сесия.'
-        } else {
-            'Exchange Management Shell snap-in is not available in this PowerShell session.'
-        }
-        return @{ Skipped = $true; Reason = $reason }
+        $text = Get-HardeningStringTable -Name 'Providers' -Language $uiLang
+        return @{ Skipped = $true; Reason = $text.ExchangeShellUnavailable }
     }
 
     if (-not $PSCmdlet.ShouldProcess("$($Rule.Target).$($Rule.Property)", "Set Exchange $($Rule.Property) = $($Rule.Value)")) {

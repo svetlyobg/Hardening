@@ -42,6 +42,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'Get-SystemEnvironment.ps1')
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
 
 # ---------- pure & mockable helpers (unit-testable; dot-source guard below) ----------
 
@@ -103,12 +104,8 @@ function Resolve-HardeningDriftEngineList {
     foreach ($e in $list) {
         $match = @($valid | Where-Object { $_ -ieq $e })
         if ($match.Count -eq 0) {
-            $errMsg = if ($Language -eq 'bg') {
-                "Невалиден двигател '$e' за -Engine. Допустими: Registry, Policy, Modular."
-            } else {
-                "Invalid -Engine value '$e'. Allowed: Registry, Policy, Modular."
-            }
-            throw $errMsg
+            $text = Get-HardeningStringTable -Name 'DriftCheck' -Language $Language
+            throw ($text.InvalidEngine -f $e)
         }
         if (-not $out.Contains($match[0])) { $out.Add($match[0]) }
     }
@@ -128,42 +125,34 @@ function Get-DriftCheckParameterError {
         [string]$LogName = 'Application',
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $bg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'DriftCheck' -Language $Language
     if ($Register -and $Unregister) {
-        if ($bg) { return '-Register и -Unregister не могат да се използват заедно.' }
-        return '-Register and -Unregister cannot be used together.'
+        return $text.RegisterAndUnregisterConflict
     }
     if ($HasEveryHours -and $HasTime) {
-        if ($bg) { return 'Използвайте -Time или -EveryHours, не и двете заедно.' }
-        return 'Specify either -Time or -EveryHours, not both.'
+        return $text.TimeAndEveryHoursConflict
     }
     if ($HasEveryHours -and $EveryHours -lt 1) {
-        if ($bg) { return '-EveryHours трябва да е поне 1.' }
-        return '-EveryHours must be at least 1.'
+        return $text.EveryHoursMin
     }
     if (-not $HasEveryHours) {
         if ([string]::IsNullOrWhiteSpace($Time) -or $Time -notmatch '^(?<h>\d{1,2}):(?<m>\d{2})$') {
-            if ($bg) { return "Невалиден формат за -Time '$Time'. Използвайте HH:mm (напр. 03:00)." }
-            return "Invalid -Time value '$Time'. Use 24-hour HH:mm format (for example 03:00)."
+            return ($text.InvalidTimeFormat -f $Time)
         }
         $hh = [int]$Matches['h']
         $mm = [int]$Matches['m']
         if ($hh -lt 0 -or $hh -gt 23 -or $mm -lt 0 -or $mm -gt 59) {
-            if ($bg) { return "Невалиден час за -Time '$Time'. Допустими стойности: 00:00 до 23:59." }
-            return "Invalid -Time value '$Time'. Valid range is 00:00 to 23:59."
+            return ($text.InvalidTimeRange -f $Time)
         }
     }
     if ($MaxRuleEvents -lt 1) {
-        if ($bg) { return '-MaxRuleEvents трябва да е поне 1.' }
-        return '-MaxRuleEvents must be at least 1.'
+        return $text.MaxRuleEventsMin
     }
     if ([string]::IsNullOrWhiteSpace($EventSource)) {
-        if ($bg) { return '-EventSource не може да бъде празен.' }
-        return '-EventSource cannot be empty.'
+        return $text.EmptyEventSource
     }
     if ([string]::IsNullOrWhiteSpace($LogName)) {
-        if ($bg) { return '-LogName не може да бъде празен.' }
-        return '-LogName cannot be empty.'
+        return $text.EmptyLogName
     }
     return $null
 }
@@ -433,17 +422,13 @@ function Read-HardeningDriftState {
             $badPath = "$StatePath.bad-$stamp-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
         }
         Move-Item -LiteralPath $StatePath -Destination $badPath -Force
-        $warn = if ($Language -eq 'bg') {
-            "Файлът със състоянието '$StatePath' е повреден или несъвместим ($corruptReason). Запазен е като '$badPath' и текущото изпълнение ще се третира като първо."
-        } else {
-            "Drift state file '$StatePath' is corrupt or incompatible ($corruptReason). Kept as '$badPath' and treating this run as a first run."
-        }
+        $text = Get-HardeningStringTable -Name 'DriftCheck' -Language $Language
         return [pscustomobject]@{
             State         = $null
             IsFirstRun    = $true
             Corrupted     = $true
             BackupBadPath = $badPath
-            Warning       = $warn
+            Warning       = ($text.CorruptStateWarning -f $StatePath, $corruptReason, $badPath)
         }
     }
 
@@ -708,21 +693,12 @@ function Register-HardeningEventSource {
     $exists = Test-HardeningEventSource -EventSource $EventSource
     if ($exists -eq $true) { return $true }
 
+    $text = Get-HardeningStringTable -Name 'DriftCheck' -Language $Language
     if (-not $WhatIfPreference -and -not (Test-HardeningDriftElevated)) {
-        $msg = if ($Language -eq 'bg') {
-            "Източникът за Event Log '$EventSource' не съществува (или не може да бъде проверен без администраторски права). Стартирайте -Register веднъж като администратор."
-        } else {
-            "Event Log source '$EventSource' does not exist (or cannot be checked without Administrator privileges). Run -Register once as Administrator."
-        }
-        throw $msg
+        throw ($text.EventSourceNeedAdmin -f $EventSource)
     }
 
-    $action = if ($Language -eq 'bg') {
-        "Създаване на източник '$EventSource' в Windows Event Log '$LogName'"
-    } else {
-        "Create Windows Event Log source '$EventSource' in log '$LogName'"
-    }
-    if ($PSCmdlet.ShouldProcess("$LogName/$EventSource", $action)) {
+    if ($PSCmdlet.ShouldProcess("$LogName/$EventSource", ($text.EventSourceCreateAction -f $EventSource, $LogName))) {
         Invoke-HardeningEventSourceCreate -EventSource $EventSource -LogName $LogName
         return $true
     }
@@ -867,13 +843,9 @@ function Register-HardeningDriftTask {
         [string]$LogName = 'Application',
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'DriftCheck' -Language $Language
     if (-not $WhatIfPreference -and -not (Test-HardeningDriftElevated)) {
-        $msg = if ($Language -eq 'bg') {
-            'Регистрирането на планираната задача (-Register) изисква администраторски права.'
-        } else {
-            'Registering the scheduled task (-Register) requires Administrator privileges.'
-        }
-        throw $msg
+        throw $text.RegisterNeedAdmin
     }
 
     $null = Register-HardeningEventSource -EventSource $EventSource -LogName $LogName -Language $Language -WhatIf:$WhatIfPreference
@@ -884,11 +856,7 @@ function Register-HardeningDriftTask {
     } else {
         "daily at $($TaskDefinition.Trigger.At)"
     }
-    $actionText = if ($Language -eq 'bg') {
-        "Регистриране на планирана задача ($schedDesc): $($TaskDefinition.Execute) $($TaskDefinition.Argument)"
-    } else {
-        "Register scheduled task ($schedDesc): $($TaskDefinition.Execute) $($TaskDefinition.Argument)"
-    }
+    $actionText = $text.RegisterTaskAction -f $schedDesc, $TaskDefinition.Execute, $TaskDefinition.Argument
 
     if ($PSCmdlet.ShouldProcess($fullTaskName, $actionText)) {
         $action = New-ScheduledTaskAction -Execute $TaskDefinition.Execute -Argument $TaskDefinition.Argument
@@ -926,46 +894,22 @@ function Unregister-HardeningDriftTask {
         [string]$StateDir = (Get-HardeningDriftDefaultStateDir),
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'DriftCheck' -Language $Language
     if (-not $WhatIfPreference -and -not (Test-HardeningDriftElevated)) {
-        $msg = if ($Language -eq 'bg') {
-            'Премахването на планираната задача (-Unregister) изисква администраторски права.'
-        } else {
-            'Removing the scheduled task (-Unregister) requires Administrator privileges.'
-        }
-        throw $msg
+        throw $text.UnregisterNeedAdmin
     }
 
     $fullTaskName = "$script:DriftTaskPath$script:DriftTaskName"
     $existing = Get-ScheduledTask -TaskPath $script:DriftTaskPath -TaskName $script:DriftTaskName -ErrorAction SilentlyContinue
     if ($null -eq $existing) {
-        $notFound = if ($Language -eq 'bg') {
-            "Планираната задача $fullTaskName не е намерена."
-        } else {
-            "Scheduled task $fullTaskName was not found."
-        }
-        Write-Host $notFound -ForegroundColor Yellow
+        Write-Host ($text.TaskNotFound -f $fullTaskName) -ForegroundColor Yellow
         return $false
     }
 
-    $actionText = if ($Language -eq 'bg') {
-        'Премахване на планираната задача'
-    } else {
-        'Remove scheduled task'
-    }
-    if ($PSCmdlet.ShouldProcess($fullTaskName, $actionText)) {
+    if ($PSCmdlet.ShouldProcess($fullTaskName, $text.UnregisterTaskAction)) {
         Unregister-ScheduledTask -TaskPath $script:DriftTaskPath -TaskName $script:DriftTaskName -Confirm:$false
-        $doneMsg = if ($Language -eq 'bg') {
-            "Премахната задача: $fullTaskName"
-        } else {
-            "Removed scheduled task: $fullTaskName"
-        }
-        Write-Host $doneMsg -ForegroundColor Green
-        $cleanupNote = if ($Language -eq 'bg') {
-            "Забележка: Източникът за Event Log ('$EventSource') и папката със състоянието ('$StateDir') са запазени. За ръчно изтриване: [System.Diagnostics.EventLog]::DeleteEventSource('$EventSource') и Remove-Item -Recurse -Force '$StateDir'"
-        } else {
-            "Note: Event Log source ('$EventSource') and state folder ('$StateDir') were kept. To remove manually: [System.Diagnostics.EventLog]::DeleteEventSource('$EventSource') and Remove-Item -Recurse -Force '$StateDir'"
-        }
-        Write-Host $cleanupNote -ForegroundColor Cyan
+        Write-Host ($text.TaskRemoved -f $fullTaskName) -ForegroundColor Green
+        Write-Host ($text.TaskRemovedCleanupNote -f $EventSource, $StateDir) -ForegroundColor Cyan
         return $true
     }
     return $false
@@ -980,53 +924,27 @@ function Write-HardeningDriftConsoleSummary {
         [object[]]$EngineErrors = @(),
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $bg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'DriftCheck' -Language $Language
     $newCount = @($Comparison.NewDrift).Count
     $resCount = @($Comparison.Resolved).Count
     $stillCount = @($Comparison.StillDrifted).Count
 
-    $header = if ($bg) {
-        "Проверка за отклонение (Drift) [$TargetOS] | Двигатели: $($Engines -join ', ')"
-    } else {
-        "Drift Check [$TargetOS] | Engines: $($Engines -join ', ')"
-    }
-    Write-Host $header -ForegroundColor Cyan
+    Write-Host ($text.SummaryHeader -f $TargetOS, ($Engines -join ', ')) -ForegroundColor Cyan
 
     if ($Comparison.IsFirstRun) {
-        $firstMsg = if ($bg) {
-            "  Първо изпълнение: текущото състояние е базово (няма нови отклонения). Общо: $($Comparison.TotalCount) | OK: $($Comparison.OkCount) | DIFF: $($Comparison.DiffCount) | Изключения: $($Comparison.ExceptedCount)"
-        } else {
-            "  First run: current state saved as baseline (no new drift). Total: $($Comparison.TotalCount) | OK: $($Comparison.OkCount) | DIFF: $($Comparison.DiffCount) | Excepted: $($Comparison.ExceptedCount)"
-        }
-        Write-Host $firstMsg -ForegroundColor Cyan
+        Write-Host ($text.SummaryFirstRun -f $Comparison.TotalCount, $Comparison.OkCount, $Comparison.DiffCount, $Comparison.ExceptedCount) -ForegroundColor Cyan
     } elseif ($Comparison.ScopeChanged) {
-        $scopeMsg = if ($bg) {
-            "  Обхватът е променен ($($Comparison.ScopeChangeReason)): текущото състояние е новата отправна точка (няма нови отклонения). Общо: $($Comparison.TotalCount) | OK: $($Comparison.OkCount) | DIFF: $($Comparison.DiffCount)"
-        } else {
-            "  Scope changed ($($Comparison.ScopeChangeReason)): current state saved as the new starting point (no new drift). Total: $($Comparison.TotalCount) | OK: $($Comparison.OkCount) | DIFF: $($Comparison.DiffCount)"
-        }
-        Write-Host $scopeMsg -ForegroundColor Cyan
+        Write-Host ($text.SummaryScopeChanged -f $Comparison.ScopeChangeReason, $Comparison.TotalCount, $Comparison.OkCount, $Comparison.DiffCount) -ForegroundColor Cyan
     } else {
-        $sumMsg = if ($bg) {
-            "  Общо: $($Comparison.TotalCount) | OK: $($Comparison.OkCount) | DIFF: $($Comparison.DiffCount) | Нови отклонения: $newCount | Оправени: $resCount | Все още с разлика: $stillCount | Изключения: $($Comparison.ExceptedCount)"
-        } else {
-            "  Total: $($Comparison.TotalCount) | OK: $($Comparison.OkCount) | DIFF: $($Comparison.DiffCount) | NewDrift: $newCount | Resolved: $resCount | StillDrifted: $stillCount | Excepted: $($Comparison.ExceptedCount)"
-        }
         $sumColor = if ($newCount -gt 0) { 'Yellow' } else { 'Green' }
-        Write-Host $sumMsg -ForegroundColor $sumColor
+        Write-Host ($text.SummaryNormal -f $Comparison.TotalCount, $Comparison.OkCount, $Comparison.DiffCount, $newCount, $resCount, $stillCount, $Comparison.ExceptedCount) -ForegroundColor $sumColor
         if ([int]$Comparison.NewScopeCount -gt 0) {
-            $nsMsg = if ($bg) {
-                "  $($Comparison.NewScopeCount) правила от двигател или набор, който не е проверяван миналия път, са записани като отправна точка (не се отчитат като отклонение)."
-            } else {
-                "  $($Comparison.NewScopeCount) rules from an engine or set not checked last time were recorded as a starting point (not reported as drift)."
-            }
-            Write-Host $nsMsg -ForegroundColor Cyan
+            Write-Host ($text.SummaryNewScope -f $Comparison.NewScopeCount) -ForegroundColor Cyan
         }
     }
 
     if ($newCount -gt 0) {
-        $lbl = if ($bg) { 'Нови отклонения (NewDrift):' } else { 'New drift:' }
-        Write-Host "  $lbl" -ForegroundColor Yellow
+        Write-Host "  $($text.NewDriftHeader)" -ForegroundColor Yellow
         foreach ($d in @($Comparison.NewDrift)) {
             $col = if ($d.Severity -eq 'CAT1') { 'Red' } else { 'Yellow' }
             Write-Host ("    [{0}] {1} ({2}/{3}) {4}: {5} -> {6} (Current={7}, Wanted={8})" -f $d.Severity, $d.Id, $d.Engine, $d.Set, $d.Setting, $d.PreviousState, $d.CurrentState, $d.Current, $d.Wanted) -ForegroundColor $col
@@ -1034,8 +952,7 @@ function Write-HardeningDriftConsoleSummary {
     }
 
     if ($resCount -gt 0) {
-        $lbl = if ($bg) { 'Оправени правила (Resolved):' } else { 'Resolved:' }
-        Write-Host "  $lbl" -ForegroundColor Green
+        Write-Host "  $($text.ResolvedHeader)" -ForegroundColor Green
         foreach ($r in @($Comparison.Resolved)) {
             Write-Host ("    [{0}] {1} ({2}/{3}) {4}: {5} -> {6}" -f $r.Severity, $r.Id, $r.Engine, $r.Set, $r.Setting, $r.PreviousState, $r.CurrentState) -ForegroundColor Green
         }
@@ -1046,8 +963,7 @@ function Write-HardeningDriftConsoleSummary {
     }
 
     if (-not [string]::IsNullOrWhiteSpace($StatePath)) {
-        $stLbl = if ($bg) { 'Файл със състояние' } else { 'State file' }
-        Write-Host "  ${stLbl}: $StatePath" -ForegroundColor Gray
+        Write-Host "  $($text.StateFileLabel): $StatePath" -ForegroundColor Gray
     }
 }
 
@@ -1121,12 +1037,8 @@ function Invoke-HardeningDriftCheckCore {
         Save-HardeningDriftState -StateDocument $currentDoc -StatePath $StatePath -ProtectDirectory
         $stateSaved = $true
     } elseif ($errList.Count -gt 0) {
-        $notSavedWarn = if ($Language -eq 'bg') {
-            'Поне един двигател завърши с грешка; файлът със състоянието НЕ беше обновен, за да не се отчетат липсващи правила като оправени.'
-        } else {
-            'One or more engines failed; the drift state file was NOT updated so missing rules are not falsely marked resolved.'
-        }
-        Write-Warning $notSavedWarn
+        $text = Get-HardeningStringTable -Name 'DriftCheck' -Language $Language
+        Write-Warning $text.StateNotSavedWarn
     }
 
     $exitCode = Get-HardeningDriftExitCode -HasError ($errList.Count -gt 0) -NewDriftCount @($comparison.NewDrift).Count
@@ -1148,6 +1060,7 @@ function Invoke-HardeningDriftCheckCore {
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests
 
 # ---------- MAIN EXECUTION ----------
+$text = Get-HardeningStringTable -Name 'DriftCheck' -Language $Language
 
 $paramErr = Get-DriftCheckParameterError `
     -Register:$Register.IsPresent `
@@ -1194,12 +1107,7 @@ if ($Register) {
 
     $registered = Register-HardeningDriftTask -TaskDefinition $taskDef -EventSource $EventSource -LogName $LogName -Language $Language -WhatIf:$WhatIfPreference
     if ($registered) {
-        $okMsg = if ($Language -eq 'bg') {
-            "Регистрирана задача $($taskDef.TaskPath)$($taskDef.TaskName). Внимание: задачата сочи към '$PSCommandPath' — при преместване на папката стартирайте -Register отново."
-        } else {
-            "Registered task $($taskDef.TaskPath)$($taskDef.TaskName). Note: the task points to '$PSCommandPath' - re-run -Register if you move this folder."
-        }
-        Write-Host $okMsg -ForegroundColor Green
+        Write-Host ($text.TaskRegistered -f $taskDef.TaskPath, $taskDef.TaskName, $PSCommandPath) -ForegroundColor Green
     }
     return
 }
@@ -1236,24 +1144,14 @@ $isElevated = Test-HardeningDriftElevated
 $selectedEngines = [System.Collections.Generic.List[string]]::new()
 foreach ($eng in @($Engine | Select-Object -Unique)) {
     if ($eng -eq 'Policy' -and -not $isElevated) {
-        $skipMsg = if ($Language -eq 'bg') {
-            'Двигателят Policy изисква администраторски права дори за Audit и се пропуска в това изпълнение.'
-        } else {
-            'Policy engine requires Administrator privileges even for Audit and is skipped for this run.'
-        }
-        Write-Warning $skipMsg
+        Write-Warning $text.PolicySkippedNonAdmin
         continue
     }
     $selectedEngines.Add($eng)
 }
 
 if ($selectedEngines.Count -eq 0) {
-    $noEngMsg = if ($Language -eq 'bg') {
-        'Няма останали двигатели за изпълнение. Стартирайте като администратор за Policy или изберете -Engine Registry,Modular.'
-    } else {
-        'No engines left to run. Run as Administrator for Policy or select -Engine Registry,Modular.'
-    }
-    throw $noEngMsg
+    throw $text.NoEnginesLeft
 }
 
 if (-not $NoEventLog) {

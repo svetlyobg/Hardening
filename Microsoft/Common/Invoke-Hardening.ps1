@@ -63,6 +63,7 @@ foreach ($pn in $MyInvocation.MyCommand.Parameters.Keys) {
 . (Join-Path $PSScriptRoot 'Get-SystemEnvironment.ps1')
 . (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
 . (Join-Path $PSScriptRoot 'Get-HardeningBackup.ps1')
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
 . (Join-Path $PSScriptRoot 'Export-HardeningReport.ps1')
 foreach ($pn in $ownParams.Keys) {
     # Only what the dot-sourcing changed: re-assigning an unbound [ValidateSet] parameter its
@@ -130,27 +131,22 @@ function Get-RemoteModeError {
         [bool]$Unsupported,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $bg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'InvokeHardening' -Language $Language
     if ($Unsupported) {
-        if ($bg) { return 'Отдалеченото изпълнение (-ComputerName/-Session) поддържа -Mode Audit, Apply (с -WhatIf) и Rollback. Използвайте -Review, -ApplyPlan, -ExportGpo, -ExportIntune, -ListBackups и -RemoveBackupsOlderThan локално.' }
-        return 'Remote execution (-ComputerName/-Session) supports -Mode Audit, Apply (with -WhatIf) and Rollback. Run -Review, -ApplyPlan, -ExportGpo, -ExportIntune, -ListBackups, and -RemoveBackupsOlderThan locally.'
+        return $text.RemoteUnsupportedMode
     }
     if ($Latest -and $Mode -ne 'Rollback') {
-        if ($bg) { return '-Latest може да се използва само заедно с -Mode Rollback.' }
-        return '-Latest can only be used together with -Mode Rollback.'
+        return $text.LatestRequiresRollback
     }
     if ($Mode -eq 'Rollback') {
         if ($TargetCount -ne 1) {
-            if ($bg) { return 'Отдалечен Rollback работи с точно една машина: архивът е различен на всяка машина.' }
-            return 'Remote Rollback works on exactly one target: each machine has its own backup.'
+            return $text.RemoteRollbackOneTarget
         }
         if ($Latest -and (-not [string]::IsNullOrWhiteSpace($BackupFile) -or -not [string]::IsNullOrWhiteSpace($BackupDir))) {
-            if ($bg) { return '-Latest не може да се комбинира с -BackupFile или -BackupDir.' }
-            return '-Latest cannot be combined with -BackupFile or -BackupDir.'
+            return $text.LatestConflict
         }
         if (-not $Latest -and [string]::IsNullOrWhiteSpace($BackupFile) -and [string]::IsNullOrWhiteSpace($BackupDir)) {
-            if ($bg) { return 'Отдалечен Rollback изисква -BackupFile, -BackupDir (пътя на целевата машина, показан след Apply) или -Latest.' }
-            return 'Remote Rollback needs -BackupFile or -BackupDir with the path on the target (shown after Apply), or -Latest.'
+            return $text.RemoteRollbackNeedBackup
         }
     }
     return $null
@@ -227,6 +223,7 @@ if ($remoteTargets.Count -eq 0) {
 }
 
 # ---------- REMOTE WINRM EXECUTION ----------
+$text = Get-HardeningStringTable -Name 'InvokeHardening' -Language $Language
 $remoteErr = Get-RemoteModeError -Mode $Mode -TargetCount $remoteTargets.Count -BackupFile $BackupFile -BackupDir $BackupDir `
     -Latest ([bool]$Latest) `
     -Unsupported ([bool]($Review -or $ApplyPlan -or $ExportGpo -or $ExportIntune -or $ListBackups -or $PSBoundParameters.ContainsKey('RemoveBackupsOlderThan'))) -Language $Language
@@ -380,11 +377,7 @@ try {
                     }
                 } catch {
                     $deleteStage = $false
-                    $keepError = if ($RunArgs.Language -eq 'bg') {
-                        "Архивите не бяха преместени ($($_.Exception.Message)); остават в $tmpRoot\Common"
-                    } else {
-                        "Backups could not be moved ($($_.Exception.Message)); they are still in $tmpRoot\Common"
-                    }
+                    $keepError = $RunArgs.BackupMoveFailedFmt -f $_.Exception.Message, $tmpRoot
                 }
                 Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
                 if ($deleteStage) { Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
@@ -410,6 +403,7 @@ try {
             Latest     = [bool]$Latest
             RemoteExceptionRelPath = $remoteExceptionRelPath
             BackupPattern = $script:HardeningBackupNamePattern
+            BackupMoveFailedFmt = $text.BackupMoveFailed
         }
 
         $rawRes = Invoke-Command -Session @($activeSessions) -ScriptBlock $remoteBlock -ArgumentList $stageBytes, $runArgs -ThrottleLimit $ThrottleLimit
@@ -453,12 +447,7 @@ if ($null -ne $summary.RollupDocument) {
     [IO.File]::WriteAllText($rollHtml, (ConvertTo-HardeningHtmlReport -ReportDocument $summary.RollupDocument -Language $Language), [Text.UTF8Encoding]::new($false))
 }
 
-$hdrMsg = if ($Language -eq 'bg') {
-    "Отдалечено изпълнение завърши: $($summary.SucceededCount)/$($summary.TotalHosts) успешни | Отчети: $ReportDir"
-} else {
-    "Remote execution finished: $($summary.SucceededCount)/$($summary.TotalHosts) succeeded | Reports: $ReportDir"
-}
-Write-Host $hdrMsg -ForegroundColor Cyan
+Write-Host ($text.RemoteFinished -f $summary.SucceededCount, $summary.TotalHosts, $ReportDir) -ForegroundColor Cyan
 foreach ($hr in $summary.HostResults) {
     if ($hr.Succeeded) {
         $pct = if ($hr.ReportDocument) { "$($hr.ReportDocument.Summary.Overall.CompliancePercent)%" } else { '-' }
@@ -466,19 +455,13 @@ foreach ($hr in $summary.HostResults) {
     } else {
         Write-Host "  [FAIL] $($hr.ComputerName): $($hr.Error)" -ForegroundColor Red
     }
-    $bkLabel = if ($Language -eq 'bg') { 'архив на машината' } else { 'backup on the target' }
     foreach ($bp in @($hr.BackupPaths | Where-Object { $_ })) {
-        Write-Host "      $bkLabel`: $bp" -ForegroundColor Yellow
+        Write-Host "      $($text.BackupOnTarget)`: $bp" -ForegroundColor Yellow
     }
     if ($hr.BackupError) { Write-Host "      $($hr.BackupError)" -ForegroundColor Red }
 }
 if ($Mode -eq 'Apply' -and @($summary.HostResults | Where-Object { @($_.BackupPaths).Count -gt 0 }).Count -gt 0) {
-    $rbHint = if ($Language -eq 'bg') {
-        'Rollback за една машина: -ComputerName <машина> -Mode Rollback -BackupFile <backup-*.json> (или -Policy/-Modular -BackupDir <папка>)'
-    } else {
-        'Rollback one machine: -ComputerName <host> -Mode Rollback -BackupFile <backup-*.json> (or -Policy/-Modular -BackupDir <folder>)'
-    }
-    Write-Host $rbHint -ForegroundColor Cyan
+    Write-Host $text.RollbackHint -ForegroundColor Cyan
 }
 
 if ($PassThru) { return $summary }

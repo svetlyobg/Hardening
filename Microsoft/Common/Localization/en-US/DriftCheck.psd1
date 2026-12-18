@@ -1,0 +1,33 @@
+@{
+    InvalidEngine                 = "Invalid -Engine value '{0}'. Allowed: Registry, Policy, Modular."
+    RegisterAndUnregisterConflict = '-Register and -Unregister cannot be used together.'
+    TimeAndEveryHoursConflict     = 'Specify either -Time or -EveryHours, not both.'
+    EveryHoursMin                 = '-EveryHours must be at least 1.'
+    InvalidTimeFormat             = "Invalid -Time value '{0}'. Use 24-hour HH:mm format (for example 03:00)."
+    InvalidTimeRange              = "Invalid -Time value '{0}'. Valid range is 00:00 to 23:59."
+    MaxRuleEventsMin              = '-MaxRuleEvents must be at least 1.'
+    EmptyEventSource              = '-EventSource cannot be empty.'
+    EmptyLogName                  = '-LogName cannot be empty.'
+    CorruptStateWarning           = "Drift state file '{0}' is corrupt or incompatible ({1}). Kept as '{2}' and treating this run as a first run."
+    EventSourceNeedAdmin          = "Event Log source '{0}' does not exist (or cannot be checked without Administrator privileges). Run -Register once as Administrator."
+    EventSourceCreateAction       = "Create Windows Event Log source '{0}' in log '{1}'"
+    RegisterNeedAdmin             = 'Registering the scheduled task (-Register) requires Administrator privileges.'
+    RegisterTaskAction            = 'Register scheduled task ({0}): {1} {2}'
+    UnregisterNeedAdmin           = 'Removing the scheduled task (-Unregister) requires Administrator privileges.'
+    TaskNotFound                  = 'Scheduled task {0} was not found.'
+    UnregisterTaskAction          = 'Remove scheduled task'
+    TaskRemoved                   = 'Removed scheduled task: {0}'
+    TaskRemovedCleanupNote        = "Note: Event Log source ('{0}') and state folder ('{1}') were kept. To remove manually: [System.Diagnostics.EventLog]::DeleteEventSource('{0}') and Remove-Item -Recurse -Force '{1}'"
+    SummaryHeader                 = 'Drift Check [{0}] | Engines: {1}'
+    SummaryFirstRun               = '  First run: current state saved as baseline (no new drift). Total: {0} | OK: {1} | DIFF: {2} | Excepted: {3}'
+    SummaryScopeChanged           = '  Scope changed ({0}): current state saved as the new starting point (no new drift). Total: {1} | OK: {2} | DIFF: {3}'
+    SummaryNormal                 = '  Total: {0} | OK: {1} | DIFF: {2} | NewDrift: {3} | Resolved: {4} | StillDrifted: {5} | Excepted: {6}'
+    SummaryNewScope               = '  {0} rules from an engine or set not checked last time were recorded as a starting point (not reported as drift).'
+    NewDriftHeader                = 'New drift:'
+    ResolvedHeader                = 'Resolved:'
+    StateFileLabel                = 'State file'
+    StateNotSavedWarn             = 'One or more engines failed; the drift state file was NOT updated so missing rules are not falsely marked resolved.'
+    TaskRegistered                = "Registered task {0}{1}. Note: the task points to '{2}' - re-run -Register if you move this folder."
+    PolicySkippedNonAdmin         = 'Policy engine requires Administrator privileges even for Audit and is skipped for this run.'
+    NoEnginesLeft                 = 'No engines left to run. Run as Administrator for Policy or select -Engine Registry,Modular.'
+}
