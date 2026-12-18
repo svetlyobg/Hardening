@@ -52,6 +52,7 @@ $ErrorActionPreference = 'Stop'
 # Load environment detection, profile/plan helpers, and all modular providers
 . (Join-Path $PSScriptRoot 'Get-SystemEnvironment.ps1')
 . (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
 
 $script:Providers = [ordered]@{}
 $providersDir = Join-Path $PSScriptRoot 'Providers'
@@ -322,22 +323,26 @@ function Resolve-ModularPlanPrecondition {
     )
     if (-not $IsApplicable) {
         if ($IsPlanRow) {
-            $r = if ($Language -eq 'bg') { 'Правилото не е приложимо за тази система.' } else { 'Rule is not applicable to this system.' }
-            return [pscustomobject]@{ Stop = $true; State = 'SKIPPED'; Reason = $r }
+            $text = Get-HardeningStringTable -Name 'Modular' -Language $Language
+            return [pscustomobject]@{ Stop = $true; State = 'SKIPPED'; Reason = $text.PlanNotApplicable }
         }
         return [pscustomobject]@{ Stop = $true; State = 'NOT_APPLICABLE'; Reason = '' }
     }
     if ($NeedsAdmin) {
         if ($IsPlanRow) {
-            $r = if ($Language -eq 'bg') { 'Правилото изисква администраторски права.' } else { 'Rule requires Administrator privileges.' }
-            return [pscustomobject]@{ Stop = $true; State = 'SKIPPED'; Reason = $r }
+            $text = Get-HardeningStringTable -Name 'Modular' -Language $Language
+            return [pscustomobject]@{ Stop = $true; State = 'SKIPPED'; Reason = $text.PlanNeedsAdmin }
         }
         return [pscustomobject]@{ Stop = $true; State = 'NEEDS_ADMIN'; Reason = '' }
     }
     if ($PendingReboot) {
         if ($IsPlanRow) {
-            $r = if (-not [string]::IsNullOrWhiteSpace($PendingReason)) { $PendingReason }
-                 elseif ($Language -eq 'bg') { 'Компонентът изисква рестарт преди промяна.' } else { 'Feature has a pending reboot.' }
+            $r = if (-not [string]::IsNullOrWhiteSpace($PendingReason)) {
+                $PendingReason
+            } else {
+                $text = Get-HardeningStringTable -Name 'Modular' -Language $Language
+                $text.PlanPendingReboot
+            }
             return [pscustomobject]@{ Stop = $true; State = 'SKIPPED'; Reason = $r }
         }
         return [pscustomobject]@{ Stop = $true; State = 'PENDING_REBOOT'; Reason = "$PendingReason" }
@@ -347,42 +352,7 @@ function Resolve-ModularPlanPrecondition {
 
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests: stop after loading providers & helpers
 
-$msg = if ($Language -eq 'bg') {
-    @{
-        NeedAdmin       = 'Стартирайте PowerShell като администратор за Apply/Rollback.'
-        NeedRulesFile   = '-RulesFile е задължителен за Audit и Apply.'
-        NeedBackupDir   = '-BackupDir с manifest.json е задължителен за Rollback.'
-        Header          = 'ОС: {0} (сборка {1}) | Среда: {2} / {3} | Режим: {4} | Типове: {5}'
-        RpAction        = 'Създаване на точка за възстановяване (System Restore)'
-        RpCreated       = 'Създадена е точка за възстановяване (System Restore): {0}'
-        RpFailed        = 'Неуспешно създаване на System Restore точка ({0}). Продължаваме с JSON архива.'
-        BackupCreated   = 'Архивен файл: {0}  (връщане с -Mode Rollback -BackupDir ...)'
-        BackupSaved     = 'Архивът е запазен: {0}  (връщане с -Mode Rollback -BackupDir ...)'
-        RollbackDone    = 'Възстановяването (Rollback) завърши успешно ({0} елемента).'
-        RollbackPartial = "Rollback е НЕПЪЛЕН:`n - {0}"
-        NotAppliedWarn  = '{0} настройки не бяха приложени — вижте редовете с НЕУСПЕШНО.'
-        AuditOnlyNote   = 'Само за одит'
-        GpoOverride     = 'Локалната стойност е променена, но е презаписана от GPO (ефективна: {0})'
-        RuleChanged     = 'Правилото е променено или премахнато след създаване на плана.'
-        CurrentDrift    = 'Текущата стойност се е променила след създаване на плана (план: {0}, сега: {1}).'
-    }
-} else {
-    @{
-        NeedAdmin       = 'Run from an elevated (Administrator) PowerShell for Apply/Rollback.'
-        NeedRulesFile   = '-RulesFile is required for Audit and Apply.'
-        NeedBackupDir   = '-BackupDir containing manifest.json is required for Rollback.'
-        Header          = 'OS: {0} (build {1}) | Env: {2} / {3} | Mode: {4} | Types: {5}'
-        BackupCreated   = 'Backup manifest: {0}  (undo with -Mode Rollback -BackupDir ...)'
-        BackupSaved     = 'Backup saved: {0}  (undo with -Mode Rollback -BackupDir ...)'
-        RollbackDone    = 'Rollback completed successfully ({0} item(s)).'
-        RollbackPartial = "Rollback INCOMPLETE:`n - {0}"
-        NotAppliedWarn  = '{0} setting(s) were not applied - see the FAILED rows.'
-        AuditOnlyNote   = 'Audit-only'
-        GpoOverride     = 'Local value updated, but overridden by GPO (effective: {0})'
-        RuleChanged     = 'Rule changed or removed since plan was created.'
-        CurrentDrift    = 'Current value changed since plan was created (plan: {0}, now: {1}).'
-    }
-}
+$text = Get-HardeningStringTable -Name 'Modular' -Language $Language
 
 function Test-Admin {
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -397,12 +367,12 @@ function Save-ManifestAtomic {
     Move-Item -LiteralPath "$ManifestPath.tmp" -Destination $ManifestPath -Force
 }
 
-if ($Mode -ne 'Audit' -and -not (Test-Admin)) { throw $msg.NeedAdmin }
+if ($Mode -ne 'Audit' -and -not (Test-Admin)) { throw $text.NeedAdmin }
 
 # ---------- Rollback ----------
 if ($Mode -eq 'Rollback') {
     if (-not $BackupDir -or -not (Test-Path -LiteralPath (Join-Path $BackupDir 'manifest.json'))) {
-        throw $msg.NeedBackupDir
+        throw $text.NeedBackupDir
     }
     $manifestPath = Join-Path $BackupDir 'manifest.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -466,14 +436,14 @@ if ($Mode -eq 'Rollback') {
 
     foreach ($n in $restartNotes) { Write-Warning $n }
     if ($failed.Count -gt 0) {
-        throw ($msg.RollbackPartial -f ($failed -join "`n - "))
+        throw ($text.RollbackPartial -f ($failed -join "`n - "))
     }
-    Write-Host ($msg.RollbackDone -f $restored) -ForegroundColor Green
+    Write-Host ($text.RollbackDone -f $restored) -ForegroundColor Green
     return
 }
 
 # ---------- Audit / Apply ----------
-if (-not $RulesFile -or $RulesFile.Count -eq 0) { throw $msg.NeedRulesFile }
+if (-not $RulesFile -or $RulesFile.Count -eq 0) { throw $text.NeedRulesFile }
 
 if ($HardeningProfile) {
     $profPath = if ($ProfileFile) { $ProfileFile } else { Join-Path $PSScriptRoot 'profiles.psd1' }
@@ -489,7 +459,7 @@ $activeTypes = Resolve-ActiveRuleType -Providers $script:Providers -RequestedTyp
 
 $envInfo = Get-HardeningEnvironment
 if (-not $Quiet) {
-    Write-Host ($msg.Header -f $envInfo.Caption, $envInfo.FullBuild, $envInfo.JoinType, $envInfo.Platform, $Mode, ($activeTypes -join ',')) -ForegroundColor Cyan
+    Write-Host ($text.Header -f $envInfo.Caption, $envInfo.FullBuild, $envInfo.JoinType, $envInfo.Platform, $Mode, ($activeTypes -join ',')) -ForegroundColor Cyan
 }
 
 $planById = @{}
@@ -588,12 +558,12 @@ foreach ($r in $rows) {
                     $pi = $planById["$($r.Id)"]
                     if ("$($r.Value)" -ine "$($pi.Wanted)") {
                         $state = 'SKIPPED'
-                        $reason = $msg.RuleChanged
+                        $reason = $text.RuleChanged
                         Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
                         $planBlocked = $true
                     } elseif (-not (Test-PlanItemCurrentMatch -PlanItem $pi -LiveCurrent $canonCur)) {
                         $state = 'SKIPPED'
-                        $reason = $msg.CurrentDrift -f "$($pi.ExpectedCurrent)", "$canonCur"
+                        $reason = $text.CurrentDrift -f "$($pi.ExpectedCurrent)", "$canonCur"
                         Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
                         $planBlocked = $true
                     }
@@ -621,7 +591,7 @@ foreach ($r in $rows) {
                             Entries     = @($backupEntries)
                         })
                         if ($backupEntries.Count -eq 1 -and -not $Quiet) {
-                            Write-Host ($msg.BackupCreated -f $manifestPath) -ForegroundColor Yellow
+                            Write-Host ($text.BackupCreated -f $manifestPath) -ForegroundColor Yellow
                         }
                     }
 
@@ -647,7 +617,7 @@ foreach ($r in $rows) {
                             $state = 'PENDING_REBOOT'
                         } elseif (-not $okAfter -and $provName -eq 'Firewall' -and (Test-FirewallGpoOverride -Rule $r -Current $curAfter)) {
                             $state = 'FAILED'
-                            $reason = $msg.GpoOverride -f "$($curAfter.Value)"
+                            $reason = $text.GpoOverride -f "$($curAfter.Value)"
                             Write-Warning ("{0} ({1}): {2}" -f $r.Id, $settingLabel, $reason)
                         } else {
                             $restartReason = if ($setResult -and $setResult.ContainsKey('RestartReason')) { "$($setResult.RestartReason)" } else { '' }
@@ -679,7 +649,7 @@ foreach ($r in $rows) {
         State   = $state
         Setting = $settingLabel
         Current = $dispCur
-        Wanted  = if (-not $provInfo.SupportsApply -and $Mode -eq 'Apply') { "$($r.Value) ($($msg.AuditOnlyNote))" } else { "$($r.Value)" }
+        Wanted  = if (-not $provInfo.SupportsApply -and $Mode -eq 'Apply') { "$($r.Value) ($($text.AuditOnlyNote))" } else { "$($r.Value)" }
         Reason  = $reason
     }
     $structured += [pscustomobject]@{
@@ -703,8 +673,8 @@ foreach ($r in $rows) {
 if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
     foreach ($pi in $PlanItems) {
         if (-not $seenPlanIds.ContainsKey("$($pi.Id)")) {
-            Write-Warning ("{0} ({1}): {2}" -f $pi.Id, $pi.Setting, $msg.RuleChanged)
-            $report += [pscustomobject]@{ Type = $pi.Type; Id = $pi.Id; Sev = $pi.Severity; State = 'SKIPPED'; Setting = $pi.Setting; Current = ''; Wanted = $pi.Wanted; Reason = $msg.RuleChanged }
+            Write-Warning ("{0} ({1}): {2}" -f $pi.Id, $pi.Setting, $text.RuleChanged)
+            $report += [pscustomobject]@{ Type = $pi.Type; Id = $pi.Id; Sev = $pi.Severity; State = 'SKIPPED'; Setting = $pi.Setting; Current = ''; Wanted = $pi.Wanted; Reason = $text.RuleChanged }
             $structured += [pscustomobject]@{
                 Engine           = 'Modular'
                 Type             = $pi.Type
@@ -717,7 +687,7 @@ if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
                 CanonicalKind    = $null
                 Wanted           = "$($pi.Wanted)"
                 SupportsApply    = $true
-                Reason           = $msg.RuleChanged
+                Reason           = $text.RuleChanged
                 Rule             = $null
             }
         }
@@ -725,42 +695,28 @@ if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
 }
 
 # ---------- bilingual traffic-light table ----------
-$stateLabels = if ($Language -eq 'bg') {
-    @{
-        OK             = 'ОК'
-        DIFF           = 'РАЗЛИКА'
-        EXCEPTION      = 'ИЗКЛЮЧЕНИЕ'
-        APPLIED        = 'ПРИЛОЖЕНО'
-        FAILED         = 'НЕУСПЕШНО'
-        NOT_APPLICABLE = 'НЕПРИЛОЖИМО'
-        SKIPPED        = 'ПРОПУСНАТО'
-        NEEDS_ADMIN    = 'НУЖНИ_ПРАВА'
-        PENDING_REBOOT = 'ИЗИСКВА_РЕСТАРТ'
-    }
-} else {
-    @{
-        OK             = 'OK'
-        DIFF           = 'DIFF'
-        EXCEPTION      = 'EXCEPTION'
-        APPLIED        = 'APPLIED'
-        FAILED         = 'FAILED'
-        NOT_APPLICABLE = 'NOT_APPLICABLE'
-        SKIPPED        = 'SKIPPED'
-        NEEDS_ADMIN    = 'NEEDS_ADMIN'
-        PENDING_REBOOT = 'PENDING_REBOOT'
-    }
+$stateLabels = @{
+    OK             = $text.StateOk
+    DIFF           = $text.StateDiff
+    EXCEPTION      = $text.StateException
+    APPLIED        = $text.StateApplied
+    FAILED         = $text.StateFailed
+    NOT_APPLICABLE = $text.StateNotApplicable
+    SKIPPED        = $text.StateSkipped
+    NEEDS_ADMIN    = $text.StateNeedsAdmin
+    PENDING_REBOOT = $text.StatePendingReboot
 }
-$typeLabels = if ($Language -eq 'bg') {
-    @{ Service = 'Услуга'; Feature = 'Компонент'; Firewall = 'Стена'; Defender = 'Defender'; SecurityState = 'Сигурност'; LocalAccount = 'Акаунт'; Script = 'Скрипт' }
-} else {
-    @{ Service = 'Service'; Feature = 'Feature'; Firewall = 'Firewall'; Defender = 'Defender'; SecurityState = 'SecurityState'; LocalAccount = 'LocalAccount'; Script = 'Script' }
+$typeLabels = @{
+    Service       = $text.TypeService
+    Feature       = $text.TypeFeature
+    Firewall      = $text.TypeFirewall
+    Defender      = $text.TypeDefender
+    SecurityState = $text.TypeSecurityState
+    LocalAccount  = $text.TypeLocalAccount
+    Script        = $text.TypeScript
 }
 $hasReason = @($report | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Reason) }).Count -gt 0
-$headers = if ($Language -eq 'bg') {
-    @('Тип', 'ID', 'Ниво', 'Статус', 'Настройка', 'Текуща', 'Желана', 'Причина')
-} else {
-    @('Type', 'Id', 'Sev', 'State', 'Setting', 'Current', 'Wanted', 'Reason')
-}
+$headers = @($text.ColType, $text.ColId, $text.ColSeverity, $text.ColState, $text.ColSetting, $text.ColCurrent, $text.ColWanted, $text.ColReason)
 $stateColorMap = @{
     OK             = 'Green'
     APPLIED        = 'Green'
@@ -830,11 +786,11 @@ if (-not $Quiet) {
     Write-Host ''
 
     if ($Mode -eq 'Apply' -and $backupEntries.Count -gt 0) {
-        Write-Host ($msg.BackupSaved -f $manifestDir) -ForegroundColor Yellow
+        Write-Host ($text.BackupSaved -f $manifestDir) -ForegroundColor Yellow
     }
     $failedCount = @($report | Where-Object { $_.State -eq 'FAILED' }).Count
     if ($failedCount -gt 0) {
-        Write-Warning ($msg.NotAppliedWarn -f $failedCount)
+        Write-Warning ($text.NotAppliedWarn -f $failedCount)
     }
 }
 

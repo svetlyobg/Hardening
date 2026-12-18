@@ -38,6 +38,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
 $fwProviderPath = Join-Path $PSScriptRoot 'Providers\Firewall.ps1'
 if (Test-Path -LiteralPath $fwProviderPath) {
     . $fwProviderPath
@@ -58,6 +59,7 @@ function Merge-RegistryRuleSet {
         [object[]]$InputRows,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'Registry' -Language $Language
     $byKey = [ordered]@{}
     foreach ($r in @($InputRows)) {
         if ($null -eq $r) { continue }
@@ -69,12 +71,7 @@ function Merge-RegistryRuleSet {
             $firstSet = if ($first.PSObject.Properties.Name -contains 'Set' -and $first.Set) { "$($first.Set)" } else { 'OS' }
             $curSet   = if ($r.PSObject.Properties.Name -contains 'Set' -and $r.Set)         { "$($r.Set)" }     else { 'OS' }
             if ("$($first.Value)" -ine "$($r.Value)" -or "$($first.Type)" -ine "$($r.Type)") {
-                $warnMsg = if ($Language -eq 'bg') {
-                    "Конфликт за '$($r.Path)\$($r.Name)': запазва се $($first.Id) [$firstSet] (стойност '$($first.Value)'), пропуска се $($r.Id) [$curSet] (стойност '$($r.Value)')."
-                } else {
-                    "Conflict on '$($r.Path)\$($r.Name)': keeping $($first.Id) [$firstSet] (value '$($first.Value)'), skipping $($r.Id) [$curSet] (value '$($r.Value)')."
-                }
-                Write-Warning $warnMsg
+                Write-Warning ($text.ConflictWarning -f $r.Path, $r.Name, $first.Id, $firstSet, $first.Value, $r.Id, $curSet, $r.Value)
             }
         }
     }
@@ -124,12 +121,8 @@ function Test-RegistryRemoteLockoutSkip {
         $remoteActive = $true
     }
     if ($remoteActive) {
-        $reason = if ($Language -eq 'bg') {
-            'Пропуснато (защита срещу заключване): активна отдалечена сесия (RDP/WinRM) или не може да се провери безопасно.'
-        } else {
-            'Skipped (lockout protection): active remote session (RDP/WinRM) detected or cannot be determined safely.'
-        }
-        return [pscustomobject]@{ Skip = $true; Reason = $reason }
+        $text = Get-HardeningStringTable -Name 'Registry' -Language $Language
+        return [pscustomobject]@{ Skip = $true; Reason = $text.RemoteLockoutSkip }
     }
     return [pscustomobject]@{ Skip = $false; Reason = '' }
 }
@@ -249,7 +242,8 @@ function Test-HkcuAggregateCompliance {
         }
     }
 
-    $wrongTypeFmt = if ($Language -eq 'bg') { '{0} ({1}, а не {2})' } else { '{0} ({1}, not {2})' }
+    $text = Get-HardeningStringTable -Name 'Registry' -Language $Language
+    $wrongTypeFmt = $text.WrongType
     $nonCompliant = [System.Collections.Generic.List[object]]::new()
     $okCount = 0
     foreach ($t in $live) {
@@ -301,8 +295,7 @@ function Test-HkcuAggregateCompliance {
             $first.Value
         }
     } else {
-        $okLbl = if ($Language -eq 'bg') { 'ОК' } else { 'OK' }
-        $disp = "$okCount/$($live.Count) $okLbl"
+        $disp = "$okCount/$($live.Count) $($text.StateOk)"
     }
 
     return [pscustomobject]@{
@@ -453,53 +446,10 @@ function Test-RegistryRollbackValueMatch {
 
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests
 
-if ((-not $SettingsFile -or $SettingsFile.Count -eq 0) -and (-not $SettingsSets -or $SettingsSets.Count -eq 0) -and $Mode -ne 'Rollback') {
-    $errMsg = if ($Language -eq 'bg') { 'Необходим е -SettingsFile или -SettingsSets.' } else { 'Either -SettingsFile or -SettingsSets is required.' }
-    throw $errMsg
-}
+$text = Get-HardeningStringTable -Name 'Registry' -Language $Language
 
-$msg = if ($Language -eq 'bg') {
-    @{
-        Header        = 'ОС: {0} (сборка {1}) | Режим: {2}'
-        NeedAdmin     = 'Стартирайте като администратор за Apply/Rollback.'
-        NeedBackup    = '-BackupFile е задължителен за Rollback.'
-        Remove        = 'Изтриване'
-        Restore       = 'Възстановяване на {0}'
-        RollbackDone  = 'Възстановяването (Rollback) завърши.'
-        RollbackVerified = 'Проверени {0} стойности: всички съвпадат с архива.'
-        RollbackFailed   = "Rollback е НЕПЪЛЕН ({0} от {1} стойности не съвпадат с архива):`n - {2}"
-        WrongType     = '{0} ({1}, а не {2})'
-        SetValue      = 'Задаване на {0}'
-        BackupCreated = 'Архивен файл: {0}  (връщане с -Mode Rollback -BackupFile ...)'
-        BackupSaved   = 'Архивът е запазен: {0}  (връщане с -Mode Rollback -BackupFile ...)'
-        RuleChanged      = 'Правилото е променено или премахнато след създаване на плана.'
-        CurrentDrift     = 'Текущата стойност се е променила след създаване на плана (план: {0}, сега: {1}).'
-        AppRestartNote   = 'Бележка: промените за браузърите / Office ({0}) влизат в сила след рестарт на съответното приложение.'
-        HiveLoadFailed   = 'Неуспешно зареждане на регистров hive {0}: {1}'
-        HiveUnloadFailed = 'Неуспешно освобождаване на регистров hive HKU\{0} — изпълнете ръчно: reg unload HKU\{0}'
-        ProfileNotFound  = 'Профилът за SID {0} не е намерен — записът в Rollback е пропуснат.'
-    }
-} else {
-    @{
-        Header           = 'OS: {0} (build {1}) | Mode: {2}'
-        NeedAdmin        = 'Run as Administrator for Apply/Rollback.'
-        NeedBackup       = '-BackupFile is required for Rollback.'
-        Remove           = 'Remove'
-        Restore          = 'Restore {0}'
-        RollbackDone     = 'Rollback done.'
-        RollbackVerified = 'Verified {0} values: all match the backup.'
-        RollbackFailed   = "Rollback INCOMPLETE ({0} of {1} values do not match the backup):`n - {2}"
-        WrongType        = '{0} ({1}, not {2})'
-        SetValue         = 'Set {0}'
-        BackupCreated    = 'Backup file: {0}  (undo with -Mode Rollback -BackupFile ...)'
-        BackupSaved      = 'Backup saved: {0}  (undo with -Mode Rollback -BackupFile ...)'
-        RuleChanged      = 'Rule changed or removed since plan was created.'
-        CurrentDrift     = 'Current value changed since plan was created (plan: {0}, now: {1}).'
-        AppRestartNote   = 'Note: browser / Office baseline changes ({0}) take effect after restarting the browser/Office.'
-        HiveLoadFailed   = 'Failed to load registry hive {0}: {1}'
-        HiveUnloadFailed = 'Failed to unload registry hive HKU\{0} - run manually: reg unload HKU\{0}'
-        ProfileNotFound  = 'User profile for SID {0} not found - Rollback entry skipped.'
-    }
+if ((-not $SettingsFile -or $SettingsFile.Count -eq 0) -and (-not $SettingsSets -or $SettingsSets.Count -eq 0) -and $Mode -ne 'Rollback') {
+    throw $text.NeedSettingsFile
 }
 
 function Test-Admin {
@@ -567,7 +517,7 @@ function Get-LoadedInteractiveUserSid {
 function Mount-RegistryHiveFile([string]$hivePath, [string]$mountName) {
     $out = & reg.exe load "HKU\$mountName" $hivePath 2>&1
     if ($LASTEXITCODE -ne 0) {
-        throw ($msg.HiveLoadFailed -f $hivePath, ($out -join ' '))
+        throw ($text.HiveLoadFailed -f $hivePath, ($out -join ' '))
     }
     return "HKEY_USERS\$mountName"
 }
@@ -579,7 +529,7 @@ function Dismount-RegistryHive([string]$mountName) {
         if ($LASTEXITCODE -eq 0) { return }
         Start-Sleep -Milliseconds 150
     }
-    Write-Warning ($msg.HiveUnloadFailed -f $mountName)
+    Write-Warning ($text.HiveUnloadFailed -f $mountName)
 }
 function Get-ProfileNtuserDatPath([string]$sid) {
     $profKey = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
@@ -598,12 +548,12 @@ function Get-DefaultUserNtuserDatPath {
 
 $os = Get-CimInstance Win32_OperatingSystem
 if (-not $Quiet) {
-    Write-Host ($msg.Header -f $os.Caption, $os.BuildNumber, $Mode) -ForegroundColor Cyan
+    Write-Host ($text.Header -f $os.Caption, $os.BuildNumber, $Mode) -ForegroundColor Cyan
 }
-if ($Mode -ne 'Audit' -and -not $WhatIfPreference -and -not (Test-Admin)) { throw $msg.NeedAdmin }
+if ($Mode -ne 'Audit' -and -not $WhatIfPreference -and -not (Test-Admin)) { throw $text.NeedAdmin }
 
 if ($Mode -eq 'Rollback') {
-    if (-not $BackupFile) { throw $msg.NeedBackup }
+    if (-not $BackupFile) { throw $text.NeedBackup }
     $loadedSids = @(Get-LoadedInteractiveUserSid)
     $defaultMountName = "Hardening_DefaultUser_$PID"
     $defaultMountKey = $null
@@ -614,7 +564,7 @@ if ($Mode -eq 'Rollback') {
         foreach ($b in (Get-Content $BackupFile -Raw | ConvertFrom-Json)) {
             $res = Resolve-RollbackTargetPath -BackupEntry $b -DefaultUserMountKey $defaultMountKey -LoadedUserSids $loadedSids
             $displayTarget = if ($res.Scope -eq 'DefaultUser') { "DefaultUser\$($res.RelativePath)\$($b.Name)" } else { "$($b.Path)\$($b.Name)" }
-            $actionDesc = if ($null -eq $b.Old) { $msg.Remove } else { $msg.Restore -f $b.Old }
+            $actionDesc = if ($null -eq $b.Old) { $text.Remove } else { $text.Restore -f $b.Old }
             if (-not $PSCmdlet.ShouldProcess($displayTarget, $actionDesc)) { continue }
 
             $targetRegPath = $res.RegistryPath
@@ -622,7 +572,7 @@ if ($Mode -eq 'Rollback') {
                 if (-not $defaultMountKey) {
                     $defDat = Get-DefaultUserNtuserDatPath
                     if (-not $defDat) {
-                        Write-Warning ($msg.ProfileNotFound -f 'DefaultUser')
+                        Write-Warning ($text.ProfileNotFound -f 'DefaultUser')
                         continue
                     }
                     $defaultMountKey = Mount-RegistryHiveFile -hivePath $defDat -mountName $defaultMountName
@@ -633,7 +583,7 @@ if ($Mode -eq 'Rollback') {
                 if (-not $mountedProfiles.ContainsKey($sid)) {
                     $ntuser = Get-ProfileNtuserDatPath -sid $sid
                     if (-not $ntuser) {
-                        Write-Warning ($msg.ProfileNotFound -f $sid)
+                        Write-Warning ($text.ProfileNotFound -f $sid)
                         continue
                     }
                     $pMountName = "Hardening_User_$($mountedProfiles.Count)_$PID"
@@ -674,10 +624,10 @@ if ($Mode -eq 'Rollback') {
         }
     }
     if ($mismatches.Count -gt 0) {
-        throw ($msg.RollbackFailed -f $mismatches.Count, $verify.Count, ($mismatches -join "`n - "))
+        throw ($text.RollbackFailed -f $mismatches.Count, $verify.Count, ($mismatches -join "`n - "))
     }
-    Write-Host $msg.RollbackDone -ForegroundColor Green
-    if ($verify.Count -gt 0 -and -not $Quiet) { Write-Host ($msg.RollbackVerified -f $verify.Count) -ForegroundColor Green }
+    Write-Host $text.RollbackDone -ForegroundColor Green
+    if ($verify.Count -gt 0 -and -not $Quiet) { Write-Host ($text.RollbackVerified -f $verify.Count) -ForegroundColor Green }
     return
 }
 
@@ -777,7 +727,7 @@ foreach ($r in $rows) {
         $isAsr = Test-IsAsrRegistryRule -Rule $r
         $stricterAsr = $isAsr -and (Test-AsrStricterCompliant -CurrentValue $cur -WantedValue "$want" -CurrentKind $kind -ExpectedType $r.Type)
         $ok = ($null -ne $cur) -and ($kind -eq $r.Type) -and (("$cur" -eq "$want") -or $stricterAsr)
-        $shown = if ($null -ne $cur -and $kind -ne $r.Type) { $msg.WrongType -f $cur, $kind, $r.Type } else { $cur }
+        $shown = if ($null -ne $cur -and $kind -ne $r.Type) { $text.WrongType -f $cur, $kind, $r.Type } else { $cur }
     }
     $state = if ($ok) { 'OK' } else { 'DIFF' }
     $reason = ''
@@ -801,14 +751,14 @@ foreach ($r in $rows) {
         $pi = $planById["$($r.Id)"]
         if (-not (Test-RegistryPlanItemSetAndWanted -PlanItem $pi -ActualSet $setLabel -ActualWanted "$want")) {
             $state = 'SKIPPED'
-            $reason = $msg.RuleChanged
+            $reason = $text.RuleChanged
             Write-Warning ("{0}: {1}" -f $r.Id, $reason)
             $planBlocked = $true
         } elseif (-not (Test-PlanItemCurrentMatch -PlanItem $pi -LiveCurrent $canon.Value -LiveKind $canon.Kind)) {
             $state = 'SKIPPED'
             $planCurTxt = if ($null -eq $pi.ExpectedCurrent) { '<Absent>' } else { "$($pi.ExpectedCurrent)" }
             $liveCurTxt = if ($null -eq $canon.Value) { '<Absent>' } else { "$($canon.Value)" }
-            $reason = $msg.CurrentDrift -f $planCurTxt, $liveCurTxt
+            $reason = $text.CurrentDrift -f $planCurTxt, $liveCurTxt
             Write-Warning ("{0}: {1}" -f $r.Id, $reason)
             $planBlocked = $true
         }
@@ -838,7 +788,7 @@ foreach ($r in $rows) {
         } else {
             "$($r.Path)\$($r.Name)"
         }
-        if ($PSCmdlet.ShouldProcess($shouldTarget, ($msg.SetValue -f $want))) {
+        if ($PSCmdlet.ShouldProcess($shouldTarget, ($text.SetValue -f $want))) {
             # save the old value to disk BEFORE changing it, so an interrupted Apply can still be rolled back.
             # Write to a temp file and swap it in, so the existing backup is never left half-written.
             # Keep the ORIGINAL type and the raw (unexpanded) value. For a value that does not exist yet, Old stays null.
@@ -892,7 +842,7 @@ foreach ($r in $rows) {
                 $backup += ConvertTo-RegistryBackupEntry -Path $bkPath -Name $r.Name -Type $oldType -Old $old -Scope $wt.Scope -UserSid $wt.UserSid -RelativePath $wt.RelativePath
                 ConvertTo-Json -InputObject $backup | Set-Content -LiteralPath "$BackupFile.tmp" -Encoding UTF8 -Confirm:$false
                 Move-Item -LiteralPath "$BackupFile.tmp" -Destination $BackupFile -Force -Confirm:$false
-                if ($backup.Count -eq 1 -and -not $Quiet) { Write-Host ($msg.BackupCreated -f $BackupFile) -ForegroundColor Yellow }
+                if ($backup.Count -eq 1 -and -not $Quiet) { Write-Host ($text.BackupCreated -f $BackupFile) -ForegroundColor Yellow }
                 if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
                 New-ItemProperty -LiteralPath $key -Name $r.Name -Value $want -PropertyType $r.Type -Force | Out-Null
             }
@@ -952,8 +902,8 @@ if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
     foreach ($pi in $PlanItems) {
         if (-not $seenPlanIds.ContainsKey("$($pi.Id)")) {
             $piSet = if ($pi.PSObject.Properties.Name -contains 'Set' -and $pi.Set) { "$($pi.Set)" } else { 'OS' }
-            Write-Warning ("{0}: {1}" -f $pi.Id, $msg.RuleChanged)
-            $report += [pscustomobject]@{ Set = $piSet; Id = $pi.Id; Sev = $pi.Severity; State = 'SKIPPED'; Current = ''; Wanted = $pi.Wanted; Setting = $pi.Setting; Description = $msg.RuleChanged }
+            Write-Warning ("{0}: {1}" -f $pi.Id, $text.RuleChanged)
+            $report += [pscustomobject]@{ Set = $piSet; Id = $pi.Id; Sev = $pi.Severity; State = 'SKIPPED'; Current = ''; Wanted = $pi.Wanted; Setting = $pi.Setting; Description = $text.RuleChanged }
             $structured += [pscustomobject]@{
                 Engine           = 'Registry'
                 Type             = 'Registry'
@@ -967,55 +917,61 @@ if ($Mode -eq 'Apply' -and $planById.Count -gt 0) {
                 CanonicalKind    = 'Absent'
                 Wanted           = "$($pi.Wanted)"
                 AsrNote          = ''
-                Reason           = $msg.RuleChanged
+                Reason           = $text.RuleChanged
                 Rule             = $null
             }
         }
     }
 }
 
+$stateLabels = @{
+    OK             = $text.StateOk
+    DIFF           = $text.StateDiff
+    EXCEPTION      = $text.StateException
+    APPLIED        = $text.StateApplied
+    FAILED         = $text.StateFailed
+    SKIPPED        = $text.StateSkipped
+    NOT_APPLICABLE = $text.StateNotApplicable
+}
+$stateColorMap = @{
+    OK             = 'Green'
+    APPLIED        = 'Green'
+    DIFF           = 'Yellow'
+    SKIPPED        = 'Yellow'
+    EXCEPTION      = 'DarkCyan'
+    FAILED         = 'Red'
+    NOT_APPLICABLE = 'DarkGray'
+}
+$stateColorByLabel = @{}
+foreach ($k in $stateColorMap.Keys) {
+    $stateColorByLabel[$k] = $stateColorMap[$k]
+    if ($stateLabels.ContainsKey($k)) { $stateColorByLabel[$stateLabels[$k]] = $stateColorMap[$k] }
+}
+
 function Get-StateColor([string]$State) {
-    switch ($State) {
-        { $_ -in 'OK', 'ОК', 'APPLIED', 'ПРИЛОЖЕНО' }           { 'Green' }
-        { $_ -in 'DIFF', 'РАЗЛИКА', 'SKIPPED', 'ПРОПУСНАТО' }   { 'Yellow' }
-        { $_ -in 'EXCEPTION', 'ИЗКЛЮЧЕНИЕ' }                    { 'DarkCyan' }
-        { $_ -in 'FAILED', 'НЕУСПЕШНО' }                        { 'Red' }
-        { $_ -in 'NOT_APPLICABLE', 'НЕПРИЛОЖИМО' }              { 'DarkGray' }
-        default                                                 { 'White' }
-    }
+    if ($stateColorByLabel.ContainsKey($State)) { return $stateColorByLabel[$State] }
+    return 'White'
 }
 
 if (-not $Quiet) {
     $tableLines = ($report | ForEach-Object {
-        if ($Language -eq 'bg') {
-            $st = switch ($_.State) {
-                'OK'             { 'ОК' }
-                'DIFF'           { 'РАЗЛИКА' }
-                'EXCEPTION'      { 'ИЗКЛЮЧЕНИЕ' }
-                'APPLIED'        { 'ПРИЛОЖЕНО' }
-                'FAILED'         { 'НЕУСПЕШНО' }
-                'SKIPPED'        { 'ПРОПУСНАТО' }
-                'NOT_APPLICABLE' { 'НЕПРИЛОЖИМО' }
-                default          { $_.State }
-            }
-            [pscustomobject]@{
-                'Набор'     = $_.Set
-                'ID'        = $_.Id
-                'Крит.'     = $_.Sev
-                'Статус'    = $st
-                'Текущо'    = $_.Current
-                'Изисквано' = $_.Wanted
-                'Настройка' = $_.Setting
-                'Описание'  = $_.Description
-            }
-        } else {
-            $_
+        $st = if ($stateLabels.ContainsKey($_.State)) { $stateLabels[$_.State] } else { $_.State }
+        [pscustomobject][ordered]@{
+            $text.ColSet         = $_.Set
+            $text.ColId          = $_.Id
+            $text.ColSeverity    = $_.Sev
+            $text.ColState       = $st
+            $text.ColCurrent     = $_.Current
+            $text.ColWanted      = $_.Wanted
+            $text.ColSetting     = $_.Setting
+            $text.ColDescription = $_.Description
         }
     } | Format-Table -AutoSize | Out-String) -split "`r?`n"
 
     $stateCol = -1; $stateLen = 0
+    $stateColPattern = "($([regex]::Escape($text.ColState)))\s+"
     foreach ($line in $tableLines) {
-        if ($stateCol -lt 0 -and $line -match '(State|Статус)\s+') {
+        if ($stateCol -lt 0 -and $line -match $stateColPattern) {
             $stateCol = $line.IndexOf($Matches[1])
             $stateLen = $Matches[0].Length
             Write-Host $line
@@ -1024,7 +980,7 @@ if (-not $Quiet) {
         if ($stateCol -ge 0 -and $line.Length -ge ($stateCol + $stateLen)) {
             $cell = $line.Substring($stateCol, $stateLen)
             $trimmed = $cell.Trim()
-            if ($trimmed -in 'OK', 'ОК', 'DIFF', 'РАЗЛИКА', 'EXCEPTION', 'ИЗКЛЮЧЕНИЕ', 'APPLIED', 'ПРИЛОЖЕНО', 'FAILED', 'НЕУСПЕШНО', 'SKIPPED', 'ПРОПУСНАТО', 'NOT_APPLICABLE', 'НЕПРИЛОЖИМО') {
+            if ($stateColorByLabel.ContainsKey($trimmed)) {
                 Write-Host $line.Substring(0, $stateCol) -NoNewline
                 Write-Host $cell -NoNewline -ForegroundColor (Get-StateColor $trimmed)
                 Write-Host $line.Substring($stateCol + $stateLen)
@@ -1037,25 +993,14 @@ if (-not $Quiet) {
     $groups = @($report | Group-Object State)
     for ($i = 0; $i -lt $groups.Count; $i++) {
         $g = $groups[$i]
-        $lbl = if ($Language -eq 'bg') {
-            switch ($g.Name) {
-                'OK'             { 'ОК' }
-                'DIFF'           { 'РАЗЛИКА' }
-                'EXCEPTION'      { 'ИЗКЛЮЧЕНИЕ' }
-                'APPLIED'        { 'ПРИЛОЖЕНО' }
-                'FAILED'         { 'НЕУСПЕШНО' }
-                'SKIPPED'        { 'ПРОПУСНАТО' }
-                'NOT_APPLICABLE' { 'НЕПРИЛОЖИМО' }
-                default          { $g.Name }
-            }
-        } else { $g.Name }
+        $lbl = if ($stateLabels.ContainsKey($g.Name)) { $stateLabels[$g.Name] } else { $g.Name }
         Write-Host "${lbl}: $($g.Count)" -NoNewline -ForegroundColor (Get-StateColor $g.Name)
         if ($i -lt $groups.Count - 1) { Write-Host ' | ' -NoNewline -ForegroundColor Gray }
     }
     Write-Host ''
 
     if ($backup.Count) {
-        Write-Host ($msg.BackupSaved -f $BackupFile) -ForegroundColor Yellow
+        Write-Host ($text.BackupSaved -f $BackupFile) -ForegroundColor Yellow
     }
 
     if ($Mode -eq 'Apply') {
@@ -1063,7 +1008,7 @@ if (-not $Quiet) {
             $_.Set -in @('Edge', 'Chrome', 'Firefox', 'M365Apps') -and $_.State -in @('APPLIED', 'DIFF')
         } | ForEach-Object { $_.Set } | Select-Object -Unique)
         if ($appSets.Count -gt 0) {
-            Write-Host ($msg.AppRestartNote -f ($appSets -join ', ')) -ForegroundColor Cyan
+            Write-Host ($text.AppRestartNote -f ($appSets -join ', ')) -ForegroundColor Cyan
         }
     }
 }
