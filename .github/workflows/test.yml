@@ -35,6 +35,7 @@ jobs:
           $paths = @(
             'Microsoft/Common',
             'Microsoft/EntraID',
+            'Microsoft/M365',
             'Microsoft/Windows 10/Run-Hardening.ps1',
             'Microsoft/Windows 11',
             'Microsoft/Windows Server 2016',
