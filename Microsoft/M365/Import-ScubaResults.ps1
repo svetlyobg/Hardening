@@ -35,6 +35,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '..\Common\Get-HardeningString.ps1')
+
 # ---------- pure helpers (unit-testable; dot-source guard at bottom) ----------
 
 function ConvertFrom-ScubaHtml {
@@ -90,11 +92,8 @@ function Get-ScubaRowState {
         'Error - Test results missing' { return 'MANUAL_REVIEW' }
         '-'                            { return $null }
         default {
-            if ($Language -eq 'bg') {
-                Write-Warning "Непозната стойност на Result в ScubaGear: '$trimmed'. Третира се като MANUAL_REVIEW."
-            } else {
-                Write-Warning "Unknown ScubaGear Result value: '$trimmed'. Treating as MANUAL_REVIEW."
-            }
+            $text = Get-HardeningStringTable -Name 'ScubaImport' -Language $Language
+            Write-Warning ($text.UnknownResultValue -f $trimmed)
             return 'MANUAL_REVIEW'
         }
     }
@@ -119,64 +118,35 @@ function Read-ScubaResultsFile {
         [Parameter(Mandatory)][string]$Path,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'ScubaImport' -Language $Language
     if ([string]::IsNullOrWhiteSpace($Path)) {
-        $msg = if ($Language -eq 'bg') {
-            'Пътят до ScubaGear JSON файла не може да е празен.'
-        } else {
-            'Path to ScubaGear JSON file cannot be empty.'
-        }
-        throw $msg
+        throw $text.PathEmpty
     }
 
     $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
     if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
-        $msg = if ($Language -eq 'bg') {
-            "Файлът с резултати от ScubaGear не е намерен: $Path"
-        } else {
-            "ScubaGear results file not found: $Path"
-        }
-        throw $msg
+        throw ($text.FileNotFound -f $Path)
     }
 
     try {
         $rawText = [System.IO.File]::ReadAllText($resolved, [System.Text.UTF8Encoding]::new($false))
         $rawText = $rawText.TrimStart([char]0xFEFF)
     } catch {
-        $msg = if ($Language -eq 'bg') {
-            "Неуспешно четене на файла '$Path': $($_.Exception.Message)"
-        } else {
-            "Failed to read file '$Path': $($_.Exception.Message)"
-        }
-        throw $msg
+        throw ($text.FileReadFailed -f $Path, $_.Exception.Message)
     }
 
     if ([string]::IsNullOrWhiteSpace($rawText)) {
-        $msg = if ($Language -eq 'bg') {
-            "Файлът '$Path' е празен и не съдържа валиден JSON."
-        } else {
-            "File '$Path' is empty and does not contain valid JSON."
-        }
-        throw $msg
+        throw ($text.FileEmpty -f $Path)
     }
 
     try {
         $doc = $rawText | ConvertFrom-Json -ErrorAction Stop
     } catch {
-        $msg = if ($Language -eq 'bg') {
-            "Невалиден JSON във файл '$Path': $($_.Exception.Message)"
-        } else {
-            "Invalid JSON in file '$Path': $($_.Exception.Message)"
-        }
-        throw $msg
+        throw ($text.InvalidJson -f $Path, $_.Exception.Message)
     }
 
     if ($null -eq $doc -or -not ($doc.PSObject.Properties.Name -contains 'Results') -or $null -eq $doc.Results) {
-        $msg = if ($Language -eq 'bg') {
-            "Файлът '$Path' не съдържа задължителната секция 'Results' на ScubaGear."
-        } else {
-            "File '$Path' does not contain the required ScubaGear 'Results' section."
-        }
-        throw $msg
+        throw ($text.MissingResultsSection -f $Path)
     }
 
     return $doc
@@ -188,12 +158,8 @@ function ConvertTo-ScubaReportRow {
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
     if ($null -eq $Document -or -not ($Document.PSObject.Properties.Name -contains 'Results') -or $null -eq $Document.Results) {
-        $msg = if ($Language -eq 'bg') {
-            "Документът не съдържа секция 'Results'."
-        } else {
-            "Document does not contain a 'Results' section."
-        }
-        throw $msg
+        $text = Get-HardeningStringTable -Name 'ScubaImport' -Language $Language
+        throw $text.DocumentMissingResults
     }
 
     $machine = ''
@@ -296,13 +262,10 @@ function ConvertTo-ScubaReportRow {
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 # ---------- main execution ----------
+$text = Get-HardeningStringTable -Name 'ScubaImport' -Language $Language
+
 if ([string]::IsNullOrWhiteSpace($Path)) {
-    $msg = if ($Language -eq 'bg') {
-        'Параметърът -Path е задължителен. Посочете път до ScubaResults_*.json.'
-    } else {
-        'The -Path parameter is required. Specify the path to a ScubaResults_*.json file.'
-    }
-    throw $msg
+    throw $text.PathRequired
 }
 
 $doc = Read-ScubaResultsFile -Path $Path -Language $Language
@@ -329,11 +292,7 @@ $manCount = @($results | Where-Object { $_.State -eq 'MANUAL_REVIEW' }).Count
 $excCount = @($results | Where-Object { $_.State -eq 'EXCEPTION' }).Count
 
 Write-Host ''
-if ($Language -eq 'bg') {
-    Write-Host "=== Импорт на ScubaGear ($profileName) | Тенант: $hostName ===" -ForegroundColor Cyan
-} else {
-    Write-Host "=== ScubaGear Import ($profileName) | Tenant: $hostName ===" -ForegroundColor Cyan
-}
+Write-Host ($text.ImportHeader -f $profileName, $hostName) -ForegroundColor Cyan
 
 foreach ($r in $results) {
     $color = switch ($r.State) {
@@ -347,11 +306,7 @@ foreach ($r in $results) {
 }
 
 Write-Host ''
-if ($Language -eq 'bg') {
-    Write-Host ("Обобщение: OK={0} | DIFF={1} | MANUAL_REVIEW={2} | EXCEPTION={3} | Общо={4}" -f $okCount, $difCount, $manCount, $excCount, $results.Count) -ForegroundColor Cyan
-} else {
-    Write-Host ("Summary: OK={0} | DIFF={1} | MANUAL_REVIEW={2} | EXCEPTION={3} | Total={4}" -f $okCount, $difCount, $manCount, $excCount, $results.Count) -ForegroundColor Cyan
-}
+Write-Host ($text.ImportSummary -f $okCount, $difCount, $manCount, $excCount, $results.Count) -ForegroundColor Cyan
 
 if (-not [string]::IsNullOrWhiteSpace($ReportDir)) {
     $reportScript = Join-Path (Split-Path $PSScriptRoot -Parent) 'Common\Export-HardeningReport.ps1'

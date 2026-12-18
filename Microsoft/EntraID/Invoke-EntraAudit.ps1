@@ -43,6 +43,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '..\Common\Get-HardeningString.ps1')
+
 $script:EntraRequiredScopes = @(
     'Policy.Read.All'
     'Directory.Read.All'
@@ -105,6 +107,8 @@ function Test-EntraStigRule {
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
 
+    $text = Get-HardeningStringTable -Name 'EntraAudit' -Language $Language
+
     $tenantName = if ($Snapshot.PSObject.Properties.Name -contains 'TenantName' -and -not [string]::IsNullOrWhiteSpace("$($Snapshot.TenantName)")) {
         "$($Snapshot.TenantName)"
     } else { 'EntraID' }
@@ -149,19 +153,15 @@ function Test-EntraStigRule {
                 $current = "$bestMinutes min"
                 if ($bestMinutes -le 15) {
                     $state = 'OK'
-                    $detail = if ($Language -eq 'bg') { "Политика за неактивност: $bestMinutes мин." } else { "ActivityBasedTimeoutPolicy configured: $bestMinutes min." }
+                    $detail = $text.SessionTimeoutConfigured -f $bestMinutes
                 } else {
                     $state = 'DIFF'
-                    $detail = if ($Language -eq 'bg') { "Таймаутът ($bestMinutes мин.) надвишава 15 мин." } else { "Configured timeout ($bestMinutes min) exceeds 15 min." }
+                    $detail = $text.SessionTimeoutExceedsLimit -f $bestMinutes
                 }
             } else {
                 $state = 'MANUAL_REVIEW'
-                $current = if ($Language -eq 'bg') { 'Не е намерена политика (проверете портала)' } else { 'No Graph timeout policy (verify in Entra portal)' }
-                $detail = if ($Language -eq 'bg') {
-                    'Проверете Entra admin center -> Settings -> Signing out + notifications (<= 15 мин.).'
-                } else {
-                    'Verify Entra admin center -> Settings -> Signing out + notifications (<= 15 min).'
-                }
+                $current = $text.SessionTimeoutNotFound
+                $detail = $text.SessionTimeoutVerifyDetail
             }
         }
 
@@ -169,7 +169,7 @@ function Test-EntraStigRule {
             $signInReadable = ($Snapshot.PSObject.Properties.Name -contains 'SignInActivityReadable' -and [bool]$Snapshot.SignInActivityReadable)
             if (-not $signInReadable) {
                 $state = 'MANUAL_REVIEW'
-                $current = if ($Language -eq 'bg') { 'signInActivity недостъпно (изисква Entra P1/P2 + AuditLog.Read.All)' } else { 'signInActivity unavailable (requires Entra P1/P2 + AuditLog.Read.All)' }
+                $current = $text.SignInActivityUnavailable
                 $detail = if ($Snapshot.PSObject.Properties.Name -contains 'SignInActivityError' -and -not [string]::IsNullOrWhiteSpace("$($Snapshot.SignInActivityError)")) {
                     "$($Snapshot.SignInActivityError)"
                 } else { $current }
@@ -204,12 +204,12 @@ function Test-EntraStigRule {
                 }
                 if ($stale.Count -eq 0) {
                     $state = 'OK'
-                    $current = if ($Language -eq 'bg') { "0 неактивни (от $($users.Count) активни акаунта)" } else { "0 inactive (out of $($users.Count) enabled accounts)" }
+                    $current = $text.InactiveAccountsNone -f $users.Count
                 } else {
                     $state = 'DIFF'
                     $sample = ($stale | Select-Object -First 5) -join ', '
                     $suffix = if ($stale.Count -gt 5) { " (+$($stale.Count - 5) more)" } else { '' }
-                    $current = if ($Language -eq 'bg') { "$($stale.Count) неактивни акаунта > $InactivityDays дни" } else { "$($stale.Count) inactive accounts > $InactivityDays days" }
+                    $current = $text.InactiveAccountsFound -f $stale.Count, $InactivityDays
                     $detail = "$sample$suffix"
                 }
             }
@@ -219,7 +219,7 @@ function Test-EntraStigRule {
             $pwMap = ConvertTo-EntraSettingMap -SettingsObjects $(if ($Snapshot.PSObject.Properties.Name -contains 'DirectorySettings') { $Snapshot.DirectorySettings } else { @() })
             if (-not $pwMap.ContainsKey('LockoutThreshold') -and -not $pwMap.ContainsKey('LockoutDurationInSeconds')) {
                 $state = 'DIFF'
-                $current = if ($Language -eq 'bg') { 'По подразбиране (10 опита / 60 сек.) — Password Rule Settings липсва' } else { 'Tenant default (10 attempts / 60s) — Password Rule Settings not configured' }
+                $current = $text.SmartLockoutDefault
             } else {
                 $thresh = 0
                 $dur = 0
@@ -245,7 +245,7 @@ function Test-EntraStigRule {
                 $current = "Configured ($($bannerText.Length) chars): $preview"
             } else {
                 $state = 'DIFF'
-                $current = if ($Language -eq 'bg') { 'Не е конфигуриран (signInPageText е празно)' } else { 'Not configured (signInPageText is empty)' }
+                $current = $text.SignInBannerNotConfigured
             }
         }
 
@@ -253,12 +253,8 @@ function Test-EntraStigRule {
             $diagReadable = ($Snapshot.PSObject.Properties.Name -contains 'DiagnosticSettingsReadable' -and [bool]$Snapshot.DiagnosticSettingsReadable)
             if (-not $diagReadable) {
                 $state = 'MANUAL_REVIEW'
-                $current = if ($Language -eq 'bg') { 'Изисква проверка в Azure Monitor / Sentinel (ARM API)' } else { 'Requires Azure Monitor / Sentinel verification (ARM API)' }
-                $detail = if ($Language -eq 'bg') {
-                    'Проверете Entra admin center -> Monitoring & health -> Diagnostic settings (SignInLogs + AuditLogs към SIEM).'
-                } else {
-                    'Verify Entra admin center -> Monitoring & health -> Diagnostic settings (SignInLogs + AuditLogs forwarded to SIEM).'
-                }
+                $current = $text.LogTransferManualReview
+                $detail = $text.LogTransferVerifyDetail
             } else {
                 $diags = @(if ($Snapshot.PSObject.Properties.Name -contains 'DiagnosticSettings') { @($Snapshot.DiagnosticSettings) } else { @() })
                 $hasSignIn = $false
@@ -320,7 +316,7 @@ function Test-EntraStigRule {
                 $current = "Conditional Access MFA enabled ($($mfaPolicies.Count): $($mfaPolicies -join ', '))"
             } else {
                 $state = 'DIFF'
-                $current = if ($Language -eq 'bg') { 'Няма Security Defaults и няма активна CA MFA политика за All Users/All Apps' } else { 'Security Defaults disabled and no enabled All-Users/All-Apps CA MFA policy found' }
+                $current = $text.MfaNotEnforced
             }
         }
 
@@ -333,7 +329,7 @@ function Test-EntraStigRule {
             })
             if ($managed.Count -eq 0) {
                 $state = 'MANUAL_REVIEW'
-                $current = if ($Language -eq 'bg') { 'Няма верифицирани Managed домейни (федерирани домейни)' } else { 'No verified Managed domains found (federated-only tenant)' }
+                $current = $text.NoManagedDomains
             } else {
                 $bad = [System.Collections.Generic.List[string]]::new()
                 $summary = [System.Collections.Generic.List[string]]::new()
@@ -362,7 +358,7 @@ function Test-EntraStigRule {
             $pimReadable = ($Snapshot.PSObject.Properties.Name -contains 'PimPoliciesReadable' -and [bool]$Snapshot.PimPoliciesReadable)
             if (-not $pimReadable) {
                 $state = 'MANUAL_REVIEW'
-                $current = if ($Language -eq 'bg') { 'PIM политиките са недостъпни (изисква Entra ID P2 + RoleManagementPolicy.Read.Directory)' } else { 'PIM policies unavailable (requires Entra ID P2 + RoleManagementPolicy.Read.Directory)' }
+                $current = $text.PimPoliciesUnavailable
             } else {
                 $policies = @(if ($Snapshot.PSObject.Properties.Name -contains 'PimRolePolicies') { @($Snapshot.PimRolePolicies) } else { @() })
                 $notifyingCount = 0
@@ -391,7 +387,7 @@ function Test-EntraStigRule {
                     $current = "$notifyingCount PIM role policies have Admin email notifications enabled"
                 } else {
                     $state = 'DIFF'
-                    $current = if ($Language -eq 'bg') { 'Няма PIM политики с активирани имейл известия до администратор/ISSO' } else { 'No PIM role policies with Admin email notifications enabled' }
+                    $current = $text.PimNotificationsDisabled
                 }
             }
         }
@@ -400,7 +396,7 @@ function Test-EntraStigRule {
             $pimReadable = ($Snapshot.PSObject.Properties.Name -contains 'PimSchedulesReadable' -and [bool]$Snapshot.PimSchedulesReadable)
             if (-not $pimReadable) {
                 $state = 'MANUAL_REVIEW'
-                $current = if ($Language -eq 'bg') { 'PIM графиците са недостъпни (изисква Entra ID P2 + RoleManagement.Read.Directory)' } else { 'PIM schedules unavailable (requires Entra ID P2 + RoleManagement.Read.Directory)' }
+                $current = $text.PimSchedulesUnavailable
             } else {
                 $elig = @(if ($Snapshot.PSObject.Properties.Name -contains 'PimEligibilitySchedules') { @($Snapshot.PimEligibilitySchedules) } else { @() })
                 if ($elig.Count -gt 0) {
@@ -408,7 +404,7 @@ function Test-EntraStigRule {
                     $current = "$($elig.Count) PIM eligible role assignments configured"
                 } else {
                     $state = 'DIFF'
-                    $current = if ($Language -eq 'bg') { '0 PIM eligible назначения (няма конфигуриран JIT достъп)' } else { '0 PIM eligible role assignments (JIT access not configured)' }
+                    $current = $text.PimJitNotConfigured
                 }
             }
         }
@@ -624,13 +620,10 @@ function Get-EntraTenantSnapshot {
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 # ---------- main execution ----------
+$text = Get-HardeningStringTable -Name 'EntraAudit' -Language $Language
+
 if (-not (Get-Command 'Invoke-MgGraphRequest' -ErrorAction SilentlyContinue)) {
-    $msg = if ($Language -eq 'bg') {
-        "Модулът Microsoft.Graph.Authentication не е инсталиран. Инсталирайте с: Install-Module Microsoft.Graph.Authentication -Scope CurrentUser"
-    } else {
-        "Microsoft.Graph.Authentication module is not installed. Install with: Install-Module Microsoft.Graph.Authentication -Scope CurrentUser"
-    }
-    throw $msg
+    throw $text.GraphModuleMissing
 }
 
 $ctx = Get-MgContext -ErrorAction SilentlyContinue
@@ -643,11 +636,7 @@ if ($null -eq $ctx) {
     if (-not [string]::IsNullOrWhiteSpace($TenantId)) {
         $connectParams['TenantId'] = $TenantId
     }
-    if ($Language -eq 'bg') {
-        Write-Host "Свързване към Microsoft Graph (само за четене, среда: $Environment)..." -ForegroundColor Cyan
-    } else {
-        Write-Host "Connecting to Microsoft Graph (read-only scopes, environment: $Environment)..." -ForegroundColor Cyan
-    }
+    Write-Host ($text.ConnectingToGraph -f $Environment) -ForegroundColor Cyan
     Connect-MgGraph @connectParams | Out-Null
 }
 
@@ -659,11 +648,7 @@ $difCount = @($results | Where-Object State -eq 'DIFF').Count
 $manCount = @($results | Where-Object State -eq 'MANUAL_REVIEW').Count
 
 Write-Host ''
-if ($Language -eq 'bg') {
-    Write-Host "=== Одит на Microsoft Entra ID STIG V1R2 | Тенант: $($snapshot.TenantName) ===" -ForegroundColor Cyan
-} else {
-    Write-Host "=== Microsoft Entra ID STIG V1R2 Audit | Tenant: $($snapshot.TenantName) ===" -ForegroundColor Cyan
-}
+Write-Host ($text.AuditHeader -f $snapshot.TenantName) -ForegroundColor Cyan
 
 foreach ($r in $results) {
     $color = switch ($r.State) {
@@ -677,11 +662,7 @@ foreach ($r in $results) {
 }
 
 Write-Host ''
-if ($Language -eq 'bg') {
-    Write-Host ("Обобщение: OK={0} | DIFF={1} | MANUAL_REVIEW={2} | Общо={3}" -f $okCount, $difCount, $manCount, $results.Count) -ForegroundColor Cyan
-} else {
-    Write-Host ("Summary: OK={0} | DIFF={1} | MANUAL_REVIEW={2} | Total={3}" -f $okCount, $difCount, $manCount, $results.Count) -ForegroundColor Cyan
-}
+Write-Host ($text.AuditSummary -f $okCount, $difCount, $manCount, $results.Count) -ForegroundColor Cyan
 
 if (-not [string]::IsNullOrWhiteSpace($ReportDir)) {
     $reportScript = Join-Path (Split-Path $PSScriptRoot -Parent) 'Common\Export-HardeningReport.ps1'
