@@ -30,6 +30,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
+
 # ---------- pure helpers (unit-testable; keep above the dot-source guard) ----------
 
 function Resolve-ImportResultPath {
@@ -125,15 +127,14 @@ function Read-SafeXmlDocument {
         [Parameter(Mandatory)][string]$Path,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'ImportResults' -Language $Language
     $fullPath = Resolve-ImportResultPath -Path $Path
     if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
-        if ($Language -eq 'bg') { throw "Файлът не е намерен: $fullPath" }
-        throw "File not found: $fullPath"
+        throw ($text.FileNotFound -f $fullPath)
     }
     $item = Get-Item -LiteralPath $fullPath
     if ($item.Length -eq 0) {
-        if ($Language -eq 'bg') { throw "Файлът е празен: $fullPath" }
-        throw "File is empty: $fullPath"
+        throw ($text.FileEmpty -f $fullPath)
     }
 
     $settings = [System.Xml.XmlReaderSettings]::new()
@@ -153,15 +154,9 @@ function Read-SafeXmlDocument {
     } catch [System.Xml.XmlException] {
         $msg = $_.Exception.Message
         if ($msg -match '(?i)DTD') {
-            if ($Language -eq 'bg') {
-                throw "DTD декларациите са забранени от съображения за сигурност (DTD prohibited): $fullPath"
-            }
-            throw "DTD declarations are prohibited for security reasons (DTD prohibited): $fullPath"
+            throw ($text.DtdProhibited -f $fullPath)
         }
-        if ($Language -eq 'bg') {
-            throw "Невалиден XML файл '$fullPath': $msg"
-        }
-        throw "Invalid XML file '$fullPath': $msg"
+        throw ($text.InvalidXml -f $fullPath, $msg)
     } finally {
         if ($null -ne $reader) { $reader.Dispose() }
         if ($null -ne $stream) { $stream.Dispose() }
@@ -223,12 +218,12 @@ function Read-XccdfTestResult {
         [Parameter(Mandatory)][string]$Path,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'ImportResults' -Language $Language
     $fullPath = Resolve-ImportResultPath -Path $Path
     $xml = Read-SafeXmlDocument -Path $fullPath -Language $Language
     $root = $xml.DocumentElement
     if ($null -eq $root) {
-        if ($Language -eq 'bg') { throw "XML файлът няма коренов елемент: $fullPath" }
-        throw "XML file has no root element: $fullPath"
+        throw ($text.XmlNoRoot -f $fullPath)
     }
 
     $xccdfNs11 = 'http://checklists.nist.gov/xccdf/1.1'
@@ -241,10 +236,7 @@ function Read-XccdfTestResult {
         Where-Object { $_.NamespaceURI -in $validXccdfNs }
     )
     if ($testResultNodes.Count -eq 0) {
-        if ($Language -eq 'bg') {
-            throw "Във файла не е намерен XCCDF TestResult (1.1/1.2): $fullPath"
-        }
-        throw "No XCCDF TestResult (1.1/1.2) element found in file: $fullPath"
+        throw ($text.NoXccdfTestResult -f $fullPath)
     }
 
     $primaryTr = $testResultNodes[0]
@@ -401,14 +393,12 @@ function Read-StigChecklistCkl {
         [Parameter(Mandatory)][string]$Path,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'ImportResults' -Language $Language
     $fullPath = Resolve-ImportResultPath -Path $Path
     $xml = Read-SafeXmlDocument -Path $fullPath -Language $Language
     $root = $xml.DocumentElement
     if ($null -eq $root -or $root.LocalName -ne 'CHECKLIST') {
-        if ($Language -eq 'bg') {
-            throw "Файлът не е валиден STIG Viewer .ckl (липсва коренов елемент CHECKLIST): $fullPath"
-        }
-        throw "File is not a valid STIG Viewer .ckl (missing CHECKLIST root element): $fullPath"
+        throw ($text.InvalidCklRoot -f $fullPath)
     }
 
     $hostName = ''
@@ -427,10 +417,7 @@ function Read-StigChecklistCkl {
     $firstSet = 'OS'
     $iStigNodes = @($root.SelectNodes('STIGS/iSTIG'))
     if ($iStigNodes.Count -eq 0) {
-        if ($Language -eq 'bg') {
-            throw "В .ckl файла не са намерени STIGS/iSTIG елементи: $fullPath"
-        }
-        throw "No STIGS/iSTIG elements found in .ckl file: $fullPath"
+        throw ($text.CklNoIStig -f $fullPath)
     }
 
     foreach ($iStig in $iStigNodes) {
@@ -515,28 +502,23 @@ function Read-StigChecklistCklb {
         [Parameter(Mandatory)][string]$Path,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'ImportResults' -Language $Language
     $fullPath = Resolve-ImportResultPath -Path $Path
     if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
-        if ($Language -eq 'bg') { throw "Файлът не е намерен: $fullPath" }
-        throw "File not found: $fullPath"
+        throw ($text.FileNotFound -f $fullPath)
     }
     $raw = Get-Content -LiteralPath $fullPath -Raw -Encoding UTF8
     if ([string]::IsNullOrWhiteSpace($raw)) {
-        if ($Language -eq 'bg') { throw "Файлът е празен: $fullPath" }
-        throw "File is empty: $fullPath"
+        throw ($text.FileEmpty -f $fullPath)
     }
     try {
         $doc = $raw | ConvertFrom-Json
     } catch {
-        if ($Language -eq 'bg') { throw "Невалиден JSON в .cklb файл '$fullPath': $($_.Exception.Message)" }
-        throw "Invalid JSON in .cklb file '$fullPath': $($_.Exception.Message)"
+        throw ($text.InvalidCklbJson -f $fullPath, $_.Exception.Message)
     }
 
     if ($null -eq $doc -or -not ($doc.PSObject.Properties.Name -contains 'stigs') -or $null -eq $doc.stigs) {
-        if ($Language -eq 'bg') {
-            throw "Файлът не е валиден STIG Viewer .cklb (липсва поле 'stigs'): $fullPath"
-        }
-        throw "File is not a valid STIG Viewer .cklb (missing 'stigs' field): $fullPath"
+        throw ($text.InvalidCklbMissingStigs -f $fullPath)
     }
 
     $hostName = ''
@@ -617,35 +599,27 @@ function Read-HardeningReportJson {
         [Parameter(Mandatory)][string]$Path,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'ImportResults' -Language $Language
     $fullPath = Resolve-ImportResultPath -Path $Path
     if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
-        if ($Language -eq 'bg') { throw "Файлът не е намерен: $fullPath" }
-        throw "File not found: $fullPath"
+        throw ($text.FileNotFound -f $fullPath)
     }
     $raw = Get-Content -LiteralPath $fullPath -Raw -Encoding UTF8
     if ([string]::IsNullOrWhiteSpace($raw)) {
-        if ($Language -eq 'bg') { throw "Файлът е празен: $fullPath" }
-        throw "File is empty: $fullPath"
+        throw ($text.FileEmpty -f $fullPath)
     }
     try {
         $doc = $raw | ConvertFrom-Json
     } catch {
-        if ($Language -eq 'bg') { throw "Невалиден JSON отчет '$fullPath': $($_.Exception.Message)" }
-        throw "Invalid JSON report '$fullPath': $($_.Exception.Message)"
+        throw ($text.InvalidJsonReport -f $fullPath, $_.Exception.Message)
     }
 
     $propNames = @($doc.PSObject.Properties.Name)
     if ($propNames -notcontains 'SchemaVersion' -or $propNames -notcontains 'Rows') {
-        if ($Language -eq 'bg') {
-            throw "Невалидна схема на Hardening отчет (липсва SchemaVersion или Rows): $fullPath"
-        }
-        throw "Invalid Hardening report schema (missing SchemaVersion or Rows): $fullPath"
+        throw ($text.InvalidHardeningSchema -f $fullPath)
     }
     if ("$($doc.SchemaVersion)" -ne '1') {
-        if ($Language -eq 'bg') {
-            throw "Неподдържана версия на схемата SchemaVersion='$($doc.SchemaVersion)' (очаква се 1): $fullPath"
-        }
-        throw "Unsupported Hardening report SchemaVersion='$($doc.SchemaVersion)' (expected 1): $fullPath"
+        throw ($text.UnsupportedSchemaVersion -f $doc.SchemaVersion, $fullPath)
     }
 
     $hostName = if ($propNames -contains 'ComputerName' -and -not [string]::IsNullOrWhiteSpace("$($doc.ComputerName)")) {
@@ -747,21 +721,19 @@ function Import-HardeningResult {
         [Parameter(Mandatory)][string]$Path,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'ImportResults' -Language $Language
     $fullPath = Resolve-ImportResultPath -Path $Path
     if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
-        if ($Language -eq 'bg') { throw "Файлът не е намерен: $fullPath" }
-        throw "File not found: $fullPath"
+        throw ($text.FileNotFound -f $fullPath)
     }
     $item = Get-Item -LiteralPath $fullPath
     if ($item.Length -eq 0) {
-        if ($Language -eq 'bg') { throw "Файлът е празен: $fullPath" }
-        throw "File is empty: $fullPath"
+        throw ($text.FileEmpty -f $fullPath)
     }
 
     $raw = Get-Content -LiteralPath $fullPath -Raw -Encoding UTF8
     if ([string]::IsNullOrWhiteSpace($raw)) {
-        if ($Language -eq 'bg') { throw "Файлът е празен: $fullPath" }
-        throw "File is empty: $fullPath"
+        throw ($text.FileEmpty -f $fullPath)
     }
     $trimmed = $raw.TrimStart([char]0xFEFF, ' ', "`t", "`r", "`n")
 
@@ -776,18 +748,14 @@ function Import-HardeningResult {
         if ($hasTr -or $rootName -in @('asset-report-collection', 'TestResult')) {
             return Read-XccdfTestResult -Path $fullPath -Language $Language
         }
-        if ($Language -eq 'bg') {
-            throw "Непознат XML формат (корен '$rootName'). Поддържат се XCCDF TestResult (1.1/1.2), SCC ARF и STIG Viewer .ckl: $fullPath"
-        }
-        throw "Unrecognized XML format (root '$rootName'). Supported formats: XCCDF TestResult (1.1/1.2), SCC ARF, and STIG Viewer .ckl: $fullPath"
+        throw ($text.UnrecognizedXmlFormat -f $rootName, $fullPath)
     }
 
     if ($trimmed.StartsWith('{')) {
         try {
             $json = $trimmed | ConvertFrom-Json
         } catch {
-            if ($Language -eq 'bg') { throw "Невалиден JSON файл '$fullPath': $($_.Exception.Message)" }
-            throw "Invalid JSON file '$fullPath': $($_.Exception.Message)"
+            throw ($text.InvalidJsonFile -f $fullPath, $_.Exception.Message)
         }
         $props = @($json.PSObject.Properties.Name)
         if ($props -contains 'stigs') {
@@ -796,16 +764,10 @@ function Import-HardeningResult {
         if ($props -contains 'SchemaVersion' -and $props -contains 'Rows') {
             return Read-HardeningReportJson -Path $fullPath -Language $Language
         }
-        if ($Language -eq 'bg') {
-            throw "Непознат JSON формат. Поддържат се STIG Viewer .cklb и Hardening JSON отчети (SchemaVersion 1): $fullPath"
-        }
-        throw "Unrecognized JSON format. Supported formats: STIG Viewer .cklb and Hardening JSON reports (SchemaVersion 1): $fullPath"
+        throw ($text.UnrecognizedJsonFormat -f $fullPath)
     }
 
-    if ($Language -eq 'bg') {
-        throw "Непознат формат на файла (очаква се XML или JSON): $fullPath"
-    }
-    throw "Unrecognized file format (expected XML or JSON): $fullPath"
+    throw ($text.UnrecognizedFileFormat -f $fullPath)
 }
 
 # ---------- rule matching, aggregation, diff, and merge ----------
@@ -888,6 +850,7 @@ function ConvertTo-HardeningResultLookup {
         [ValidateSet('Auto', 'Aggregate', 'FirstWins')][string]$DuplicatePolicy = 'Auto',
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'ImportResults' -Language $Language
     $byVuln = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
     $byStig = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
     $byRule = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
@@ -927,11 +890,7 @@ function ConvertTo-HardeningResultLookup {
         if ($null -ne $existing) {
             if ($effPolicy -eq 'FirstWins') {
                 $dupId = if ($keyInfo.VulnId) { $keyInfo.VulnId } elseif ($keyInfo.StigId) { $keyInfo.StigId } else { $keyInfo.RuleIdBase }
-                if ($Language -eq 'bg') {
-                    Write-Warning "Дублиран ключ '$dupId' във външния файл — запазва се първият запис."
-                } else {
-                    Write-Warning "Duplicate key '$dupId' in external file — keeping the first entry."
-                }
+                Write-Warning ($text.DuplicateKeyWarning -f $dupId)
                 continue
             }
             $existing.Rows.Add($row)
@@ -1260,26 +1219,16 @@ function Write-HardeningComparisonConsole {
         [Parameter(Mandatory)]$Comparison,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'ImportResults' -Language $Language
     $s = $Comparison.Summary
-    if ($Language -eq 'bg') {
-        Write-Host ""
-        Write-Host ("Сравнение: {0} -> {1}" -f $Comparison.BaselineLabel, $Comparison.CurrentLabel) -ForegroundColor Cyan
-        Write-Host ("  Нови несъответствия : {0}" -f $s.NewlyFailing) -ForegroundColor $(if ($s.NewlyFailing -gt 0) { 'Red' } else { 'Gray' })
-        Write-Host ("  Отстранени          : {0}" -f $s.Remediated) -ForegroundColor $(if ($s.Remediated -gt 0) { 'Green' } else { 'Gray' })
-        Write-Host ("  Все още несъотв.    : {0}" -f $s.StillFailing) -ForegroundColor $(if ($s.StillFailing -gt 0) { 'Yellow' } else { 'Gray' })
-        Write-Host ("  Без промяна (ОК)    : {0}" -f $s.UnchangedCompliant) -ForegroundColor Gray
-        Write-Host ("  Променен статус     : {0}" -f $s.StatusChanged) -ForegroundColor $(if ($s.StatusChanged -gt 0) { 'Yellow' } else { 'Gray' })
-        Write-Host ("  Добавени / Премахнати: {0} / {1}" -f $s.Added, $s.Removed) -ForegroundColor Cyan
-    } else {
-        Write-Host ""
-        Write-Host ("Comparison: {0} -> {1}" -f $Comparison.BaselineLabel, $Comparison.CurrentLabel) -ForegroundColor Cyan
-        Write-Host ("  Newly Failing       : {0}" -f $s.NewlyFailing) -ForegroundColor $(if ($s.NewlyFailing -gt 0) { 'Red' } else { 'Gray' })
-        Write-Host ("  Remediated          : {0}" -f $s.Remediated) -ForegroundColor $(if ($s.Remediated -gt 0) { 'Green' } else { 'Gray' })
-        Write-Host ("  Still Failing       : {0}" -f $s.StillFailing) -ForegroundColor $(if ($s.StillFailing -gt 0) { 'Yellow' } else { 'Gray' })
-        Write-Host ("  Unchanged Compliant : {0}" -f $s.UnchangedCompliant) -ForegroundColor Gray
-        Write-Host ("  Status Changed      : {0}" -f $s.StatusChanged) -ForegroundColor $(if ($s.StatusChanged -gt 0) { 'Yellow' } else { 'Gray' })
-        Write-Host ("  Added / Removed     : {0} / {1}" -f $s.Added, $s.Removed) -ForegroundColor Cyan
-    }
+    Write-Host ""
+    Write-Host ($text.ComparisonHeader -f $Comparison.BaselineLabel, $Comparison.CurrentLabel) -ForegroundColor Cyan
+    Write-Host ($text.ComparisonNewlyFailing -f $s.NewlyFailing) -ForegroundColor $(if ($s.NewlyFailing -gt 0) { 'Red' } else { 'Gray' })
+    Write-Host ($text.ComparisonRemediated -f $s.Remediated) -ForegroundColor $(if ($s.Remediated -gt 0) { 'Green' } else { 'Gray' })
+    Write-Host ($text.ComparisonStillFailing -f $s.StillFailing) -ForegroundColor $(if ($s.StillFailing -gt 0) { 'Yellow' } else { 'Gray' })
+    Write-Host ($text.ComparisonUnchanged -f $s.UnchangedCompliant) -ForegroundColor Gray
+    Write-Host ($text.ComparisonStatusChanged -f $s.StatusChanged) -ForegroundColor $(if ($s.StatusChanged -gt 0) { 'Yellow' } else { 'Gray' })
+    Write-Host ($text.ComparisonAddedRemoved -f $s.Added, $s.Removed) -ForegroundColor Cyan
 
     foreach ($item in @($Comparison.NewlyFailing)) {
         Write-Host ("  [NewlyFailing] {0} ({1}) {2} -> {3}" -f $item.Id, $item.Severity, $item.BaselineState, $item.CurrentState) -ForegroundColor Red
@@ -1293,11 +1242,10 @@ if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced for tests /
 
 # ---------- CLI entry point ----------
 
+$text = Get-HardeningStringTable -Name 'ImportResults' -Language $Language
+
 if ([string]::IsNullOrWhiteSpace($Path)) {
-    if ($Language -eq 'bg') {
-        throw 'Подайте входен файл чрез -Path (XCCDF XML, SCC ARF, .ckl, .cklb или Hardening JSON отчет).'
-    }
-    throw 'Provide an input file via -Path (XCCDF XML, SCC ARF, .ckl, .cklb, or Hardening JSON report).'
+    throw $text.MissingPath
 }
 
 $primary = Import-HardeningResult -Path $Path -Language $Language
@@ -1315,11 +1263,7 @@ if ($MergeExternal -and $MergeExternal.Count -gt 0) {
     $merged = Merge-HardeningExternalResult -LiveRows $effectiveRows -ExternalRows @($allExtRows) -Language $Language
     $effectiveRows = @($merged.Rows)
     $conflicts = @($merged.Conflicts)
-    if ($Language -eq 'bg') {
-        Write-Host ("Обединени външни резултати: +{0} добавени, {1} конфликта." -f $merged.Summary.AddedExternalCount, $merged.Summary.ConflictCount) -ForegroundColor Cyan
-    } else {
-        Write-Host ("Merged external results: +{0} added, {1} conflict(s)." -f $merged.Summary.AddedExternalCount, $merged.Summary.ConflictCount) -ForegroundColor Cyan
-    }
+    Write-Host ($text.MergedExternalSummary -f $merged.Summary.AddedExternalCount, $merged.Summary.ConflictCount) -ForegroundColor Cyan
 }
 
 if (-not [string]::IsNullOrWhiteSpace($CompareWith)) {
@@ -1361,7 +1305,7 @@ $doc = ConvertTo-HardeningReportDocument `
     -Conflicts $conflicts
 
 $written = [System.Collections.Generic.List[string]]::new()
-$actionWrite = if ($Language -eq 'bg') { 'Запис на отчет' } else { 'Write report' }
+$actionWrite = $text.ActionWriteReport
 
 if ($Format -contains 'Json') {
     $p = Join-Path $resolvedOutDir 'hardening-report.json'
@@ -1389,8 +1333,7 @@ if ($Format -contains 'Cklb') {
 }
 
 if ($written.Count -gt 0) {
-    $savedMsg = if ($Language -eq 'bg') { "Отчетите са записани в: $resolvedOutDir" } else { "Reports saved to: $resolvedOutDir" }
-    Write-Host $savedMsg -ForegroundColor Cyan
+    Write-Host ($text.ReportsSavedTo -f $resolvedOutDir) -ForegroundColor Cyan
     foreach ($w in $written) { Write-Host "  - $w" -ForegroundColor Gray }
 }
 
