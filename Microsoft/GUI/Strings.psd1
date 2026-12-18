@@ -204,6 +204,18 @@
         StatusCancelled          = 'Job cancelled by user.'
         JobAlreadyRunning        = 'A job is already running. Wait for it to finish or cancel it.'
         JobBlocksClose           = 'Apply or Rollback is still changing the system. Wait for it to finish before closing the window.'
+
+        # Job parameter errors
+        ErrApplyPlanMissing      = 'Missing ApplyPlan file path.'
+        ErrRollbackUnknownEngine = 'Unknown Rollback backup engine: ''{0}''.'
+        ErrRollbackPathMissing   = 'Missing backup path for Rollback.'
+        ErrRemoteNoHosts         = 'No remote hosts specified.'
+        ErrRemoteUnsupported     = 'Remote execution (-ComputerName/-Session) supports -Mode Audit, Apply (with -WhatIf) and Rollback. Run -Review, -ApplyPlan, -ExportGpo, -ExportIntune, -ListBackups, and -RemoveBackupsOlderThan locally.'
+        ErrRemoteAuditOnly       = 'Remote execution in the GUI supports -Mode Audit only. Use the CLI for remote Apply or Rollback.'
+        ErrCompareInputs         = 'Compare requires both a current report and a baseline file.'
+        ErrMergeInputs           = 'Merge requires a current report and at least one external file.'
+        ErrExportInputs          = 'Export requires an input report, destination folder, and at least one format.'
+        ErrInputFileMissing      = 'Missing input file path.'
     }
     bg = @{
         WindowTitle              = 'Закаляване на Windows (DISA STIG)'
@@ -410,5 +422,17 @@
         StatusCancelled          = 'Задачата беше прекъсната от потребителя.'
         JobAlreadyRunning        = 'Вече се изпълнява задача. Изчакайте да завърши или я прекъснете.'
         JobBlocksClose           = 'Apply или Rollback все още променя системата. Изчакайте да завърши, преди да затворите прозореца.'
+
+        # Job parameter errors
+        ErrApplyPlanMissing      = 'Липсва път към файла с план (ApplyPlan).'
+        ErrRollbackUnknownEngine = 'Непознат архивен модул за Rollback: ''{0}''.'
+        ErrRollbackPathMissing   = 'Липсва път към архива за Rollback.'
+        ErrRemoteNoHosts         = 'Не са посочени отдалечени хостове.'
+        ErrRemoteUnsupported     = 'Отдалеченото изпълнение (-ComputerName/-Session) поддържа -Mode Audit, Apply (с -WhatIf) и Rollback. Използвайте -Review, -ApplyPlan, -ExportGpo, -ExportIntune, -ListBackups и -RemoveBackupsOlderThan локално.'
+        ErrRemoteAuditOnly       = 'В GUI отдалеченото изпълнение поддържа само -Mode Audit. За Apply/Rollback използвайте CLI.'
+        ErrCompareInputs         = 'Сравнението изисква текущ отчет и файл за сравнение.'
+        ErrMergeInputs           = 'Обединяването изисква текущ отчет и поне един външен файл.'
+        ErrExportInputs          = 'Експортът изисква входен отчет, целева папка и поне един формат.'
+        ErrInputFileMissing      = 'Липсва път към входен файл.'
     }
 }

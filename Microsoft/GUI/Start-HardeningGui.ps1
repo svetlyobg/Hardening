@@ -23,6 +23,8 @@ $script:CommonDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Common'
 . (Join-Path $script:CommonDir 'Get-HardeningProfile.ps1')
 . (Join-Path $script:CommonDir 'Get-HardeningBackup.ps1')
 
+$script:Strings = Import-PowerShellDataFile -LiteralPath (Join-Path $script:GuiRoot 'Strings.psd1')
+
 # ---------- pure helpers (unit-testable; dot-source guard below) ----------
 
 function Get-HardeningGuiString {
@@ -365,7 +367,7 @@ function Get-HardeningGuiJobParameter {
         { $_ -in 'ApplyPreview', 'Apply' } {
             $planPath = if ($State.ContainsKey('ApplyPlan')) { "$($State['ApplyPlan'])" } else { '' }
             if ([string]::IsNullOrWhiteSpace($planPath)) {
-                $err = if ($lang -eq 'bg') { 'Липсва път към файла с план (ApplyPlan).' } else { 'Missing ApplyPlan file path.' }
+                $err = Get-HardeningGuiString -Strings $script:Strings -Language $lang -Key 'ErrApplyPlanMissing'
                 throw $err
             }
             $p['ApplyPlan'] = $planPath
@@ -391,11 +393,11 @@ function Get-HardeningGuiJobParameter {
             $engine = if ($State.ContainsKey('BackupEngine')) { "$($State['BackupEngine'])" } else { '' }
             $bkPath = if ($State.ContainsKey('BackupPath')) { "$($State['BackupPath'])" } else { '' }
             if ($engine -notin 'Registry', 'Policy', 'Modular') {
-                $err = if ($lang -eq 'bg') { "Непознат архивен модул за Rollback: '$engine'." } else { "Unknown Rollback backup engine: '$engine'." }
+                $err = Get-HardeningGuiString -Strings $script:Strings -Language $lang -Key 'ErrRollbackUnknownEngine' -FormatArgs $engine
                 throw $err
             }
             if ([string]::IsNullOrWhiteSpace($bkPath)) {
-                $err = if ($lang -eq 'bg') { 'Липсва път към архива за Rollback.' } else { 'Missing backup path for Rollback.' }
+                $err = Get-HardeningGuiString -Strings $script:Strings -Language $lang -Key 'ErrRollbackPathMissing'
                 throw $err
             }
 
@@ -442,7 +444,7 @@ function Get-HardeningGuiJobParameter {
         'RemoteAudit' {
             $hosts = @($State['ComputerName'] | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
             if ($hosts.Count -eq 0) {
-                $err = if ($lang -eq 'bg') { 'Не са посочени отдалечени хостове.' } else { 'No remote hosts specified.' }
+                $err = Get-HardeningGuiString -Strings $script:Strings -Language $lang -Key 'ErrRemoteNoHosts'
                 throw $err
             }
 
@@ -456,19 +458,11 @@ function Get-HardeningGuiJobParameter {
                 $remErr = Get-RemoteModeError -Mode $reqMode -TargetCount $hosts.Count -Unsupported:$unsupported -Language $lang
                 if ($remErr) { throw $remErr }
             } elseif ($unsupported) {
-                $remErr = if ($lang -eq 'bg') {
-                    'Отдалеченото изпълнение (-ComputerName/-Session) поддържа -Mode Audit, Apply (с -WhatIf) и Rollback. Използвайте -Review, -ApplyPlan, -ExportGpo, -ExportIntune, -ListBackups и -RemoveBackupsOlderThan локално.'
-                } else {
-                    'Remote execution (-ComputerName/-Session) supports -Mode Audit, Apply (with -WhatIf) and Rollback. Run -Review, -ApplyPlan, -ExportGpo, -ExportIntune, -ListBackups, and -RemoveBackupsOlderThan locally.'
-                }
+                $remErr = Get-HardeningGuiString -Strings $script:Strings -Language $lang -Key 'ErrRemoteUnsupported'
                 throw $remErr
             }
             if ($reqMode -ne 'Audit') {
-                $guiRemErr = if ($lang -eq 'bg') {
-                    'В GUI отдалеченото изпълнение поддържа само -Mode Audit. За Apply/Rollback използвайте CLI.'
-                } else {
-                    'Remote execution in the GUI supports -Mode Audit only. Use the CLI for remote Apply or Rollback.'
-                }
+                $guiRemErr = Get-HardeningGuiString -Strings $script:Strings -Language $lang -Key 'ErrRemoteAuditOnly'
                 throw $guiRemErr
             }
 
@@ -504,7 +498,7 @@ function Get-HardeningGuiJobParameter {
             $inputRep = if ($State.ContainsKey('InputReport')) { "$($State['InputReport'])" } else { '' }
             $cmpWith  = if ($State.ContainsKey('CompareWith')) { "$($State['CompareWith'])" } else { '' }
             if ([string]::IsNullOrWhiteSpace($inputRep) -or [string]::IsNullOrWhiteSpace($cmpWith)) {
-                $err = if ($lang -eq 'bg') { 'Сравнението изисква текущ отчет и файл за сравнение.' } else { 'Compare requires both a current report and a baseline file.' }
+                $err = Get-HardeningGuiString -Strings $script:Strings -Language $lang -Key 'ErrCompareInputs'
                 throw $err
             }
             $p['InputReport'] = $inputRep
@@ -521,7 +515,7 @@ function Get-HardeningGuiJobParameter {
             $inputRep = if ($State.ContainsKey('InputReport')) { "$($State['InputReport'])" } else { '' }
             $extFiles = @($State['MergeExternal'] | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
             if ([string]::IsNullOrWhiteSpace($inputRep) -or $extFiles.Count -eq 0) {
-                $err = if ($lang -eq 'bg') { 'Обединяването изисква текущ отчет и поне един външен файл.' } else { 'Merge requires a current report and at least one external file.' }
+                $err = Get-HardeningGuiString -Strings $script:Strings -Language $lang -Key 'ErrMergeInputs'
                 throw $err
             }
             $p['InputReport'] = $inputRep
@@ -539,7 +533,7 @@ function Get-HardeningGuiJobParameter {
             $outDir   = if ($State.ContainsKey('OutDir')) { "$($State['OutDir'])" } else { '' }
             $formats  = @($State['Format'] | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
             if ([string]::IsNullOrWhiteSpace($inputRep) -or [string]::IsNullOrWhiteSpace($outDir) -or $formats.Count -eq 0) {
-                $err = if ($lang -eq 'bg') { 'Експортът изисква входен отчет, целева папка и поне един формат.' } else { 'Export requires an input report, destination folder, and at least one format.' }
+                $err = Get-HardeningGuiString -Strings $script:Strings -Language $lang -Key 'ErrExportInputs'
                 throw $err
             }
             $p['InputReport'] = $inputRep
@@ -552,7 +546,7 @@ function Get-HardeningGuiJobParameter {
         'InspectImport' {
             $path = if ($State.ContainsKey('Path')) { "$($State['Path'])" } else { '' }
             if ([string]::IsNullOrWhiteSpace($path)) {
-                $err = if ($lang -eq 'bg') { 'Липсва път към входен файл.' } else { 'Missing input file path.' }
+                $err = Get-HardeningGuiString -Strings $script:Strings -Language $lang -Key 'ErrInputFileMissing'
                 throw $err
             }
             $p['Path'] = $path
@@ -713,11 +707,9 @@ Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 
-$stringsPath = Join-Path $PSScriptRoot 'Strings.psd1'
 $xamlPath    = Join-Path $PSScriptRoot 'MainWindow.xaml'
 $jobLauncher = Join-Path $PSScriptRoot 'Invoke-GuiJob.ps1'
 
-$script:Strings = Import-PowerShellDataFile -LiteralPath $stringsPath
 $script:CurrentLanguage = $Language
 $script:IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $script:SessionDir = Join-Path $script:CommonDir ('gui-{0}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
