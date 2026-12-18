@@ -1,0 +1,39 @@
+{
+  "MetaData": {
+    "TenantId": "00000000-0000-0000-0000-000000000000",
+    "DisplayName": "Contoso (synthetic)",
+    "DomainName": "contoso.onmicrosoft.com",
+    "Tool": "ScubaGear",
+    "ToolVersion": "2.0.0",
+    "TimestampZulu": "2026-01-01T00:00:00.000Z",
+    "ReportUUID": "11111111-1111-1111-1111-111111111111"
+  },
+  "Results": {
+    "AAD": [
+      {
+        "GroupName": "Legacy Authentication",
+        "GroupNumber": "1",
+        "Controls": [
+          { "Control ID": "MS.AAD.1.1v1", "Requirement": "Legacy authentication SHALL be blocked.<div class='policy-indicators'><a href='https://example.invalid'>Automated Check</a></div>", "Result": "Fail", "Criticality": "Shall", "Details": "0 policy(s) found. <a href='#caps'>View all CA policies</a>.", "Comments": [], "ResolutionDate": null },
+          { "Control ID": "MS.AAD.2.1v1", "Requirement": "Users detected as high risk SHALL be blocked.", "Result": "Pass", "Criticality": "Shall", "Details": "Requirement met", "Comments": [], "ResolutionDate": null },
+          { "Control ID": "MS.AAD.3.7v1", "Requirement": "Managed devices SHOULD be required for authentication.", "Result": "Warning", "Criticality": "Should", "Details": "Requirement not met", "Comments": ["Planned for Q2"], "ResolutionDate": "2026-06-30" },
+          { "Control ID": "MS.AAD.4.1v1", "Requirement": "Security logs SHALL be sent to a SOC.", "Result": "N/A", "Criticality": "Shall/Not-Implemented", "Details": "Check manually.", "Comments": [], "ResolutionDate": null }
+        ]
+      }
+    ],
+    "EXO": [
+      {
+        "GroupName": "Automatic Forwarding",
+        "GroupNumber": "1",
+        "Controls": [
+          { "Control ID": "MS.EXO.1.1v2", "Requirement": "Automatic forwarding to external domains SHALL be disabled.", "Result": "Omitted", "Criticality": "Shall", "Details": "Test omitted by user. <span class='comment-heading'>User justification</span>\"Accepted risk\"", "Comments": ["Accepted risk"], "ResolutionDate": null },
+          { "Control ID": "MS.EXO.2.1v1", "Requirement": "A list of approved IP addresses SHOULD be maintained.", "Result": "Incorrect result", "Criticality": "Should", "Details": "Test result marked incorrect by user.", "Comments": [], "ResolutionDate": null },
+          { "Control ID": "MS.EXO.3.1v1", "Requirement": "DKIM SHOULD be enabled &amp; monitored.", "Result": "Error", "Criticality": "Should", "Details": "This test depends on a command which did not execute successfully.", "Comments": [], "ResolutionDate": null },
+          { "Control ID": "MS.EXO.4.1v1", "Requirement": "SPF SHALL be published.", "Result": "Error - Test results missing", "Criticality": "-", "Details": "Report issue on GitHub", "Comments": [], "ResolutionDate": null },
+          { "Control ID": "MS.EXO.5.1v1", "Requirement": "Deleted control.", "Result": "-", "Criticality": "-", "Details": "-", "Comments": [], "ResolutionDate": null }
+        ]
+      }
+    ]
+  },
+  "Raw": {}
+}
