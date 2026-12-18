@@ -5,6 +5,8 @@
   and evaluates rule applicability and target OS compatibility.
 #>
 
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
+
 # ---------- pure helpers (no system access, unit-testable) ----------
 function ConvertFrom-DsregcmdOutput {
     param([string[]]$Lines)
@@ -107,20 +109,13 @@ function Get-JoinCompatibilityWarning {
         [string]$Mode = 'Audit',
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'SystemEnvironment' -Language $Language
     $warnings = @()
     if ($Environment.JoinType -eq 'HybridJoined') {
-        $warnings += if ($Language -eq 'bg') {
-            "Машината е Hybrid joined (AD + Entra ID): възможен е конфликт между домейнови GPO и Intune политики."
-        } else {
-            "Machine is Hybrid joined (AD + Entra ID): Group Policy (GPO) and Intune policies may conflict."
-        }
+        $warnings += $text.HybridJoinWarn
     }
     if ($Environment.IsDomainMember -and $Mode -eq 'Apply') {
-        $warnings += if ($Language -eq 'bg') {
-            "Машината е член на домейн ($($Environment.RoleName)): локалните промени могат да бъдат презаписани от домейновите Group Policies при gpupdate."
-        } else {
-            "Machine is a domain member ($($Environment.RoleName)): local changes may be overwritten by Domain Group Policies on gpupdate."
-        }
+        $warnings += ($text.DomainMemberApplyWarn -f $Environment.RoleName)
     }
     return $warnings
 }
@@ -131,6 +126,7 @@ function Test-BaselineApplicability {
         [Parameter(Mandatory)]$Environment,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'SystemEnvironment' -Language $Language
     switch ($Detect.Trim().ToLowerInvariant()) {
         'always' {
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
@@ -138,12 +134,7 @@ function Test-BaselineApplicability {
         'defenderactive' {
             $hasInstalled = ($Environment.PSObject.Properties.Name -contains 'DefenderInstalled')
             if ($hasInstalled -and $null -ne $Environment.DefenderInstalled -and (-not [bool]$Environment.DefenderInstalled)) {
-                $reason = if ($Language -eq 'bg') {
-                    'Microsoft Defender Antivirus не е инсталиран на тази система.'
-                } else {
-                    'Microsoft Defender Antivirus is not installed on this system.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.DefenderNotInstalled }
             }
             $hasReadable = ($Environment.PSObject.Properties.Name -contains 'DefenderStatusReadable')
             if ($hasReadable -and $null -ne $Environment.DefenderStatusReadable -and (-not [bool]$Environment.DefenderStatusReadable)) {
@@ -158,12 +149,7 @@ function Test-BaselineApplicability {
                 return [pscustomobject]@{ Applicable = $true; Reason = '' }
             }
             if ($mode -ine 'Normal') {
-                $reason = if ($Language -eq 'bg') {
-                    "Microsoft Defender Antivirus не е в активен режим (AMRunningMode = '$mode'; пасивен режим или друг антивирус е активен)."
-                } else {
-                    "Microsoft Defender Antivirus is not in active mode (AMRunningMode = '$mode'; passive mode or another antivirus is active)."
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = ($text.DefenderNotActive -f $mode) }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -172,12 +158,7 @@ function Test-BaselineApplicability {
                 return [pscustomobject]@{ Applicable = $true; Reason = '' }
             }
             if (-not [bool]$Environment.EdgeInstalled) {
-                $reason = if ($Language -eq 'bg') {
-                    'Microsoft Edge не е инсталиран на тази машина.'
-                } else {
-                    'Microsoft Edge is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.EdgeNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -186,12 +167,7 @@ function Test-BaselineApplicability {
                 return [pscustomobject]@{ Applicable = $true; Reason = '' }
             }
             if (-not [bool]$Environment.ChromeInstalled) {
-                $reason = if ($Language -eq 'bg') {
-                    'Google Chrome не е инсталиран на тази машина.'
-                } else {
-                    'Google Chrome is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.ChromeNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -200,12 +176,7 @@ function Test-BaselineApplicability {
                 return [pscustomobject]@{ Applicable = $true; Reason = '' }
             }
             if (-not [bool]$Environment.FirefoxInstalled) {
-                $reason = if ($Language -eq 'bg') {
-                    'Mozilla Firefox не е инсталиран на тази машина.'
-                } else {
-                    'Mozilla Firefox is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.FirefoxNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -214,12 +185,7 @@ function Test-BaselineApplicability {
                 return [pscustomobject]@{ Applicable = $true; Reason = '' }
             }
             if (-not [bool]$Environment.OfficeInstalled) {
-                $reason = if ($Language -eq 'bg') {
-                    'Microsoft 365 Apps / Office не е инсталиран на тази машина.'
-                } else {
-                    'Microsoft 365 Apps / Office is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.OfficeNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -228,12 +194,7 @@ function Test-BaselineApplicability {
                 @($Environment.InstalledRoles)
             } else { @() }
             if ($roles -notcontains 'IIS') {
-                $reason = if ($Language -eq 'bg') {
-                    'Ролята IIS (Web-Server / W3SVC) не е инсталирана на тази машина.'
-                } else {
-                    'IIS (Web-Server / W3SVC) role is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.IisNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -242,12 +203,7 @@ function Test-BaselineApplicability {
                 @($Environment.InstalledRoles)
             } else { @() }
             if ($roles -notcontains 'Exchange') {
-                $reason = if ($Language -eq 'bg') {
-                    'Microsoft Exchange Server (MSExchangeIS / MSExchangeTransport) не е инсталиран на тази машина.'
-                } else {
-                    'Microsoft Exchange Server (MSExchangeIS / MSExchangeTransport) is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.ExchangeNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -256,12 +212,7 @@ function Test-BaselineApplicability {
                 return [pscustomobject]@{ Applicable = $true; Reason = '' }
             }
             if (-not [bool]$Environment.DotNet4Installed) {
-                $reason = if ($Language -eq 'bg') {
-                    'Microsoft .NET Framework 4.x не е инсталиран на тази машина.'
-                } else {
-                    'Microsoft .NET Framework 4.x is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.DotNet4NotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -270,12 +221,7 @@ function Test-BaselineApplicability {
                 @($Environment.InstalledRoles)
             } else { @() }
             if ($roles -notcontains 'DNS') {
-                $reason = if ($Language -eq 'bg') {
-                    'Ролята Windows Server DNS не е инсталирана на тази машина.'
-                } else {
-                    'Windows Server DNS role is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.DnsNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -284,12 +230,7 @@ function Test-BaselineApplicability {
                 @($Environment.InstalledRoles)
             } else { @() }
             if ($roles -notcontains 'SqlServer') {
-                $reason = if ($Language -eq 'bg') {
-                    'Microsoft SQL Server не е инсталиран на тази машина.'
-                } else {
-                    'Microsoft SQL Server is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.SqlServerNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -298,12 +239,7 @@ function Test-BaselineApplicability {
                 @($Environment.InstalledRoles)
             } else { @() }
             if ($roles -notcontains 'DHCP') {
-                $reason = if ($Language -eq 'bg') {
-                    'Ролята Windows Server DHCP (DHCPServer) не е инсталирана на тази машина.'
-                } else {
-                    'Windows Server DHCP role (DHCPServer) is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.DhcpNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -312,12 +248,7 @@ function Test-BaselineApplicability {
                 @($Environment.InstalledRoles)
             } else { @() }
             if ($roles -notcontains 'MySQL') {
-                $reason = if ($Language -eq 'bg') {
-                    'MySQL Server не е инсталиран на тази машина.'
-                } else {
-                    'MySQL Server is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.MySqlNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -326,12 +257,7 @@ function Test-BaselineApplicability {
                 return [pscustomobject]@{ Applicable = $true; Reason = '' }
             }
             if (-not [bool]$Environment.AdobeReaderInstalled) {
-                $reason = if ($Language -eq 'bg') {
-                    'Adobe Acrobat Reader DC не е инсталиран на тази машина.'
-                } else {
-                    'Adobe Acrobat Reader DC is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.AdobeReaderNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -340,12 +266,7 @@ function Test-BaselineApplicability {
                 return [pscustomobject]@{ Applicable = $true; Reason = '' }
             }
             if (-not [bool]$Environment.AdobeAcrobatInstalled) {
-                $reason = if ($Language -eq 'bg') {
-                    'Adobe Acrobat Professional DC не е инсталиран на тази машина.'
-                } else {
-                    'Adobe Acrobat Professional DC is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.AdobeAcrobatNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
@@ -354,22 +275,12 @@ function Test-BaselineApplicability {
                 return [pscustomobject]@{ Applicable = $true; Reason = '' }
             }
             if (-not [bool]$Environment.ProjectInstalled) {
-                $reason = if ($Language -eq 'bg') {
-                    'Microsoft Project не е инсталиран на тази машина.'
-                } else {
-                    'Microsoft Project is not installed on this machine.'
-                }
-                return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+                return [pscustomobject]@{ Applicable = $false; Reason = $text.ProjectNotInstalled }
             }
             return [pscustomobject]@{ Applicable = $true; Reason = '' }
         }
         default {
-            $reason = if ($Language -eq 'bg') {
-                "Непозната проверка за приложимост на набор: '$Detect'."
-            } else {
-                "Unknown baseline applicability check: '$Detect'."
-            }
-            return [pscustomobject]@{ Applicable = $false; Reason = $reason }
+            return [pscustomobject]@{ Applicable = $false; Reason = ($text.UnknownBaselineCheck -f $Detect) }
         }
     }
 }
@@ -670,80 +581,45 @@ function Test-HardeningCompatibility {
         [switch]$Policy,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'SystemEnvironment' -Language $Language
     $envInfo = Get-HardeningEnvironment
     $supported = $true
     $warnings = @()
 
-    $rolesLabel = if ($envInfo.InstalledRoles.Count -gt 0) { $envInfo.InstalledRoles -join ',' } else { if ($Language -eq 'bg') { 'няма' } else { 'none' } }
-    if ($Language -eq 'bg') {
-        Write-Host ("Среда: {0} | Редакция: {1} | Версия: {2} | Build: {3} | Роля: {4} | Присъединяване: {5} | Платформа: {6} | Роли: {7}" -f $envInfo.Caption, $envInfo.Edition, $envInfo.Release, $envInfo.FullBuild, $envInfo.RoleName, $envInfo.JoinType, $envInfo.Platform, $rolesLabel) -ForegroundColor DarkCyan
-    } else {
-        Write-Host ("System: {0} | Edition: {1} | Release: {2} | Build: {3} | Role: {4} | Join: {5} | Platform: {6} | Roles: {7}" -f $envInfo.Caption, $envInfo.Edition, $envInfo.Release, $envInfo.FullBuild, $envInfo.RoleName, $envInfo.JoinType, $envInfo.Platform, $rolesLabel) -ForegroundColor DarkCyan
-    }
+    $rolesLabel = if ($envInfo.InstalledRoles.Count -gt 0) { $envInfo.InstalledRoles -join ',' } else { $text.None }
+    Write-Host ($text.SystemSummary -f $envInfo.Caption, $envInfo.Edition, $envInfo.Release, $envInfo.FullBuild, $envInfo.RoleName, $envInfo.JoinType, $envInfo.Platform, $rolesLabel) -ForegroundColor DarkCyan
 
     if ($TargetOS -eq 'Windows10') {
         if ($envInfo.IsServer -or $envInfo.Build -lt 10240 -or $envInfo.Build -ge 22000) {
             $supported = $false
-            $warnings += if ($Language -eq 'bg') {
-                "НЕПОДДЪРЖАНА ВЕРСИЯ НА WINDOWS: Засечено е '$($envInfo.Caption)' (build $($envInfo.FullBuild)). Този набор правила е за Windows 10 (build 10240–21999)."
-            } else {
-                "UNSUPPORTED WINDOWS VERSION: Detected '$($envInfo.Caption)' (build $($envInfo.FullBuild)). This rule set targets Windows 10 (build 10240-21999)."
-            }
+            $warnings += ($text.Win10Unsupported -f $envInfo.Caption, $envInfo.FullBuild)
         }
     } elseif ($TargetOS -eq 'Windows11') {
         if ($envInfo.IsServer -or $envInfo.Build -lt 22000) {
             $supported = $false
-            $warnings += if ($Language -eq 'bg') {
-                "НЕПОДДЪРЖАНА ВЕРСИЯ НА WINDOWS: Засечено е '$($envInfo.Caption)' (редакция $($envInfo.Edition), версия $($envInfo.Release), build $($envInfo.FullBuild)). Този набор правила е за Windows 11 (build 22000+)."
-            } else {
-                "UNSUPPORTED WINDOWS VERSION: Detected '$($envInfo.Caption)' (edition $($envInfo.Edition), release $($envInfo.Release), build $($envInfo.FullBuild)). This rule set targets Windows 11 (build 22000+)."
-            }
+            $warnings += ($text.Win11Unsupported -f $envInfo.Caption, $envInfo.Edition, $envInfo.Release, $envInfo.FullBuild)
         } elseif ($envInfo.IsHome) {
-            $warnings += if ($Language -eq 'bg') {
-                "Засечен е Windows Home ($($envInfo.Edition)): скриптът работи през регистъра/auditpol/secedit, но някои ключове под '...\Policies\...' се прилагат само в Pro/Enterprise."
-            } else {
-                "Windows Home ($($envInfo.Edition)) detected: registry/auditpol/secedit rules will run, but some '...\Policies\...' keys are only honored on Pro/Enterprise."
-            }
+            $warnings += ($text.WinHomeNote -f $envInfo.Edition)
         }
     } elseif ($TargetOS -in 'Server2016', 'Server2019', 'Server2022') {
         $minBuild = switch ($TargetOS) { 'Server2016' { 14393 } 'Server2019' { 17763 } 'Server2022' { 20348 } }
         if (-not $envInfo.IsServer -or $envInfo.Build -lt $minBuild) {
             $supported = $false
-            $warnings += if ($Language -eq 'bg') {
-                "НЕПОДДЪРЖАНА ВЕРСИЯ НА WINDOWS: Засечено е '$($envInfo.Caption)' (build $($envInfo.FullBuild)). Този набор правила е за $TargetOS (build $minBuild+)."
-            } else {
-                "UNSUPPORTED WINDOWS VERSION: Detected '$($envInfo.Caption)' (build $($envInfo.FullBuild)). This rule set targets $TargetOS (build $minBuild+)."
-            }
+            $warnings += ($text.ServerUnsupported -f $envInfo.Caption, $envInfo.FullBuild, $TargetOS, $minBuild)
         }
         if ($Policy -and $envInfo.IsDC -and $Role -ne 'DC') {
-            $warnings += if ($Language -eq 'bg') {
-                "Тази машина е Domain Controller, но е избран -Role Member. Използвайте -Role DC за правилата за Domain Controller."
-            } else {
-                "This machine is a Domain Controller, but -Role Member is selected. Use -Role DC for Domain Controller rules."
-            }
+            $warnings += $text.DcRoleMemberWarn
         }
     } elseif ($TargetOS -eq 'Server2025') {
         if (-not $envInfo.IsServer -or $envInfo.Build -lt 20348) {
             $supported = $false
-            $warnings += if ($Language -eq 'bg') {
-                "НЕПОДДЪРЖАНА ВЕРСИЯ НА WINDOWS: Засечено е '$($envInfo.Caption)' (редакция $($envInfo.Edition), версия $($envInfo.Release), build $($envInfo.FullBuild)). Този набор правила е за Windows Server 2025 (build 26100+)."
-            } else {
-                "UNSUPPORTED WINDOWS VERSION: Detected '$($envInfo.Caption)' (edition $($envInfo.Edition), release $($envInfo.Release), build $($envInfo.FullBuild)). This rule set targets Windows Server 2025 (build 26100+)."
-            }
+            $warnings += ($text.Server2025Unsupported -f $envInfo.Caption, $envInfo.Edition, $envInfo.Release, $envInfo.FullBuild)
         } elseif ($envInfo.Build -lt 26100) {
             $supported = $false
-            $warnings += if ($Language -eq 'bg') {
-                "ЧАСТИЧНО ПОДДЪРЖАНА ВЕРСИЯ: Засечен е build $($envInfo.FullBuild) (преди Server 2025 / 26100). Споделените правила работят на Server 2022, но V-ID номерата се различават."
-            } else {
-                "PARTIALLY SUPPORTED VERSION: Detected build $($envInfo.FullBuild) (older than Server 2025 / 26100). Shared rules apply to Server 2022, but STIG V-IDs differ."
-            }
+            $warnings += ($text.Server2025Partial -f $envInfo.FullBuild)
         }
         if ($Policy -and $envInfo.IsDC -and $Role -ne 'DC') {
-            $warnings += if ($Language -eq 'bg') {
-                "Тази машина е Domain Controller, но е избран -Role Member. Използвайте -Role DC за правилата за Domain Controller."
-            } else {
-                "This machine is a Domain Controller, but -Role Member is selected. Use -Role DC for Domain Controller rules."
-            }
+            $warnings += $text.DcRoleMemberWarn
         }
     }
 
@@ -789,12 +665,8 @@ function Resolve-TargetOsFromEnvironment {
         if ($build -ge 14393) {
             return [pscustomobject]@{ TargetOS = 'Server2016'; OsFolderName = 'Windows Server 2016'; Supported = $true; Reason = '' }
         }
-        $reason = if ($Language -eq 'bg') {
-            "Неподдържана версия на Windows Server (build $build; изисква се 14393+)."
-        } else {
-            "Unsupported Windows Server version (build $build; requires 14393+)."
-        }
-        return [pscustomobject]@{ TargetOS = $null; OsFolderName = $null; Supported = $false; Reason = $reason }
+        $text = Get-HardeningStringTable -Name 'SystemEnvironment' -Language $Language
+        return [pscustomobject]@{ TargetOS = $null; OsFolderName = $null; Supported = $false; Reason = ($text.UnsupportedServerBuild -f $build) }
     }
 
     if ($build -ge 22000) {
@@ -803,10 +675,6 @@ function Resolve-TargetOsFromEnvironment {
     if ($build -ge 10240) {
         return [pscustomobject]@{ TargetOS = 'Windows10'; OsFolderName = 'Windows 10'; Supported = $true; Reason = '' }
     }
-    $reason = if ($Language -eq 'bg') {
-        "Неподдържана клиентска версия на Windows (build $build; изисква се Windows 10/11 build 10240+)."
-    } else {
-        "Unsupported Windows client version (build $build; requires Windows 10/11 build 10240+)."
-    }
-    return [pscustomobject]@{ TargetOS = $null; OsFolderName = $null; Supported = $false; Reason = $reason }
+    $text = Get-HardeningStringTable -Name 'SystemEnvironment' -Language $Language
+    return [pscustomobject]@{ TargetOS = $null; OsFolderName = $null; Supported = $false; Reason = ($text.UnsupportedClientBuild -f $build) }
 }

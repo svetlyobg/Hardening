@@ -32,6 +32,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
 
 # ---------- pure helpers (unit-testable; dot-source guard below) ----------
 function ConvertTo-IntuneOmaUriEntry {
@@ -300,63 +301,17 @@ $remediatePath = Join-Path $OutDir 'Remediate-Hardening.ps1'
 Set-Content -LiteralPath $detectPath -Value (ConvertTo-IntuneRemediationScript -Rows $rows -ScriptKind 'Detect') -Encoding UTF8
 Set-Content -LiteralPath $remediatePath -Value (ConvertTo-IntuneRemediationScript -Rows $rows -ScriptKind 'Remediate') -Encoding UTF8
 
-$readmeTxt = if ($Language -eq 'bg') {
-@"
-Intune / Azure Arc експорт ($TargetOS, $stamp)
-=============================================
-Общо правила: $($rows.Count) | OMA-URI (CSP): $($mapped.Count) | Без директен CSP (чрез Remediation скрипт): $($unmapped.Count)
-
-Файлове:
-- intune-custom-profile.json  : Microsoft Graph JSON профил (#microsoft.graph.windows10CustomConfiguration)
-- oma-uri-settings.csv        : Списък на OMA-URI настройките за ръчно въвеждане в Intune портала
-- unmapped-rules.csv          : Правила без директен Policy CSP (прилагат се чрез Remediation скрипта)
-- Detect-Hardening.ps1        : Скрипт за проверка (Intune Remediations / Azure Arc)
-- Remediate-Hardening.ps1     : Скрипт за прилагане (Intune Remediations / Azure Arc)
-"@
-} else {
-@"
-Intune / Azure Arc Export ($TargetOS, $stamp)
-=============================================
-Total rules: $($rows.Count) | OMA-URI (CSP): $($mapped.Count) | No direct CSP (via Remediation script): $($unmapped.Count)
-
-Files:
-- intune-custom-profile.json  : Microsoft Graph JSON profile (#microsoft.graph.windows10CustomConfiguration)
-- oma-uri-settings.csv        : Table of OMA-URI settings for manual Intune portal import
-- unmapped-rules.csv          : Rules without a direct built-in Policy CSP (covered by Remediation script)
-- Detect-Hardening.ps1        : Detection script (Intune Proactive Remediations / Azure Arc Run Command)
-- Remediate-Hardening.ps1     : Remediation script (Intune Proactive Remediations / Azure Arc Run Command)
-"@
-}
+$text = Get-HardeningStringTable -Name 'ExportIntune' -Language $Language
+$readmeTxt = $text.ReadmeBody -f $TargetOS, $stamp, $rows.Count, $mapped.Count, $unmapped.Count
 if ($waivedRows.Count -gt 0) {
     $waivedRows | Select-Object Id, Setting, Reason, Expires | Export-Csv -LiteralPath (Join-Path $OutDir 'waived-rules.csv') -NoTypeInformation -Encoding UTF8
-    $readmeTxt += if ($Language -eq 'bg') {
-@"
-
-Пропуснати поради активно изключение (exceptions.csv): $($waivedRows.Count) правила - вижте waived-rules.csv.
-Профилът не изтича заедно с изключението: експортирайте отново след датата Expires, за да се прилага правилото.
-"@
-    } else {
-@"
-
-Rules NOT exported because of an active waiver (exceptions.csv): $($waivedRows.Count) - see waived-rules.csv.
-The profile does not expire with the waiver: export again after a waiver's Expires date to enforce the rule.
-"@
-    }
+    $readmeTxt += ($text.ReadmeWaived -f $waivedRows.Count)
 }
 Set-Content -LiteralPath (Join-Path $OutDir 'README-IMPORT.txt') -Value $readmeTxt -Encoding UTF8
 
-$doneMsg = if ($Language -eq 'bg') {
-    "Intune експортът е готов в: $OutDir (OMA-URI: $($mapped.Count), Remediation скриптове: $($rows.Count) правила)"
-} else {
-    "Intune export ready in: $OutDir (OMA-URI: $($mapped.Count), Remediation scripts: $($rows.Count) rules)"
-}
-Write-Host $doneMsg -ForegroundColor Green
+Write-Host ($text.ExportReady -f $OutDir, $mapped.Count, $rows.Count) -ForegroundColor Green
 if ($waivedRows.Count -gt 0) {
-    if ($Language -eq 'bg') {
-        Write-Host ("Пропуснати поради активно изключение: {0} правила (waived-rules.csv). Експортирайте отново след изтичането им." -f $waivedRows.Count) -ForegroundColor DarkCyan
-    } else {
-        Write-Host ("Left out because of an active waiver: {0} rules (waived-rules.csv). Export again after they expire." -f $waivedRows.Count) -ForegroundColor DarkCyan
-    }
+    Write-Host ($text.WaivedNote -f $waivedRows.Count) -ForegroundColor DarkCyan
 }
 
 if ($PassThru) {

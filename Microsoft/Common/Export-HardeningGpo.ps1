@@ -39,6 +39,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'Get-HardeningProfile.ps1')
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
 
 $now = Get-Date
 $stamp = $now.ToString('yyyy-MM-dd')
@@ -265,15 +266,8 @@ A GPO does not expire with the waiver: export again after a waiver's Expires dat
 }
 Set-Content -LiteralPath (Join-Path $OutDir 'README-IMPORT.txt') -Value $readmeText -Encoding UTF8
 
-if ($Language -eq 'bg') {
-    Write-Host ("GPO експортът завърши ({0}): {1} правила -> {2}" -f $ExportMode, $exportedCount, $OutDir) -ForegroundColor Green
-} else {
-    Write-Host ("GPO export complete ({0}): {1} rules -> {2}" -f $ExportMode, $exportedCount, $OutDir) -ForegroundColor Green
-}
+$text = Get-HardeningStringTable -Name 'ExportGpo' -Language $Language
+Write-Host ($text.ExportComplete -f $ExportMode, $exportedCount, $OutDir) -ForegroundColor Green
 if ($waivedRows.Count -gt 0) {
-    if ($Language -eq 'bg') {
-        Write-Host ("Пропуснати поради активно изключение: {0} правила (waived-rules.csv). Експортирайте отново след изтичането им." -f $waivedRows.Count) -ForegroundColor DarkCyan
-    } else {
-        Write-Host ("Left out because of an active waiver: {0} rules (waived-rules.csv). Export again after they expire." -f $waivedRows.Count) -ForegroundColor DarkCyan
-    }
+    Write-Host ($text.WaivedNote -f $waivedRows.Count) -ForegroundColor DarkCyan
 }

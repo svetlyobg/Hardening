@@ -43,6 +43,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
+
 # ---------- pure helpers (unit-tested; keep them above the dot-source guard) ----------
 
 $script:StigSeverityMap = @{
@@ -76,41 +78,27 @@ function Get-StigReleaseParameterError {
     $hasOldSettings = -not [string]::IsNullOrWhiteSpace($OldSettings)
     $hasNewSettings = -not [string]::IsNullOrWhiteSpace($NewSettings)
 
+    $text = Get-HardeningStringTable -Name 'StigRelease' -Language $Language
     if ($hasOld -xor $hasNew) {
-        if ($Language -eq 'bg') {
-            return 'Параметрите -Old и -New трябва да се подават заедно.'
-        }
-        return 'Both -Old and -New must be provided together.'
+        return $text.OldNewTogether
     }
 
     if ($hasOldSettings -xor $hasNewSettings) {
-        if ($Language -eq 'bg') {
-            return 'Параметрите -OldSettings и -NewSettings трябва да се подават заедно.'
-        }
-        return 'Both -OldSettings and -NewSettings must be provided together.'
+        return $text.OldNewSettingsTogether
     }
 
     if (-not $hasOld -and -not $hasOldSettings) {
-        if ($Language -eq 'bg') {
-            return 'Подайте -Old и -New (STIG .zip/.xml или .csv) и/или -OldSettings и -NewSettings.'
-        }
-        return 'Provide -Old and -New (STIG .zip/.xml or .csv) and/or -OldSettings and -NewSettings.'
+        return $text.ProvideOldNewOrSettings
     }
 
     if ($hasOld -and $hasNew) {
         $oldIsCsv = $Old.Trim().EndsWith('.csv', [StringComparison]::OrdinalIgnoreCase)
         $newIsCsv = $New.Trim().EndsWith('.csv', [StringComparison]::OrdinalIgnoreCase)
         if ($oldIsCsv -xor $newIsCsv) {
-            if ($Language -eq 'bg') {
-                return 'И двата файла -Old и -New трябва да са от един и същи вид (STIG .zip/.xml или .csv).'
-            }
-            return 'Both -Old and -New must be the same kind of input (STIG .zip/.xml or .csv).'
+            return $text.OldNewSameKind
         }
         if ($oldIsCsv -and $hasOldSettings) {
-            if ($Language -eq 'bg') {
-                return 'Когато -Old и -New са .csv файлове, не подавайте отделно -OldSettings и -NewSettings.'
-            }
-            return 'Do not also specify -OldSettings/-NewSettings when -Old and -New are .csv files.'
+            return $text.NoSeparateSettingsWithCsv
         }
     }
 
@@ -134,11 +122,9 @@ function Get-StigReleaseXccdfEntry {
         }
     )
 
+    $text = Get-HardeningStringTable -Name 'StigRelease' -Language $Language
     if ($candidates.Count -eq 0) {
-        if ($Language -eq 'bg') {
-            throw 'В архива не е намерен *-xccdf.xml файл.'
-        }
-        throw 'No *-xccdf.xml entry found in the archive.'
+        throw $text.NoXccdfInArchive
     }
 
     if (-not [string]::IsNullOrWhiteSpace($Benchmark)) {
@@ -146,27 +132,18 @@ function Get-StigReleaseXccdfEntry {
         $matched = @($candidates | Where-Object { $_.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
         if ($matched.Count -eq 0) {
             $listed = $candidates -join ', '
-            if ($Language -eq 'bg') {
-                throw "Нито един XCCDF файл не съвпада с -Benchmark '$needle'. Налични: $listed"
-            }
-            throw "No XCCDF entry matched -Benchmark '$needle'. Available: $listed"
+            throw ($text.NoBenchmarkMatch -f $needle, $listed)
         }
         if ($matched.Count -gt 1) {
             $listed = $matched -join ', '
-            if ($Language -eq 'bg') {
-                throw "Няколко XCCDF файла съвпадат с -Benchmark '$needle': $listed"
-            }
-            throw "Multiple XCCDF entries matched -Benchmark '$needle': $listed"
+            throw ($text.MultipleBenchmarkMatches -f $needle, $listed)
         }
         return $matched[0]
     }
 
     if ($candidates.Count -gt 1) {
         $listed = $candidates -join ', '
-        if ($Language -eq 'bg') {
-            throw "В архива има няколко XCCDF файла. Изберете един с -Benchmark. Налични: $listed"
-        }
-        throw "Multiple XCCDF entries found in archive. Specify -Benchmark to pick one. Available: $listed"
+        throw ($text.MultipleXccdfInArchive -f $listed)
     }
 
     return $candidates[0]
@@ -273,10 +250,8 @@ function Read-StigReleaseXccdf {
     if (-not [string]::IsNullOrWhiteSpace($Path)) {
         $fullPath = Resolve-StigReleasePath -Path $Path
         if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
-            if ($Language -eq 'bg') {
-                throw "Файлът не е намерен: $fullPath"
-            }
-            throw "File not found: $fullPath"
+            $text = Get-HardeningStringTable -Name 'StigRelease' -Language $Language
+            throw ($text.FileNotFound -f $fullPath)
         }
 
         if ($fullPath.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) {
@@ -605,11 +580,9 @@ function Get-StigSettingsCsvFormat {
     if ($isReg -and -not $isPol) { return 'Registry' }
     if ($isPol -and -not $isReg) { return 'Policy' }
 
+    $text = Get-HardeningStringTable -Name 'StigRelease' -Language $Language
     $joined = (@($Headers) -join ', ')
-    if ($Language -eq 'bg') {
-        throw "Непознат формат на CSV заглавие: $joined"
-    }
-    throw "Unknown CSV header format: $joined"
+    throw ($text.UnknownCsvHeader -f $joined)
 }
 
 function Read-StigSettingsCsv {
@@ -617,12 +590,10 @@ function Read-StigSettingsCsv {
         [Parameter(Mandatory)][string]$Path,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
+    $text = Get-HardeningStringTable -Name 'StigRelease' -Language $Language
     $fullPath = Resolve-StigReleasePath -Path $Path
     if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
-        if ($Language -eq 'bg') {
-            throw "CSV файлът не е намерен: $fullPath"
-        }
-        throw "CSV file not found: $fullPath"
+        throw ($text.CsvFileNotFound -f $fullPath)
     }
 
     $rawLines = @(Get-Content -LiteralPath $fullPath -Encoding UTF8)
@@ -634,10 +605,7 @@ function Read-StigSettingsCsv {
         }
     }
     if ([string]::IsNullOrWhiteSpace($firstLine)) {
-        if ($Language -eq 'bg') {
-            throw "CSV файлът е празен: $fullPath"
-        }
-        throw "CSV file is empty: $fullPath"
+        throw ($text.CsvFileEmpty -f $fullPath)
     }
 
     # Parse header names safely using ConvertFrom-Csv with a synthetic dummy row
@@ -690,10 +658,8 @@ function Compare-StigSettingsCsv {
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
     if ($OldFormat -ne $NewFormat) {
-        if ($Language -eq 'bg') {
-            throw "Несъвместими CSV формати: старият файл е '$OldFormat', а новият е '$NewFormat'."
-        }
-        throw "Mismatched CSV formats: old is '$OldFormat', new is '$NewFormat'."
+        $text = Get-HardeningStringTable -Name 'StigRelease' -Language $Language
+        throw ($text.MismatchedCsvFormats -f $OldFormat, $NewFormat)
     }
     $format = $OldFormat
 
@@ -1097,10 +1063,8 @@ function Save-StigReleaseMarkdown {
     $fullPath = Resolve-StigReleasePath -Path $Path
     $parentDir = Split-Path -Parent $fullPath
     if ([string]::IsNullOrWhiteSpace($parentDir) -or -not (Test-Path -LiteralPath $parentDir -PathType Container)) {
-        if ($Language -eq 'bg') {
-            throw "Целевата папка за Markdown отчета не съществува: $parentDir"
-        }
-        throw "Target folder for Markdown report does not exist: $parentDir"
+        $text = Get-HardeningStringTable -Name 'StigRelease' -Language $Language
+        throw ($text.MarkdownParentMissing -f $parentDir)
     }
 
     if ($PSCmdlet.ShouldProcess($fullPath, 'Write STIG release diff Markdown')) {
@@ -1125,7 +1089,7 @@ function Write-StigReleaseDiff {
         [switch]$IncludeRevisionOnly,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $isBg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'StigRelease' -Language $Language
 
     $title = if ($null -ne $Diff.New -and -not [string]::IsNullOrWhiteSpace($Diff.New.Title)) {
         $Diff.New.Title
@@ -1144,20 +1108,13 @@ function Write-StigReleaseDiff {
 
     if ($null -ne $Diff.Rules) {
         $r = $Diff.Rules
-        if ($isBg) {
-            Write-Host ("Правила: {0} -> {1} | SeverityChanged: {2} (+{3}/-{4}) | Added: {5} | Removed: {6} | Renumbered: {10} | Modified: {7} | RevisionOnly: {8} | Unchanged: {9}" -f `
-                $r.OldCount, $r.NewCount, @($r.SeverityChanged).Count, $r.SeverityUpCount, $r.SeverityDownCount, `
-                @($r.Added).Count, @($r.Removed).Count, $r.ModifiedCount, @($r.RevisionOnly).Count, $r.UnchangedCount, @($r.Renumbered).Count) -ForegroundColor White
-        } else {
-            Write-Host ("Rules: {0} -> {1} | SeverityChanged: {2} (+{3}/-{4}) | Added: {5} | Removed: {6} | Renumbered: {10} | Modified: {7} | RevisionOnly: {8} | Unchanged: {9}" -f `
-                $r.OldCount, $r.NewCount, @($r.SeverityChanged).Count, $r.SeverityUpCount, $r.SeverityDownCount, `
-                @($r.Added).Count, @($r.Removed).Count, $r.ModifiedCount, @($r.RevisionOnly).Count, $r.UnchangedCount, @($r.Renumbered).Count) -ForegroundColor White
-        }
+        Write-Host ($text.RulesSummary -f `
+            $r.OldCount, $r.NewCount, @($r.SeverityChanged).Count, $r.SeverityUpCount, $r.SeverityDownCount, `
+            @($r.Added).Count, @($r.Removed).Count, $r.ModifiedCount, @($r.RevisionOnly).Count, $r.UnchangedCount, @($r.Renumbered).Count) -ForegroundColor White
 
         $sevUp = @($r.SeverityChanged | Where-Object { $_.Direction -eq 'Up' })
         if ($sevUp.Count -gt 0) {
-            $hdr = if ($isBg) { 'Повишена критичност (SeverityChanged - Up):' } else { 'Severity increased (SeverityChanged - Up):' }
-            Write-Host "`n$hdr" -ForegroundColor Red
+            Write-Host "`n$($text.SeverityUpHeader)" -ForegroundColor Red
             foreach ($item in $sevUp) {
                 Write-Host ("  {0,-10} {1,-18} {2} -> {3}  {4}" -f $item.VulnId, $item.StigId, $item.OldSeverity, $item.NewSeverity, (Format-StigShortTitle $item.Title)) -ForegroundColor Red
             }
@@ -1165,32 +1122,28 @@ function Write-StigReleaseDiff {
 
         $sevDown = @($r.SeverityChanged | Where-Object { $_.Direction -ne 'Up' })
         if ($sevDown.Count -gt 0) {
-            $hdr = if ($isBg) { 'Понижена критичност (SeverityChanged - Down):' } else { 'Severity decreased (SeverityChanged - Down):' }
-            Write-Host "`n$hdr" -ForegroundColor Yellow
+            Write-Host "`n$($text.SeverityDownHeader)" -ForegroundColor Yellow
             foreach ($item in $sevDown) {
                 Write-Host ("  {0,-10} {1,-18} {2} -> {3}  {4}" -f $item.VulnId, $item.StigId, $item.OldSeverity, $item.NewSeverity, (Format-StigShortTitle $item.Title)) -ForegroundColor Yellow
             }
         }
 
         if (@($r.Added).Count -gt 0) {
-            $hdr = if ($isBg) { 'Добавени правила (Added):' } else { 'Added rules (Added):' }
-            Write-Host "`n$hdr" -ForegroundColor Green
+            Write-Host "`n$($text.AddedRulesHeader)" -ForegroundColor Green
             foreach ($item in @($r.Added)) {
                 Write-Host ("  {0,-10} {1,-18} {2,-4}  {3}" -f $item.VulnId, $item.StigId, $item.Severity, (Format-StigShortTitle $item.Title)) -ForegroundColor Green
             }
         }
 
         if (@($r.Removed).Count -gt 0) {
-            $hdr = if ($isBg) { 'Премахнати правила (Removed):' } else { 'Removed rules (Removed):' }
-            Write-Host "`n$hdr" -ForegroundColor Gray
+            Write-Host "`n$($text.RemovedRulesHeader)" -ForegroundColor Gray
             foreach ($item in @($r.Removed)) {
                 Write-Host ("  {0,-10} {1,-18} {2,-4}  {3}" -f $item.VulnId, $item.StigId, $item.Severity, (Format-StigShortTitle $item.Title)) -ForegroundColor Gray
             }
         }
 
         if (@($r.Renumbered).Count -gt 0) {
-            $hdr = if ($isBg) { 'Преномерирани правила (Renumbered, нов VulnId със същия STIG ID):' } else { 'Renumbered rules (Renumbered, new VulnId with the same STIG ID):' }
-            Write-Host "`n$hdr" -ForegroundColor Magenta
+            Write-Host "`n$($text.RenumberedRulesHeader)" -ForegroundColor Magenta
             foreach ($item in @($r.Renumbered)) {
                 $sevText = if ($item.Direction) { "$($item.OldSeverity) -> $($item.NewSeverity)" } else { "$($item.NewSeverity)" }
                 $fields = if (@($item.ChangedFields).Count -gt 0) { " [$(@($item.ChangedFields) -join ',')]" } else { '' }
@@ -1200,8 +1153,7 @@ function Write-StigReleaseDiff {
         }
 
         if (@($r.Modified).Count -gt 0) {
-            $hdr = if ($isBg) { 'Променени правила (Modified):' } else { 'Modified rules (Modified):' }
-            Write-Host "`n$hdr" -ForegroundColor Cyan
+            Write-Host "`n$($text.ModifiedRulesHeader)" -ForegroundColor Cyan
             foreach ($item in @($r.Modified)) {
                 $fields = @($item.ChangedFields) -join ','
                 Write-Host ("  {0,-10} {1,-18} {2,-4}  [{3}] {4}" -f $item.VulnId, $item.StigId, $item.Severity, $fields, (Format-StigShortTitle $item.Title))
@@ -1209,8 +1161,7 @@ function Write-StigReleaseDiff {
         }
 
         if ($IncludeRevisionOnly -and @($r.RevisionOnly).Count -gt 0) {
-            $hdr = if ($isBg) { 'Само променена ревизия (RevisionOnly):' } else { 'Revision-only changes (RevisionOnly):' }
-            Write-Host "`n$hdr" -ForegroundColor DarkGray
+            Write-Host "`n$($text.RevisionOnlyHeader)" -ForegroundColor DarkGray
             foreach ($item in @($r.RevisionOnly)) {
                 Write-Host ("  {0,-10} {1,-18} {2,-4}  {3}" -f $item.VulnId, $item.StigId, $item.Severity, (Format-StigShortTitle $item.Title)) -ForegroundColor DarkGray
             }
@@ -1219,19 +1170,12 @@ function Write-StigReleaseDiff {
 
     if ($null -ne $Diff.Settings) {
         $s = $Diff.Settings
-        if ($isBg) {
-            Write-Host ("Настройки ({0}): {1} -> {2} | SeverityChanged: {3} | ValueChanged: {4} | Renumbered: {5} | Added: {6} | Removed: {7}" -f `
-                $s.Format, $s.OldCount, $s.NewCount, @($s.SeverityChanged).Count, @($s.ValueChanged).Count, `
-                @($s.Renumbered).Count, @($s.Added).Count, @($s.Removed).Count) -ForegroundColor White
-        } else {
-            Write-Host ("Settings ({0}): {1} -> {2} | SeverityChanged: {3} | ValueChanged: {4} | Renumbered: {5} | Added: {6} | Removed: {7}" -f `
-                $s.Format, $s.OldCount, $s.NewCount, @($s.SeverityChanged).Count, @($s.ValueChanged).Count, `
-                @($s.Renumbered).Count, @($s.Added).Count, @($s.Removed).Count) -ForegroundColor White
-        }
+        Write-Host ($text.SettingsSummary -f `
+            $s.Format, $s.OldCount, $s.NewCount, @($s.SeverityChanged).Count, @($s.ValueChanged).Count, `
+            @($s.Renumbered).Count, @($s.Added).Count, @($s.Removed).Count) -ForegroundColor White
 
         if (@($s.SeverityChanged).Count -gt 0) {
-            $hdr = if ($isBg) { 'Настройки с променена критичност (SeverityChanged):' } else { 'Settings severity changed (SeverityChanged):' }
-            Write-Host "`n$hdr" -ForegroundColor Yellow
+            Write-Host "`n$($text.SettingsSevChangedHeader)" -ForegroundColor Yellow
             foreach ($item in @($s.SeverityChanged)) {
                 $color = if ($item.Direction -eq 'Up') { 'Red' } else { 'Yellow' }
                 Write-Host ("  {0,-12} {1} -> {2}  {3}" -f $item.Id, $item.OldSeverity, $item.NewSeverity, $item.Target) -ForegroundColor $color
@@ -1239,8 +1183,7 @@ function Write-StigReleaseDiff {
         }
 
         if (@($s.ValueChanged).Count -gt 0) {
-            $hdr = if ($isBg) { 'Настройки с променена стойност (ValueChanged):' } else { 'Settings value changed (ValueChanged):' }
-            Write-Host "`n$hdr" -ForegroundColor Cyan
+            Write-Host "`n$($text.SettingsValChangedHeader)" -ForegroundColor Cyan
             foreach ($item in @($s.ValueChanged)) {
                 foreach ($ch in @($item.Changes)) {
                     Write-Host ("  {0,-12} {1}: '{2}' -> '{3}'" -f $item.Id, $ch.Field, $ch.Old, $ch.New)
@@ -1249,24 +1192,21 @@ function Write-StigReleaseDiff {
         }
 
         if (@($s.Renumbered).Count -gt 0) {
-            $hdr = if ($isBg) { 'Преномерирани настройки (Renumbered):' } else { 'Renumbered settings (Renumbered):' }
-            Write-Host "`n$hdr" -ForegroundColor Magenta
+            Write-Host "`n$($text.SettingsRenumberedHeader)" -ForegroundColor Magenta
             foreach ($item in @($s.Renumbered)) {
                 Write-Host ("  {0} -> {1}  {2}" -f $item.OldId, $item.NewId, $item.Target)
             }
         }
 
         if (@($s.Added).Count -gt 0) {
-            $hdr = if ($isBg) { 'Добавени настройки (Added):' } else { 'Added settings (Added):' }
-            Write-Host "`n$hdr" -ForegroundColor Green
+            Write-Host "`n$($text.SettingsAddedHeader)" -ForegroundColor Green
             foreach ($item in @($s.Added)) {
                 Write-Host ("  {0,-12} {1,-4}  {2} = {3}" -f $item.Id, $item.Severity, $item.Target, $item.Value) -ForegroundColor Green
             }
         }
 
         if (@($s.Removed).Count -gt 0) {
-            $hdr = if ($isBg) { 'Премахнати настройки (Removed):' } else { 'Removed settings (Removed):' }
-            Write-Host "`n$hdr" -ForegroundColor Gray
+            Write-Host "`n$($text.SettingsRemovedHeader)" -ForegroundColor Gray
             foreach ($item in @($s.Removed)) {
                 Write-Host ("  {0,-12} {1,-4}  {2} = {3}" -f $item.Id, $item.Severity, $item.Target, $item.Value) -ForegroundColor Gray
             }
@@ -1346,11 +1286,8 @@ if (-not [string]::IsNullOrWhiteSpace($MarkdownPath)) {
     $mdContent = ConvertTo-StigReleaseMarkdown -Diff $diff -IncludeRevisionOnly:$IncludeRevisionOnly
     $savedPath = Save-StigReleaseMarkdown -Path $MarkdownPath -Content $mdContent -Language $Language
     if (-not $WhatIfPreference) {
-        if ($Language -eq 'bg') {
-            Write-Host "`nMarkdown отчетът е записан в: $savedPath" -ForegroundColor Green
-        } else {
-            Write-Host "`nMarkdown report written to: $savedPath" -ForegroundColor Green
-        }
+        $text = Get-HardeningStringTable -Name 'StigRelease' -Language $Language
+        Write-Host ("`n" + ($text.MarkdownWritten -f $savedPath)) -ForegroundColor Green
     }
 }
 

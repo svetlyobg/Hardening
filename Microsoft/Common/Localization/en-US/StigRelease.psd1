@@ -1,0 +1,32 @@
+@{
+    OldNewTogether           = 'Both -Old and -New must be provided together.'
+    OldNewSettingsTogether   = 'Both -OldSettings and -NewSettings must be provided together.'
+    ProvideOldNewOrSettings  = 'Provide -Old and -New (STIG .zip/.xml or .csv) and/or -OldSettings and -NewSettings.'
+    OldNewSameKind           = 'Both -Old and -New must be the same kind of input (STIG .zip/.xml or .csv).'
+    NoSeparateSettingsWithCsv = 'Do not also specify -OldSettings/-NewSettings when -Old and -New are .csv files.'
+    NoXccdfInArchive         = 'No *-xccdf.xml entry found in the archive.'
+    NoBenchmarkMatch         = "No XCCDF entry matched -Benchmark '{0}'. Available: {1}"
+    MultipleBenchmarkMatches = "Multiple XCCDF entries matched -Benchmark '{0}': {1}"
+    MultipleXccdfInArchive   = 'Multiple XCCDF entries found in archive. Specify -Benchmark to pick one. Available: {0}'
+    FileNotFound             = 'File not found: {0}'
+    UnknownCsvHeader         = 'Unknown CSV header format: {0}'
+    CsvFileNotFound          = 'CSV file not found: {0}'
+    CsvFileEmpty             = 'CSV file is empty: {0}'
+    MismatchedCsvFormats     = "Mismatched CSV formats: old is '{0}', new is '{1}'."
+    MarkdownParentMissing    = 'Target folder for Markdown report does not exist: {0}'
+    RulesSummary             = 'Rules: {0} -> {1} | SeverityChanged: {2} (+{3}/-{4}) | Added: {5} | Removed: {6} | Renumbered: {10} | Modified: {7} | RevisionOnly: {8} | Unchanged: {9}'
+    SeverityUpHeader         = 'Severity increased (SeverityChanged - Up):'
+    SeverityDownHeader       = 'Severity decreased (SeverityChanged - Down):'
+    AddedRulesHeader         = 'Added rules (Added):'
+    RemovedRulesHeader       = 'Removed rules (Removed):'
+    RenumberedRulesHeader    = 'Renumbered rules (Renumbered, new VulnId with the same STIG ID):'
+    ModifiedRulesHeader      = 'Modified rules (Modified):'
+    RevisionOnlyHeader       = 'Revision-only changes (RevisionOnly):'
+    SettingsSummary          = 'Settings ({0}): {1} -> {2} | SeverityChanged: {3} | ValueChanged: {4} | Renumbered: {5} | Added: {6} | Removed: {7}'
+    SettingsSevChangedHeader = 'Settings severity changed (SeverityChanged):'
+    SettingsValChangedHeader = 'Settings value changed (ValueChanged):'
+    SettingsRenumberedHeader = 'Renumbered settings (Renumbered):'
+    SettingsAddedHeader      = 'Added settings (Added):'
+    SettingsRemovedHeader    = 'Removed settings (Removed):'
+    MarkdownWritten          = 'Markdown report written to: {0}'
+}

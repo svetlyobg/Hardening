@@ -76,9 +76,9 @@ function Test-StigKeywordMatch {
     )
     $words = @($Keyword | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($words.Count -eq 0) { return $true }
-    $text = "$($Entry.FileName) $($Entry.DownloadType)"
+    $haystack = "$($Entry.FileName) $($Entry.DownloadType)"
     foreach ($k in $words) {
-        if ($text.IndexOf($k.Trim(), [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+        if ($haystack.IndexOf($k.Trim(), [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
     }
     return $false
 }
@@ -207,49 +207,18 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest in PowerShell 5.1 is much faster without the progress bar
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$msg = if ($Language -eq 'bg') {
-    @{
-        Fetching       = 'Изтегляне на каталога със STIG от cyber.mil...'
-        NoData         = 'cyber.mil не върна данни (returnValue е празен). Базата не е променена. Ако проблемът продължава, вижте README, „Обновяване до по-нов STIG“.'
-        Total          = 'Записи в каталога: {0} | след филтъра: {1}'
-        RepoHeader     = 'STIG пакети в files/ спрямо най-новата версия в cyber.mil:'
-        RepoNone       = 'В {0} няма STIG zip файлове с версия (VxRy).'
-        ChangesHeader  = 'Нови / обновени записи спрямо предишната проверка: {0}'
-        FirstRun       = 'Първа проверка: създадена е база с {0} записа. Отсега нататък ще се показват само промените.'
-        NoChanges      = 'Няма нови или обновени записи от предишната проверка.'
-        Reports        = 'Отчети: {0}'
-        Downloading    = 'Теглене: {0}'
-        DownloadAction = 'Изтегляне на STIG файл'
-        SkipHost       = 'Пропуснат (домейнът не е разрешен за сваляне): {0}'
-        SkipName       = 'Пропуснат (няма име на файл в линка): {0}'
-        Downloaded     = 'Свалени файлове ({0}): {1}'
-        NextStep       = 'Има по-нова версия. Сложете новия zip в files/ и прегенерирайте CSV файловете (вижте README, „Обновяване до по-нов STIG“).'
-        Status         = @{ UpToDate = 'Актуален'; UpdateAvailable = 'Има нова версия'; RepoNewer = 'В репото е по-нов'; NotInCatalog = 'Няма го в каталога'; NEW = 'НОВ'; UPDATED = 'ОБНОВЕН' }
-        RepoCols       = @('Пакет', 'В репото', 'В cyber.mil', 'Статус', 'Дата')
-        ChangeCols     = @('Статус', 'Документ', 'Стара дата', 'Нова дата')
-    }
-} else {
-    @{
-        Fetching       = 'Downloading the STIG catalog from cyber.mil...'
-        NoData         = 'cyber.mil returned no data (returnValue is empty). The baseline was not changed. If this keeps happening, see README, "Updating to a newer STIG".'
-        Total          = 'Catalog entries: {0} | after filter: {1}'
-        RepoHeader     = 'STIG packages in files/ compared with the latest version on cyber.mil:'
-        RepoNone       = 'No versioned (VxRy) STIG zips found in {0}.'
-        ChangesHeader  = 'New / updated entries since the previous check: {0}'
-        FirstRun       = 'First check: created a baseline with {0} entries. From now on only changes are shown.'
-        NoChanges      = 'No new or updated entries since the previous check.'
-        Reports        = 'Reports: {0}'
-        Downloading    = 'Downloading: {0}'
-        DownloadAction = 'Download STIG file'
-        SkipHost       = 'Skipped (host is not allowed for downloads): {0}'
-        SkipName       = 'Skipped (no file name in the link): {0}'
-        Downloaded     = 'Downloaded files ({0}): {1}'
-        NextStep       = 'A newer release exists. Put the new zip in files/ and regenerate the CSVs (see README, "Updating to a newer STIG").'
-        Status         = @{ UpToDate = 'Up to date'; UpdateAvailable = 'Update available'; RepoNewer = 'Repo is newer'; NotInCatalog = 'Not in catalog'; NEW = 'NEW'; UPDATED = 'UPDATED' }
-        RepoCols       = @('Package', 'Repo', 'cyber.mil', 'Status', 'Date')
-        ChangeCols     = @('Status', 'Document', 'Old date', 'New date')
-    }
+. (Join-Path $here 'Get-HardeningString.ps1')
+$text = Get-HardeningStringTable -Name 'StigUpdates' -Language $Language
+$statusLabels = @{
+    UpToDate        = $text.StatusUpToDate
+    UpdateAvailable = $text.StatusUpdateAvailable
+    RepoNewer       = $text.StatusRepoNewer
+    NotInCatalog    = $text.StatusNotInCatalog
+    NEW             = $text.StatusNew
+    UPDATED         = $text.StatusUpdated
 }
+$repoCols = @($text.RepoColPackage, $text.RepoColRepo, $text.RepoColCyberMil, $text.RepoColStatus, $text.RepoColDate)
+$changeCols = @($text.ChangeColStatus, $text.ChangeColDocument, $text.ChangeColOldDate, $text.ChangeColNewDate)
 $statusColor = @{ UpToDate = 'Green'; UpdateAvailable = 'Yellow'; RepoNewer = 'Cyan'; NotInCatalog = 'DarkGray'; NEW = 'Green'; UPDATED = 'Yellow' }
 
 function Write-StigTable {
@@ -281,7 +250,7 @@ $firstRun = -not (Test-Path -LiteralPath $baselineFile)
 $oldEntries = if ($firstRun) { @() } else { ConvertFrom-StigBaselineJson (Get-Content -LiteralPath $baselineFile -Raw -Encoding UTF8) }
 
 # 2. Current catalog
-Write-Host $msg.Fetching -ForegroundColor Cyan
+Write-Host $text.Fetching -ForegroundColor Cyan
 $body = @{
     namespace      = ''
     classname      = '@udd/01pRw0000002mOj'
@@ -294,29 +263,29 @@ $response = Invoke-RestMethod -Uri $script:StigCatalogUri -Method Post -Body $bo
     -ContentType 'application/json; charset=utf-8' -Headers @{ Origin = 'https://www.cyber.mil' } `
     -UserAgent $script:StigUserAgent -UseBasicParsing -TimeoutSec 120
 $catalog = @(@($response.returnValue) | Where-Object { $_ -and $_.Name } | ForEach-Object { ConvertTo-StigCatalogEntry $_ })
-if ($catalog.Count -eq 0) { throw $msg.NoData }
+if ($catalog.Count -eq 0) { throw $text.NoData }
 
 $filterWords = if ($All) { @() } else { $Keyword }
 $filtered = @($catalog | Where-Object { Test-StigKeywordMatch -Entry $_ -Keyword $filterWords })
 $oldFiltered = @($oldEntries | Where-Object { Test-StigKeywordMatch -Entry $_ -Keyword $filterWords })
 $changes = @(Compare-StigCatalog -Old $oldFiltered -New $filtered)
-Write-Host ($msg.Total -f $catalog.Count, $filtered.Count)
+Write-Host ($text.Total -f $catalog.Count, $filtered.Count)
 
 # 3. Repo STIG zips vs latest catalog versions (always against the full catalog)
 Write-Host ''
 $repoFiles = if (Test-Path -LiteralPath $RepoStigDir) { @(Get-ChildItem -LiteralPath $RepoStigDir -Filter '*.zip' -File | Select-Object -ExpandProperty Name) } else { @() }
 $repoRows = @(Compare-RepoStigVersion -RepoFile $repoFiles -Catalog $catalog | Sort-Object Package)
 if ($repoRows.Count -gt 0) {
-    Write-Host $msg.RepoHeader -ForegroundColor Cyan
+    Write-Host $text.RepoHeader -ForegroundColor Cyan
     $shown = $repoRows | ForEach-Object {
-        [pscustomobject]@{ Package = $_.Package; RepoVersion = $_.RepoVersion; LatestVersion = $_.LatestVersion; Status = $msg.Status[$_.Status]; UploadDate = $_.UploadDate; RawStatus = $_.Status }
+        [pscustomobject]@{ Package = $_.Package; RepoVersion = $_.RepoVersion; LatestVersion = $_.LatestVersion; Status = $statusLabels[$_.Status]; UploadDate = $_.UploadDate; RawStatus = $_.Status }
     }
-    Write-StigTable -Rows $shown -Header $msg.RepoCols -Property 'Package', 'RepoVersion', 'LatestVersion', 'Status', 'UploadDate' -StatusProperty 'Status'
+    Write-StigTable -Rows $shown -Header $repoCols -Property 'Package', 'RepoVersion', 'LatestVersion', 'Status', 'UploadDate' -StatusProperty 'Status'
     if (@($repoRows | Where-Object Status -eq 'UpdateAvailable').Count -gt 0) {
-        Write-Host $msg.NextStep -ForegroundColor Yellow
+        Write-Host $text.NextStep -ForegroundColor Yellow
     }
 } else {
-    Write-Host ($msg.RepoNone -f $RepoStigDir) -ForegroundColor DarkGray
+    Write-Host ($text.RepoNone -f $RepoStigDir) -ForegroundColor DarkGray
 }
 
 # 4. Reports
@@ -337,15 +306,15 @@ $repoRows | Export-Csv -LiteralPath $repoCsv -NoTypeInformation -Encoding UTF8 -
 
 Write-Host ''
 if ($firstRun) {
-    Write-Host ($msg.FirstRun -f $catalog.Count) -ForegroundColor Cyan
+    Write-Host ($text.FirstRun -f $catalog.Count) -ForegroundColor Cyan
 } elseif ($changes.Count -eq 0) {
-    Write-Host $msg.NoChanges -ForegroundColor Green
+    Write-Host $text.NoChanges -ForegroundColor Green
 } else {
-    Write-Host ($msg.ChangesHeader -f $changes.Count) -ForegroundColor Cyan
+    Write-Host ($text.ChangesHeader -f $changes.Count) -ForegroundColor Cyan
     $shown = $changes | ForEach-Object {
-        [pscustomobject]@{ Status = $msg.Status[$_.Status]; FileName = $_.FileName; OldDate = $_.OldDate; UploadDate = $_.UploadDate; RawStatus = $_.Status }
+        [pscustomobject]@{ Status = $statusLabels[$_.Status]; FileName = $_.FileName; OldDate = $_.OldDate; UploadDate = $_.UploadDate; RawStatus = $_.Status }
     }
-    Write-StigTable -Rows $shown -Header $msg.ChangeCols -Property 'Status', 'FileName', 'OldDate', 'UploadDate' -StatusProperty 'Status'
+    Write-StigTable -Rows $shown -Header $changeCols -Property 'Status', 'FileName', 'OldDate', 'UploadDate' -StatusProperty 'Status'
 }
 
 # 5. Optional download (stops on the first error, so the baseline below is not updated)
@@ -353,20 +322,20 @@ if ($Download -and $changes.Count -gt 0) {
     $downloadDir = Join-Path $OutDir 'downloads'
     $saved = @()
     foreach ($c in $changes) {
-        if (-not (Test-StigDownloadHost $c.DownloadLink)) { Write-Warning ($msg.SkipHost -f $c.DownloadLink); continue }
+        if (-not (Test-StigDownloadHost $c.DownloadLink)) { Write-Warning ($text.SkipHost -f $c.DownloadLink); continue }
         $uri = [Uri]($c.DownloadLink -replace ' ', '%20')
         $name = [IO.Path]::GetFileName([Uri]::UnescapeDataString($uri.AbsolutePath))
-        if ([string]::IsNullOrWhiteSpace($name)) { Write-Warning ($msg.SkipName -f $c.DownloadLink); continue }
+        if ([string]::IsNullOrWhiteSpace($name)) { Write-Warning ($text.SkipName -f $c.DownloadLink); continue }
         $dest = Join-Path $downloadDir $name
-        if ($PSCmdlet.ShouldProcess($c.DownloadLink, $msg.DownloadAction)) {
+        if ($PSCmdlet.ShouldProcess($c.DownloadLink, $text.DownloadAction)) {
             if (-not (Test-Path -LiteralPath $downloadDir)) { New-Item -ItemType Directory -Path $downloadDir -Force | Out-Null }
-            Write-Host ($msg.Downloading -f $name)
+            Write-Host ($text.Downloading -f $name)
             Invoke-WebRequest -Uri $uri -UserAgent $script:StigUserAgent -OutFile "$dest.part" -UseBasicParsing -TimeoutSec 600
             Move-Item -LiteralPath "$dest.part" -Destination $dest -Force
             $saved += $dest
         }
     }
-    if ($saved.Count -gt 0) { Write-Host ($msg.Downloaded -f $saved.Count, $downloadDir) -ForegroundColor Green }
+    if ($saved.Count -gt 0) { Write-Host ($text.Downloaded -f $saved.Count, $downloadDir) -ForegroundColor Green }
 }
 
 # 6. Update the baseline last, atomically (the whole catalog, so a later keyword change still compares correctly).
@@ -375,4 +344,4 @@ if (-not $WhatIfPreference) {
     ConvertTo-Json -InputObject @($catalog) -Depth 3 | Set-Content -LiteralPath "$baselineFile.tmp" -Encoding UTF8 -Confirm:$false
     Move-Item -LiteralPath "$baselineFile.tmp" -Destination $baselineFile -Force -Confirm:$false
 }
-Write-Host ($msg.Reports -f $OutDir) -ForegroundColor DarkGray
+Write-Host ($text.Reports -f $OutDir) -ForegroundColor DarkGray
