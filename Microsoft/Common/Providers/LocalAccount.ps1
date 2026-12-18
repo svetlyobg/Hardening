@@ -5,6 +5,8 @@
   Never disables or renames the account the script is currently running as.
 #>
 
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'Get-HardeningString.ps1')
+
 function Get-LocalAccountProviderInfo {
     @{
         Name          = 'LocalAccount'
@@ -169,18 +171,15 @@ function Set-LocalAccountState {
         $Current,
         $Context
     )
-    $lang = if ($Context -and $Context.Language) { $Context.Language } else { 'en' }
+    $lang = if ($Context -and $Context.Language -eq 'bg') { 'bg' } else { 'en' }
     if ($null -eq $Current -or -not $Current.Exists) {
         return @{ Skipped = $true; Reason = "LocalAccount '$($Rule.Target)' not found" }
     }
+    $text = Get-HardeningStringTable -Name 'Providers' -Language $lang
 
     $prop = if ($Rule.Property) { "$($Rule.Property)".Trim() } else { 'Enabled' }
     if ($prop -ieq 'MaxInactiveDays') {
-        $reason = if ($lang -eq 'bg') {
-            "Пропуснато: MaxInactiveDays е само за одит (деактивирайте неактивните акаунти ръчно след преглед)."
-        } else {
-            "Skipped: MaxInactiveDays is audit-only (review and disable inactive accounts manually)."
-        }
+        $reason = $text.LocalAccountMaxInactiveDaysSkipped
         Write-Warning $reason
         return @{ Skipped = $true; Reason = $reason }
     }
@@ -190,11 +189,7 @@ function Set-LocalAccountState {
     $curUserSid = if ($Context -and $Context.CurrentUserSid) { $Context.CurrentUserSid } else { $curIdent.User.Value }
 
     if (Test-LocalAccountSelfLockout -Current $Current -CurrentUserName $curUserName -CurrentUserSid $curUserSid) {
-        $reason = if ($lang -eq 'bg') {
-            "Пропуснато за безопасност: акаунтът '$($Current.Name)' е текущият потребител, с който работи скриптът — никога не се деактивира или преименува."
-        } else {
-            "Skipped for safety: account '$($Current.Name)' is the current user running this script - never disabling or renaming it."
-        }
+        $reason = $text.LocalAccountSelfLockoutSkipped -f $Current.Name
         Write-Warning $reason
         return @{ Skipped = $true; Reason = $reason }
     }
@@ -208,11 +203,7 @@ function Set-LocalAccountState {
             @(Get-EnabledLocalAdminSid -FallbackTarget $Current)
         }
         if (Test-LastEnabledLocalAdmin -Current $Current -EnabledAdminSids $enabledAdminSids) {
-            $reason = if ($lang -eq 'bg') {
-                "Пропуснато за безопасност: акаунтът '$($Current.Name)' е последният активен член на локалната група Administrators — никога не се деактивира или преименува."
-            } else {
-                "Skipped for safety: account '$($Current.Name)' is the last enabled member of the local Administrators group - never disabling or renaming it."
-            }
+            $reason = $text.LocalAccountLastAdminSkipped -f $Current.Name
             Write-Warning $reason
             return @{ Skipped = $true; Reason = $reason }
         }
@@ -228,11 +219,7 @@ function Set-LocalAccountState {
         }
         'Name' {
             if ($want -ieq 'NotDefault') {
-                $reason = if ($lang -eq 'bg') {
-                    "Пропуснато: за преименуване задайте конкретно ново име вместо 'NotDefault'."
-                } else {
-                    "Skipped: specify an explicit new account name instead of 'NotDefault' to rename."
-                }
+                $reason = $text.LocalAccountRenameNotDefaultSkipped
                 Write-Warning $reason
                 return @{ Skipped = $true; Reason = $reason }
             }

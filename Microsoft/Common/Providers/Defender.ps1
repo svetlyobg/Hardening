@@ -4,6 +4,8 @@
   and Tamper Protection (read-only check).
 #>
 
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'Get-HardeningString.ps1')
+
 function Get-DefenderProviderInfo {
     @{
         Name          = 'Defender'
@@ -141,13 +143,10 @@ function Set-DefenderState {
         $Context
     )
     $null = $Current
-    $lang = if ($Context -and $Context.Language) { $Context.Language } else { 'en' }
+    $lang = if ($Context -and $Context.Language -eq 'bg') { 'bg' } else { 'en' }
     if ($Rule.Target -ieq 'MpComputerStatus' -or $Rule.Property -ieq 'IsTamperProtected') {
-        $reason = if ($lang -eq 'bg') {
-            "Пропуснато: $($Rule.Property) е само за проверка (Tamper Protection се управлява интерактивно или през Intune/MDE)."
-        } else {
-            "Skipped: $($Rule.Property) is audit-only (Tamper Protection is managed interactively or via Intune/MDE)."
-        }
+        $text = Get-HardeningStringTable -Name 'Providers' -Language $lang
+        $reason = $text.DefenderAuditOnlySkipped -f $Rule.Property
         Write-Warning $reason
         return @{ Skipped = $true; Reason = $reason }
     }

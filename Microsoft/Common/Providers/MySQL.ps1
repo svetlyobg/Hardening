@@ -7,6 +7,8 @@
   Also supports audit-only ACL checks (PathAcl:Config, PathAcl:DataDir).
 #>
 
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'Get-HardeningString.ps1')
+
 function Get-MySQLProviderInfo {
     @{
         Name          = 'MySQL'
@@ -63,12 +65,12 @@ function ConvertFrom-MySqlIniByteArray {
             }
         }
     }
-    $text = $encoding.GetString($Bytes, $skip, $Bytes.Length - $skip)
-    $newLine = if ($text.Contains("`r`n")) { "`r`n" } elseif ($text.Contains("`n")) { "`n" } else { "`r`n" }
-    $trailing = ($text.Length -gt 0 -and ($text.EndsWith("`n") -or $text.EndsWith("`r")))
+    $content = $encoding.GetString($Bytes, $skip, $Bytes.Length - $skip)
+    $newLine = if ($content.Contains("`r`n")) { "`r`n" } elseif ($content.Contains("`n")) { "`n" } else { "`r`n" }
+    $trailing = ($content.Length -gt 0 -and ($content.EndsWith("`n") -or $content.EndsWith("`r")))
     $lines = @()
-    if ($text.Length -gt 0) {
-        $lines = @($text -split "`r`n|`n|`r")
+    if ($content.Length -gt 0) {
+        $lines = @($content -split "`r`n|`n|`r")
         if ($trailing) { $lines = @($lines[0..($lines.Count - 2)]) }
     }
     return [pscustomobject]@{
@@ -85,11 +87,11 @@ function ConvertTo-MySqlIniByteArray {
         [string[]]$Lines = @(),
         [Parameter(Mandatory)]$Format
     )
-    $text = (@($Lines) -join $Format.NewLine)
+    $content = (@($Lines) -join $Format.NewLine)
     if (@($Lines).Count -gt 0 -and ($Format.TrailingNewLine -or $null -eq $Format.TrailingNewLine)) {
-        $text += $Format.NewLine
+        $content += $Format.NewLine
     }
-    $body = $Format.Encoding.GetBytes($text)
+    $body = $Format.Encoding.GetBytes($content)
     if (-not $Format.HasBom) { return [byte[]]$body }
     $pre = $Format.Encoding.GetPreamble()
     $out = New-Object byte[] ($pre.Length + $body.Length)
@@ -313,23 +315,19 @@ function Get-MySqlApplyBlockReason {
     $ver = [version]$Server.Version
     $verText = "$($ver.Major).$($ver.Minor)"
     $is84 = ($ver -ge [version]'8.4')
-    $bg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'Providers' -Language $Language
 
     if ($is84 -and $key -eq 'ssl_fips_mode') {
-        if ($bg) { return "Само проверка: ssl_fips_mode е премахната в MySQL 8.4 (сървърът е $verText) и mysqld не стартира с нея. FIPS режимът се задава в конфигурацията на OpenSSL." }
-        return "Audit-only: ssl_fips_mode was removed in MySQL 8.4 (server is $verText) and mysqld does not start with it. FIPS mode is set in the OpenSSL configuration."
+        return ($text.MySqlRemovedSslFipsMode -f $verText)
     }
     if ($is84 -and $key -eq 'default_authentication_plugin') {
-        if ($bg) { return "Само проверка: default_authentication_plugin е премахната в MySQL 8.4 (сървърът е $verText) и mysqld не стартира с нея. Използвайте authentication_policy (по подразбиране caching_sha2_password)." }
-        return "Audit-only: default_authentication_plugin was removed in MySQL 8.4 (server is $verText) and mysqld does not start with it. Use authentication_policy (caching_sha2_password by default)."
+        return ($text.MySqlRemovedDefaultAuthPlugin -f $verText)
     }
     if ($key -in @('audit_log', 'audit_log_format', 'audit_log_encryption') -and "$($Server.Edition)" -ne 'Enterprise') {
-        if ($bg) { return "Само проверка: $key е от MySQL Enterprise Audit; този сървър ($($Server.Edition) $verText) не я познава и mysqld не стартира с нея. Нужни са MySQL Enterprise или друг одит плъгин." }
-        return "Audit-only: $key belongs to MySQL Enterprise Audit; this server ($($Server.Edition) $verText) does not know it and mysqld does not start with it. Needs MySQL Enterprise or another audit plugin."
+        return ($text.MySqlEnterpriseAuditOnly -f $key, $Server.Edition, $verText)
     }
     if ($key -in @('binlog_encryption', 'innodb_redo_log_encrypt', 'innodb_undo_log_encrypt', 'default_table_encryption') -and -not [bool]$Server.KeyringConfigured) {
-        if ($bg) { return "Пропуснато: $key изисква keyring компонент (mysqld.my до mysqld.exe), а такъв не е настроен; без него mysqld не стартира. Настройте keyring и пуснете Apply отново." }
-        return "Skipped: $key needs a keyring component (mysqld.my next to mysqld.exe) and none is configured; without it mysqld does not start. Set up a keyring and run Apply again."
+        return ($text.MySqlKeyringRequired -f $key)
     }
     return $null
 }
@@ -340,8 +338,8 @@ function Get-MySqlRestartReason {
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
     $svc = if ([string]::IsNullOrWhiteSpace($ServiceName)) { 'MySQL' } else { $ServiceName }
-    if ($Language -eq 'bg') { return "Зададено в my.ini; влиза в сила след рестарт на услугата на MySQL ($svc)." }
-    return "Set in my.ini; takes effect after restarting the MySQL service ($svc)."
+    $text = Get-HardeningStringTable -Name 'Providers' -Language $Language
+    return ($text.MySqlRestartRequired -f $svc)
 }
 
 function Test-MySqlValueCompliant {
@@ -580,9 +578,9 @@ function Test-MySqlConfigCandidate {
         $res = Invoke-MySqlNativeCommand -FilePath $ExePath -Arguments ('--defaults-file="{0}" --validate-config' -f $candidate)
         if ($res.ExitCode -eq 0) { return $null }
         $errLine = @("$($res.Output)" -split "`r?`n" | Where-Object { $_ -match '\[ERROR\]' } | Select-Object -First 1)
-        $text = if ($errLine.Count -gt 0) { ($errLine[0] -replace '^\S+\s+\d+\s+', '').Trim() } else { "$($res.Output)".Trim() }
-        if ([string]::IsNullOrWhiteSpace($text)) { $text = "exit code $($res.ExitCode)" }
-        return $text
+        $errMsg = if ($errLine.Count -gt 0) { ($errLine[0] -replace '^\S+\s+\d+\s+', '').Trim() } else { "$($res.Output)".Trim() }
+        if ([string]::IsNullOrWhiteSpace($errMsg)) { $errMsg = "exit code $($res.ExitCode)" }
+        return $errMsg
     } finally {
         Remove-Item -LiteralPath $candidate -Force -ErrorAction SilentlyContinue
     }
@@ -715,23 +713,16 @@ function Set-MySQLState {
         else { 'en' }
     } else { 'en' }
 
+    $uiLang = if ($lang -eq 'bg') { 'bg' } else { 'en' }
+    $text = Get-HardeningStringTable -Name 'Providers' -Language $uiLang
+
     $target = "$($Rule.Target)".Trim()
     if ($target -imatch '^PathAcl:') {
-        $reason = if ($lang -eq 'bg') {
-            'Проверката за права на файловата система (PathAcl) е само за одит (не променя ACL автоматично).'
-        } else {
-            'Filesystem ACL check (PathAcl) is audit-only (does not auto-modify ACLs).'
-        }
-        return @{ Skipped = $true; Reason = $reason }
+        return @{ Skipped = $true; Reason = $text.MySqlPathAclAuditOnly }
     }
 
     if ($Current -and $Current.PSObject.Properties.Name -contains 'ConfigFound' -and -not [bool]$Current.ConfigFound) {
-        $reason = if ($lang -eq 'bg') {
-            'Конфигурационният файл my.ini на MySQL не е намерен на тази машина.'
-        } else {
-            'MySQL configuration file (my.ini) was not found on this machine.'
-        }
-        return @{ Skipped = $true; Reason = $reason }
+        return @{ Skipped = $true; Reason = $text.MySqlConfigNotFoundMachine }
     }
 
     $cfgPath = if ($Current -and -not [string]::IsNullOrWhiteSpace($Current.ConfigPath)) {
@@ -740,12 +731,7 @@ function Set-MySQLState {
         Find-MySqlConfigPath
     }
     if ([string]::IsNullOrWhiteSpace($cfgPath) -or -not (Test-Path -LiteralPath $cfgPath)) {
-        $reason = if ($lang -eq 'bg') {
-            'Конфигурационният файл my.ini на MySQL не е намерен.'
-        } else {
-            'MySQL configuration file (my.ini) was not found.'
-        }
-        return @{ Skipped = $true; Reason = $reason }
+        return @{ Skipped = $true; Reason = $text.MySqlConfigNotFound }
     }
 
     $op = if ($Rule.PSObject.Properties.Name -contains 'Op' -and -not [string]::IsNullOrWhiteSpace("$($Rule.Op)")) {
@@ -757,7 +743,6 @@ function Set-MySQLState {
     # Never write an option mysqld would refuse at startup: removed in 8.4, Enterprise only,
     # or encryption without a keyring. Checked before any backup or change.
     $server = Get-MySqlServerInfo -ConfigPath $cfgPath
-    $uiLang = if ($lang -eq 'bg') { 'bg' } else { 'en' }
     if (-not $removeKey) {
         $block = Get-MySqlApplyBlockReason -Property "$($Rule.Property)" -Server $server -Language $uiLang
         if ($block) { return @{ Skipped = $true; Reason = $block } }
@@ -798,12 +783,7 @@ function Set-MySQLState {
     if ($null -ne $server -and -not [string]::IsNullOrWhiteSpace($server.ExePath)) {
         $invalid = Test-MySqlConfigCandidate -ExePath $server.ExePath -ConfigPath $cfgPath -Lines @($updated) -Format $ini
         if ($invalid) {
-            $reason = if ($uiLang -eq 'bg') {
-                "Пропуснато: mysqld --validate-config отхвърля промяната, така че MySQL не би стартирал: $invalid"
-            } else {
-                "Skipped: mysqld --validate-config rejects the change, so MySQL would not start: $invalid"
-            }
-            return @{ Skipped = $true; Reason = $reason }
+            return @{ Skipped = $true; Reason = ($text.MySqlValidateConfigRejected -f $invalid) }
         }
     }
 

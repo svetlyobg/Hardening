@@ -15,6 +15,8 @@
                       StartupProcsCount, ContainedUserDbCount).
 #>
 
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'Get-HardeningString.ps1')
+
 $script:SqlServerInstancesOverride = $null
 $script:SqlServerQueryRunner = $null
 $script:SqlServerRegReader = $null
@@ -62,10 +64,8 @@ function Get-SqlServerRestartReason {
     )
     $svc = (@($InstanceName | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
         ForEach-Object { Get-SqlServerServiceName -InstanceName $_ }) -join ', ')
-    if ($Language -eq 'bg') {
-        return "Зададено; влиза в сила след рестарт на услугата на SQL Server ($svc)."
-    }
-    return "Set; takes effect after restarting the SQL Server service ($svc)."
+    $text = Get-HardeningStringTable -Name 'Providers' -Language $Language
+    return ($text.SqlServerRestartRequired -f $svc)
 }
 
 function Get-SqlServerConfiguredState {
@@ -588,23 +588,15 @@ function Set-SqlServerState {
     $target = "$($Rule.Target)".Trim()
     $prop = "$($Rule.Property)".Trim()
 
+    $text = Get-HardeningStringTable -Name 'Providers' -Language $lang
+
     if ($target -ieq 'SecurityCheck') {
-        $reason = if ($lang -eq 'bg') {
-            'Проверката SecurityCheck за SQL Server е само за одит (изисква ръчна административна преценка).'
-        } else {
-            'SQL Server SecurityCheck rule is audit-only (requires manual DBA remediation).'
-        }
-        return @{ Skipped = $true; Reason = $reason }
+        return @{ Skipped = $true; Reason = $text.SqlServerSecurityCheckAuditOnly }
     }
 
     $instances = @(Get-SqlServerInstalledInstance)
     if ($instances.Count -eq 0) {
-        $reason = if ($lang -eq 'bg') {
-            'Няма открити локални SQL Server инстанции на тази машина.'
-        } else {
-            'No local SQL Server instances were discovered on this machine.'
-        }
-        return @{ Skipped = $true; Reason = $reason }
+        return @{ Skipped = $true; Reason = $text.SqlServerNoInstancesFound }
     }
 
     $wantedInt = [int]"$($Rule.Value)".Trim()
