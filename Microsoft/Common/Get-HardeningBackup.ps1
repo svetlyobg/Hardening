@@ -8,6 +8,8 @@
   and Modular (modular-backup-yyyyMMdd-HHmmss/) backups.
 #>
 
+. (Join-Path $PSScriptRoot 'Get-HardeningString.ps1')
+
 $script:HardeningBackupNamePattern = '^(backup-\d{8}-\d{6}\.json|policy-backup-\d{8}-\d{6}|modular-backup-\d{8}-\d{6})$'
 $script:ValidRegistryBackupTypes = @('DWord', 'QWord', 'String', 'ExpandString', 'MultiString', 'Binary', 'None')
 $script:ValidRegistryBackupScopes = @('Machine', 'User', 'UserProfile', 'CurrentUser', 'DefaultUser')
@@ -177,7 +179,7 @@ function Test-HardeningBackupIntegrity {
         [string[]]$KnownProviders,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $bg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'Backup' -Language $Language
     $problems = [System.Collections.Generic.List[string]]::new()
 
     $path = if ($Backup.PSObject.Properties.Name -contains 'Path') { "$($Backup.Path)" } else { '' }
@@ -185,23 +187,15 @@ function Test-HardeningBackupIntegrity {
     $leaf = if (-not [string]::IsNullOrWhiteSpace($path)) { Split-Path -Leaf $path } else { '' }
 
     if ([string]::IsNullOrWhiteSpace($path)) {
-        $problems.Add($(if ($bg) { 'Липсва път до архива.' } else { 'Backup path is empty.' }))
+        $problems.Add($text.PathEmpty)
         return [pscustomobject]@{ IsValid = $false; Problems = @($problems) }
     }
 
     $parsedName = ConvertFrom-HardeningBackupName -Name $leaf
     if ($null -eq $parsedName) {
-        $problems.Add($(if ($bg) {
-            "Името на архива '$leaf' не съответства на очаквания формат (backup-*, policy-backup-* или modular-backup-*)."
-        } else {
-            "Backup name '$leaf' does not match the expected naming pattern (backup-*, policy-backup-*, or modular-backup-*)."
-        }))
+        $problems.Add(($text.BadName -f $leaf))
     } elseif (-not [string]::IsNullOrWhiteSpace($engine) -and $parsedName.Engine -ine $engine) {
-        $problems.Add($(if ($bg) {
-            "Архивът '$leaf' е за модул '$($parsedName.Engine)', а не за '$engine'."
-        } else {
-            "Backup '$leaf' belongs to engine '$($parsedName.Engine)', not '$engine'."
-        }))
+        $problems.Add(($text.EngineMismatch -f $leaf, $parsedName.Engine, $engine))
     }
 
     if ([string]::IsNullOrWhiteSpace($engine) -and $null -ne $parsedName) {
@@ -209,48 +203,32 @@ function Test-HardeningBackupIntegrity {
     }
 
     if (-not (Test-Path -LiteralPath $path)) {
-        $problems.Add($(if ($bg) {
-            "Архивът не съществува: $path"
-        } else {
-            "Backup path does not exist: $path"
-        }))
+        $problems.Add(($text.PathMissing -f $path))
         return [pscustomobject]@{ IsValid = $false; Problems = @($problems) }
     }
 
     switch ($engine) {
         'Registry' {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-                $problems.Add($(if ($bg) {
-                    "Очаква се файл за регистров архив, но е намерена папка: $path"
-                } else {
-                    "Expected a file for Registry backup, but found a directory: $path"
-                }))
+                $problems.Add(($text.RegistryNotFile -f $path))
                 break
             }
 
             $tmpFile = "$path.tmp"
             if (Test-Path -LiteralPath $tmpFile) {
-                $problems.Add($(if ($bg) {
-                    "Открит е остатъчен временен файл '$leaf.tmp' (възможен прекъснат запис)."
-                } else {
-                    "Leftover temporary file '$leaf.tmp' found (possible interrupted write)."
-                }))
+                $problems.Add(($text.RegistryTmpFile -f $leaf))
             }
 
             $raw = $null
             try {
                 $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8 -ErrorAction Stop
             } catch {
-                $problems.Add($(if ($bg) {
-                    "Не може да се прочете архивният файл: $($_.Exception.Message)"
-                } else {
-                    "Cannot read backup file: $($_.Exception.Message)"
-                }))
+                $problems.Add(($text.RegistryUnreadable -f $_.Exception.Message))
                 break
             }
 
             if ([string]::IsNullOrWhiteSpace($raw)) {
-                $problems.Add($(if ($bg) { 'Архивният JSON файл е празен.' } else { 'Backup JSON file is empty.' }))
+                $problems.Add($text.RegistryEmpty)
                 break
             }
 
@@ -258,21 +236,13 @@ function Test-HardeningBackupIntegrity {
             try {
                 $parsed = $raw | ConvertFrom-Json -ErrorAction Stop
             } catch {
-                $problems.Add($(if ($bg) {
-                    "Невалиден JSON формат в архива: $($_.Exception.Message)"
-                } else {
-                    "Invalid JSON in backup file: $($_.Exception.Message)"
-                }))
+                $problems.Add(($text.RegistryBadJson -f $_.Exception.Message))
                 break
             }
 
             $entries = @($parsed | Where-Object { $null -ne $_ })
             if ($entries.Count -eq 0) {
-                $problems.Add($(if ($bg) {
-                    'Регистровият архив не съдържа нито един запис.'
-                } else {
-                    'Registry backup contains no entries.'
-                }))
+                $problems.Add($text.RegistryNoEntries)
                 break
             }
 
@@ -286,41 +256,21 @@ function Test-HardeningBackupIntegrity {
                 $hasOld = ($propNames -contains 'Old')
 
                 if ([string]::IsNullOrWhiteSpace($ePath) -or $ePath -notmatch '^(?i)(HKLM|HKCU|HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER|HKEY_USERS)\\') {
-                    $problems.Add($(if ($bg) {
-                        "Запис #$idx има липсващ или невалиден Path ('$ePath'; очаква се HKLM\ или HKCU\)."
-                    } else {
-                        "Entry #$idx has missing or invalid Path ('$ePath'; expected HKLM\ or HKCU\)."
-                    }))
+                    $problems.Add(($text.EntryBadPath -f $idx, $ePath))
                 }
                 if ([string]::IsNullOrWhiteSpace($eName)) {
-                    $problems.Add($(if ($bg) {
-                        "Запис #$idx има празно поле Name."
-                    } else {
-                        "Entry #$idx has an empty Name."
-                    }))
+                    $problems.Add(($text.EntryNoName -f $idx))
                 }
                 if (-not $hasOld) {
-                    $problems.Add($(if ($bg) {
-                        "Запис #$idx не съдържа поле Old."
-                    } else {
-                        "Entry #$idx is missing the Old property."
-                    }))
+                    $problems.Add(($text.EntryNoOld -f $idx))
                 }
                 if ([string]::IsNullOrWhiteSpace($eType) -or ($script:ValidRegistryBackupTypes -notcontains $eType)) {
-                    $problems.Add($(if ($bg) {
-                        "Запис #$idx има неподдържан регистров тип '$eType'."
-                    } else {
-                        "Entry #$idx has unsupported registry Type '$eType'."
-                    }))
+                    $problems.Add(($text.EntryBadType -f $idx, $eType))
                 }
                 if ($propNames -contains 'Scope' -and -not [string]::IsNullOrWhiteSpace("$($e.Scope)")) {
                     $eScope = "$($e.Scope)"
                     if ($script:ValidRegistryBackupScopes -notcontains $eScope) {
-                        $problems.Add($(if ($bg) {
-                            "Запис #$idx има невалиден Scope '$eScope'."
-                        } else {
-                            "Entry #$idx has invalid Scope '$eScope'."
-                        }))
+                        $problems.Add(($text.EntryBadScope -f $idx, $eScope))
                     }
                 }
             }
@@ -328,104 +278,60 @@ function Test-HardeningBackupIntegrity {
 
         'Policy' {
             if (-not (Test-Path -LiteralPath $path -PathType Container)) {
-                $problems.Add($(if ($bg) {
-                    "Очаква се папка за Policy архив, но е намерен файл: $path"
-                } else {
-                    "Expected a directory for Policy backup, but found a file: $path"
-                }))
+                $problems.Add(($text.PolicyNotDirectory -f $path))
                 break
             }
 
             $tmpFiles = @(Get-ChildItem -LiteralPath $path -Filter '*.tmp' -File -Force -ErrorAction SilentlyContinue)
             foreach ($tf in $tmpFiles) {
-                $problems.Add($(if ($bg) {
-                    "Открит е остатъчен временен файл '$($tf.Name)' в папката на архива (възможен прекъснат запис)."
-                } else {
-                    "Leftover temporary file '$($tf.Name)' found in backup directory (possible interrupted write)."
-                }))
+                $problems.Add(($text.PolicyTmpFile -f $tf.Name))
             }
 
             $auditFile = Join-Path $path 'audit.csv'
             $secFile = Join-Path $path 'secpol.inf'
 
             if (-not (Test-Path -LiteralPath $auditFile -PathType Leaf)) {
-                $problems.Add($(if ($bg) {
-                    'Липсва файл audit.csv в Policy архива.'
-                } else {
-                    'Missing audit.csv in Policy backup.'
-                }))
+                $problems.Add($text.AuditCsvMissing)
             } else {
                 $auditLines = @(Get-Content -LiteralPath $auditFile -ErrorAction SilentlyContinue | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
                 if ($auditLines.Count -eq 0) {
-                    $problems.Add($(if ($bg) {
-                        'Файлът audit.csv е празен.'
-                    } else {
-                        'audit.csv is empty.'
-                    }))
+                    $problems.Add($text.AuditCsvEmpty)
                 } else {
                     $header = "$($auditLines[0])"
                     if ($header -notmatch '(?i)Machine\s+Name' -or $header -notmatch '(?i)Subcategory') {
-                        $problems.Add($(if ($bg) {
-                            'Файлът audit.csv няма валиден заглавен ред от auditpol.'
-                        } else {
-                            'audit.csv does not have a valid auditpol header.'
-                        }))
+                        $problems.Add($text.AuditCsvBadHeader)
                     }
                 }
             }
 
             if (-not (Test-Path -LiteralPath $secFile -PathType Leaf)) {
-                $problems.Add($(if ($bg) {
-                    'Липсва файл secpol.inf в Policy архива.'
-                } else {
-                    'Missing secpol.inf in Policy backup.'
-                }))
+                $problems.Add($text.SecPolMissing)
             } else {
                 $secLines = @(Get-Content -LiteralPath $secFile -ErrorAction SilentlyContinue)
                 $nonEmptySec = @($secLines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
                 if ($nonEmptySec.Count -eq 0) {
-                    $problems.Add($(if ($bg) {
-                        'Файлът secpol.inf е празен.'
-                    } else {
-                        'secpol.inf is empty.'
-                    }))
+                    $problems.Add($text.SecPolEmpty)
                 } elseif (@($secLines | Where-Object { $_ -match '^\s*\[[^\]]+\]\s*$' }).Count -eq 0) {
-                    $problems.Add($(if ($bg) {
-                        'Файлът secpol.inf не съдържа нито една [Section] секция.'
-                    } else {
-                        'secpol.inf does not contain any [Section] header.'
-                    }))
+                    $problems.Add($text.SecPolNoSection)
                 }
             }
         }
 
         'Modular' {
             if (-not (Test-Path -LiteralPath $path -PathType Container)) {
-                $problems.Add($(if ($bg) {
-                    "Очаква се папка за Modular архив, но е намерен файл: $path"
-                } else {
-                    "Expected a directory for Modular backup, but found a file: $path"
-                }))
+                $problems.Add(($text.ModularNotDirectory -f $path))
                 break
             }
 
             $tmpFiles = @(Get-ChildItem -LiteralPath $path -Recurse -Filter '*.tmp' -File -Force -ErrorAction SilentlyContinue)
             foreach ($tf in $tmpFiles) {
                 $relTmp = $tf.FullName.Substring($path.Length).TrimStart('\', '/')
-                $problems.Add($(if ($bg) {
-                    "Открит е остатъчен временен файл '$relTmp' в папката на архива (възможен прекъснат запис)."
-                } else {
-                    "Leftover temporary file '$relTmp' found in backup directory (possible interrupted write)."
-                }))
+                $problems.Add(($text.ModularTmpFile -f $relTmp))
             }
 
             $manifestPath = Join-Path $path 'manifest.json'
             if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
-                $problems.Add($(if ($bg) {
-                    'Липсва файл manifest.json в Modular архива.'
-                } else {
-                    'Missing manifest.json in Modular backup.'
-                }))
+                $problems.Add($text.ManifestMissing)
                 break
             }
 
@@ -433,16 +339,12 @@ function Test-HardeningBackupIntegrity {
             try {
                 $raw = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 -ErrorAction Stop
             } catch {
-                $problems.Add($(if ($bg) {
-                    "Не може да се прочете manifest.json: $($_.Exception.Message)"
-                } else {
-                    "Cannot read manifest.json: $($_.Exception.Message)"
-                }))
+                $problems.Add(($text.ManifestUnreadable -f $_.Exception.Message))
                 break
             }
 
             if ([string]::IsNullOrWhiteSpace($raw)) {
-                $problems.Add($(if ($bg) { 'Файлът manifest.json е празен.' } else { 'manifest.json is empty.' }))
+                $problems.Add($text.ManifestEmpty)
                 break
             }
 
@@ -450,30 +352,18 @@ function Test-HardeningBackupIntegrity {
             try {
                 $manifest = $raw | ConvertFrom-Json -ErrorAction Stop
             } catch {
-                $problems.Add($(if ($bg) {
-                    "Невалиден JSON формат в manifest.json: $($_.Exception.Message)"
-                } else {
-                    "Invalid JSON in manifest.json: $($_.Exception.Message)"
-                }))
+                $problems.Add(($text.ManifestBadJson -f $_.Exception.Message))
                 break
             }
 
             if ($null -eq $manifest -or -not ($manifest.PSObject.Properties.Name -contains 'Entries')) {
-                $problems.Add($(if ($bg) {
-                    'manifest.json не съдържа поле Entries.'
-                } else {
-                    'manifest.json is missing the Entries property.'
-                }))
+                $problems.Add($text.ManifestNoEntries)
                 break
             }
 
             $entries = @($manifest.Entries | Where-Object { $null -ne $_ })
             if ($entries.Count -eq 0) {
-                $problems.Add($(if ($bg) {
-                    'manifest.json има празен списък Entries.'
-                } else {
-                    'manifest.json has an empty Entries list.'
-                }))
+                $problems.Add($text.ManifestEmptyEntries)
             }
 
             $providers = if ($KnownProviders -and $KnownProviders.Count -gt 0) {
@@ -494,11 +384,7 @@ function Test-HardeningBackupIntegrity {
                 } else { '' }
 
                 if ([string]::IsNullOrWhiteSpace($prov) -or ($providers.Count -gt 0 -and ($providers -notcontains $prov))) {
-                    $problems.Add($(if ($bg) {
-                        "Запис #$idx в manifest.json има непознат доставчик (Provider) '$prov'."
-                    } else {
-                        "Entry #$idx in manifest.json has unknown provider '$prov'."
-                    }))
+                    $problems.Add(($text.EntryUnknownProvider -f $idx, $prov))
                 }
 
                 # Check any explicit config-file snapshot reference stored on the entry
@@ -508,11 +394,7 @@ function Test-HardeningBackupIntegrity {
                         $snapFull = (Resolve-HardeningBackupFullPath -Path (Join-Path $path $snapRef))
                         $insideDir = $snapFull.StartsWith("$fullBackupDir\", [System.StringComparison]::OrdinalIgnoreCase)
                         if (-not $insideDir -or -not (Test-Path -LiteralPath $snapFull -PathType Leaf)) {
-                            $problems.Add($(if ($bg) {
-                                "Запис #$idx сочи към липсващ или невалиден конфигурационен архив '$snapRef'."
-                            } else {
-                                "Entry #$idx references missing or invalid snapshot file '$snapRef'."
-                            }))
+                            $problems.Add(($text.EntryBadSnapshot -f $idx, $snapRef))
                         }
                     }
                 }
@@ -523,11 +405,7 @@ function Test-HardeningBackupIntegrity {
             if (Test-Path -LiteralPath $iisDir -PathType Container) {
                 $iisIndexPath = Join-Path $iisDir 'index.json'
                 if (-not (Test-Path -LiteralPath $iisIndexPath -PathType Leaf)) {
-                    $problems.Add($(if ($bg) {
-                        'Папката iis-config не съдържа index.json.'
-                    } else {
-                        'iis-config directory is missing index.json.'
-                    }))
+                    $problems.Add($text.IisIndexMissing)
                 } else {
                     try {
                         $iisIdx = Get-Content -LiteralPath $iisIndexPath -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
@@ -536,40 +414,24 @@ function Test-HardeningBackupIntegrity {
                             if ($null -eq $f -or -not [bool]$f.Existed) { continue }
                             $copyName = "$($f.Copy)"
                             if ([string]::IsNullOrWhiteSpace($copyName)) {
-                                $problems.Add($(if ($bg) {
-                                    "Запис в iis-config\index.json за '$($f.Path)' няма име на копиран файл."
-                                } else {
-                                    "Entry in iis-config\index.json for '$($f.Path)' is missing a snapshot copy name."
-                                }))
+                                $problems.Add(($text.IisNoCopyName -f $f.Path))
                                 continue
                             }
                             $copyFull = (Resolve-HardeningBackupFullPath -Path (Join-Path $iisDir $copyName))
                             $insideIis = $copyFull.StartsWith("$fullIisDir\", [System.StringComparison]::OrdinalIgnoreCase)
                             if (-not $insideIis -or -not (Test-Path -LiteralPath $copyFull -PathType Leaf)) {
-                                $problems.Add($(if ($bg) {
-                                    "Липсващ IIS конфигурационен файл в архива: iis-config\$copyName"
-                                } else {
-                                    "Missing IIS config snapshot file in backup: iis-config\$copyName"
-                                }))
+                                $problems.Add(($text.IisCopyMissing -f $copyName))
                             }
                         }
                     } catch {
-                        $problems.Add($(if ($bg) {
-                            "Невалиден JSON в iis-config\index.json: $($_.Exception.Message)"
-                        } else {
-                            "Invalid JSON in iis-config\index.json: $($_.Exception.Message)"
-                        }))
+                        $problems.Add(($text.IisIndexBadJson -f $_.Exception.Message))
                     }
                 }
             }
         }
 
         default {
-            $problems.Add($(if ($bg) {
-                "Непознат тип архивен модул: '$engine'."
-            } else {
-                "Unknown backup engine: '$engine'."
-            }))
+            $problems.Add(($text.UnknownEngine -f $engine))
         }
     }
 
@@ -591,7 +453,7 @@ function Get-HardeningBackup {
         [string[]]$KnownProviders,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $bg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'Backup' -Language $Language
     $seenRoots = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $results = [System.Collections.Generic.List[object]]::new()
 
@@ -601,11 +463,7 @@ function Get-HardeningBackup {
         if (-not $seenRoots.Add($normRoot)) { continue }
 
         if (-not (Test-Path -LiteralPath $normRoot -PathType Container)) {
-            $warnMsg = if ($bg) {
-                "Папката за архиви не съществува: $normRoot"
-            } else {
-                "Backup root does not exist: $normRoot"
-            }
+            $warnMsg = $text.RootMissing -f $normRoot
             Write-Warning $warnMsg
             continue
         }
@@ -614,11 +472,7 @@ function Get-HardeningBackup {
         try {
             $items = @(Get-ChildItem -LiteralPath $normRoot -Force -ErrorAction Stop)
         } catch {
-            $warnMsg = if ($bg) {
-                "Няма достъп до папката за архиви '$normRoot': $($_.Exception.Message)"
-            } else {
-                "Cannot read backup root '$normRoot': $($_.Exception.Message)"
-            }
+            $warnMsg = $text.RootUnreadable -f $normRoot, $_.Exception.Message
             Write-Warning $warnMsg
             continue
         }
@@ -686,13 +540,9 @@ function Remove-HardeningBackup {
         [datetime]$Now = (Get-Date),
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $bg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'Backup' -Language $Language
     if ($OlderThanDays -lt 1) {
-        $errMsg = if ($bg) {
-            '-OlderThanDays трябва да бъде поне 1.'
-        } else {
-            '-OlderThanDays must be at least 1.'
-        }
+        $errMsg = $text.RetentionTooSmall
         throw $errMsg
     }
 
@@ -726,7 +576,7 @@ function Remove-HardeningBackup {
         $rawPath = if ($b.PSObject.Properties.Name -contains 'Path') { "$($b.Path)" } else { '' }
         $rawRoot = if ($b.PSObject.Properties.Name -contains 'Root') { "$($b.Root)" } else { '' }
         if ([string]::IsNullOrWhiteSpace($rawPath)) {
-            $errMsg = if ($bg) { 'Отказ за изтриване: празен път до архив.' } else { 'Refused to delete: empty backup path.' }
+            $errMsg = $text.DeleteEmptyPath
             throw $errMsg
         }
 
@@ -735,11 +585,7 @@ function Remove-HardeningBackup {
         $parent = (Split-Path -Parent $fullPath).TrimEnd('\')
 
         if (-not (Test-HardeningBackupArtifactName -Name $leaf)) {
-            $errMsg = if ($bg) {
-                "Отказ за изтриване: '$leaf' не съответства на шаблона за архивни имена."
-            } else {
-                "Refused to delete: '$leaf' does not match the backup name pattern."
-            }
+            $errMsg = $text.DeleteBadName -f $leaf
             throw $errMsg
         }
 
@@ -752,46 +598,30 @@ function Remove-HardeningBackup {
         }
 
         if (-not $rootOk) {
-            $errMsg = if ($bg) {
-                "Отказ за изтриване: '$fullPath' е извън разрешените папки за архиви."
-            } else {
-                "Refused to delete: '$fullPath' is outside the scanned backup roots."
-            }
+            $errMsg = $text.DeleteOutsideRoot -f $fullPath
             throw $errMsg
         }
 
         if ($protectedPaths.Contains($fullPath)) {
-            $reason = if ($bg) {
-                "Най-нов архив за $($b.Engine) (винаги се запазва)"
-            } else {
-                "Newest backup for $($b.Engine) (always kept)"
-            }
+            $reason = $text.KeptNewest -f $b.Engine
             $kept.Add([pscustomobject]@{ Backup = $b; Reason = $reason })
             continue
         }
 
         if ($b.Timestamp -ge $cutoff) {
-            $reason = if ($bg) {
-                "В периода на съхранение ($OlderThanDays дни)"
-            } else {
-                "Within retention window ($OlderThanDays days)"
-            }
+            $reason = $text.KeptInRetention -f $OlderThanDays
             $kept.Add([pscustomobject]@{ Backup = $b; Reason = $reason })
             continue
         }
 
-        $actionText = if ($bg) {
-            "Изтриване на стар архив ($($b.Engine), $($b.Timestamp.ToString('yyyy-MM-dd HH:mm:ss')))"
-        } else {
-            "Delete old backup ($($b.Engine), $($b.Timestamp.ToString('yyyy-MM-dd HH:mm:ss')))"
-        }
+        $actionText = $text.DeleteAction -f $b.Engine, $b.Timestamp.ToString('yyyy-MM-dd HH:mm:ss')
         if ($PSCmdlet.ShouldProcess($fullPath, $actionText)) {
             if (Test-Path -LiteralPath $fullPath) {
                 Remove-Item -LiteralPath $fullPath -Recurse -Force -Confirm:$false -ErrorAction Stop
             }
             $deleted.Add($b)
         } else {
-            $reason = if ($bg) { 'Пропуснато (WhatIf / Confirm)' } else { 'Skipped (WhatIf / Confirm)' }
+            $reason = $text.KeptSkipped
             $kept.Add([pscustomobject]@{ Backup = $b; Reason = $reason })
         }
     }
@@ -814,10 +644,10 @@ function Write-HardeningBackupTable {
         [object[]]$Backups,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $bg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'Backup' -Language $Language
     $list = @($Backups | Where-Object { $null -ne $_ })
     if ($list.Count -eq 0) {
-        $msg = if ($bg) { 'Не са намерени архиви.' } else { 'No backups found.' }
+        $msg = $text.NoBackups
         Write-Host $msg -ForegroundColor Yellow
         return
     }
@@ -827,32 +657,20 @@ function Write-HardeningBackupTable {
         $entStr = if ($null -eq $b.EntryCount) { '-' } else { "$($b.EntryCount)" }
         $szStr = Format-HardeningBackupSize -Bytes ([long]$b.SizeBytes)
         $statusStr = if ([bool]$b.IsValid) {
-            if ($bg) { 'Валиден' } else { 'Valid' }
+            $text.StatusValid
         } else {
             $pText = (@($b.Problems) -join '; ')
-            if ($bg) { "НЕВАЛИДЕН: $pText" } else { "INVALID: $pText" }
+            $text.StatusInvalid -f $pText
         }
-        if ($bg) {
-            [pscustomobject]@{
-                'Модул'            = $b.Engine
-                'Дата и час'       = $tsStr
-                'Име'              = $b.Name
-                'Записи'           = $entStr
-                'Размер'           = $szStr
-                'Валидност/Проблеми' = $statusStr
-                'Местоположение'   = $b.Root
-            }
-        } else {
-            [pscustomobject]@{
-                Engine           = $b.Engine
-                Timestamp        = $tsStr
-                Name             = $b.Name
-                Entries          = $entStr
-                Size             = $szStr
-                'Valid/Problems' = $statusStr
-                Location         = $b.Root
-            }
-        }
+        $row = [ordered]@{}
+        $row[$text.ColumnEngine] = $b.Engine
+        $row[$text.ColumnTimestamp] = $tsStr
+        $row[$text.ColumnName] = $b.Name
+        $row[$text.ColumnEntries] = $entStr
+        $row[$text.ColumnSize] = $szStr
+        $row[$text.ColumnStatus] = $statusStr
+        $row[$text.ColumnLocation] = $b.Root
+        [pscustomobject]$row
     })
 
     $tableText = ($rows | Format-Table -AutoSize | Out-String).TrimEnd()
@@ -882,7 +700,7 @@ function Get-WrapperModeError {
         [bool]$Modular = $false,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $bg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'Backup' -Language $Language
 
     $exclusiveFlags = @(
         $Review,
@@ -896,42 +714,31 @@ function Get-WrapperModeError {
     $exclusiveCount = @($exclusiveFlags | Where-Object { $_ }).Count
 
     if ($exclusiveCount -gt 1) {
-        if ($bg) {
-            return '-Review, -ApplyPlan, -Mode Rollback, -ExportGpo, -ExportIntune, -ListBackups и -RemoveBackupsOlderThan са взаимно изключващи се — изберете само едно.'
-        }
-        return '-Review, -ApplyPlan, -Mode Rollback, -ExportGpo, -ExportIntune, -ListBackups, and -RemoveBackupsOlderThan are mutually exclusive - choose only one.'
+        return $text.ModeExclusive
     }
 
     if ($HasRemoveBackupsOlderThan -and $RemoveBackupsOlderThan -lt 1) {
-        if ($bg) { return '-RemoveBackupsOlderThan трябва да бъде поне 1.' }
-        return '-RemoveBackupsOlderThan must be at least 1.'
+        return $text.ModeRetentionTooSmall
     }
 
     if ($Latest -and $Mode -ne 'Rollback') {
-        if ($bg) { return '-Latest може да се използва само заедно с -Mode Rollback.' }
-        return '-Latest can only be used together with -Mode Rollback.'
+        return $text.ModeLatestNeedsRollback
     }
 
     if ($Latest -and (-not [string]::IsNullOrWhiteSpace($BackupFile) -or -not [string]::IsNullOrWhiteSpace($BackupDir))) {
-        if ($bg) { return '-Latest не може да се комбинира с -BackupFile или -BackupDir.' }
-        return '-Latest cannot be combined with -BackupFile or -BackupDir.'
+        return $text.ModeLatestWithBackup
     }
 
     if (($SavePlan -or $NoPrompt) -and -not $Review) {
-        if ($bg) { return '-SavePlan и -NoPrompt могат да се използват само заедно с -Review.' }
-        return '-SavePlan and -NoPrompt can only be used together with -Review.'
+        return $text.ModeReviewOnlyFlags
     }
 
     if ($Mode -eq 'Apply' -and ($Review -or -not [string]::IsNullOrWhiteSpace($ApplyPlan) -or $ListBackups -or $HasRemoveBackupsOlderThan)) {
-        if ($bg) {
-            return '-Review / -ApplyPlan / -ListBackups / -RemoveBackupsOlderThan — не ги комбинирайте с -Mode Apply.'
-        }
-        return '-Review / -ApplyPlan / -ListBackups / -RemoveBackupsOlderThan: do not combine them with -Mode Apply.'
+        return $text.ModeApplyConflict
     }
 
     if ($Policy -and $Modular -and -not $Review -and [string]::IsNullOrWhiteSpace($ApplyPlan)) {
-        if ($bg) { return 'Изберете -Policy или -Modular поотделно, или използвайте -Review за комбиниран преглед.' }
-        return 'Choose -Policy or -Modular separately, or use -Review for a combined run.'
+        return $text.ModePolicyAndModular
     }
 
     return $null
@@ -948,7 +755,7 @@ function Confirm-HardeningRollbackBackup {
         [string[]]$KnownProviders,
         [ValidateSet('en', 'bg')][string]$Language = 'en'
     )
-    $bg = ($Language -eq 'bg')
+    $text = Get-HardeningStringTable -Name 'Backup' -Language $Language
     $stub = [pscustomobject]@{
         Engine = $Engine
         Path   = $Path
@@ -957,11 +764,7 @@ function Confirm-HardeningRollbackBackup {
     $check = Test-HardeningBackupIntegrity -Backup $stub -KnownProviders $KnownProviders -Language $Language
     if (-not $check.IsValid) {
         $listText = (@($check.Problems) -join "`n - ")
-        $errMsg = if ($bg) {
-            "Проверката за цялост на архива '$Path' се провали — Rollback е прекратен без промени:`n - $listText"
-        } else {
-            "Backup integrity check failed for '$Path' - Rollback aborted with no changes:`n - $listText"
-        }
+        $errMsg = $text.RollbackCheckFailed -f $Path, "`n - $listText"
         throw $errMsg
     }
     return $check

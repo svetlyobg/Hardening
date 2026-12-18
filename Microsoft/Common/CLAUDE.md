@@ -51,4 +51,6 @@ Thin wrappers (Windows 10, 11, Server 2016/2019/2022/2025) that differ only in `
 
 ## Output and localization
 
+String tables live in `Localization/<en-US|bg-BG>/<Name>.psd1` and are loaded with `Get-HardeningStringTable -Name <Name> -Language $Language` (`Get-HardeningString.ps1`) into a variable named `$text`; keys are used as `$text.Key` with `-f` placeholders. Bulgarian tables are UTF-8 with BOM. So far only `Get-HardeningBackup.ps1` uses them; the other scripts still branch inline (issue #13).
+
 All engines take `-Language en|bg`: console messages, table headers, status labels (`OK`/`ОК`, `DIFF`/`РАЗЛИКА`, `APPLIED`/`ПРИЛОЖЕНО`, `FAILED`/`НЕУСПЕШНО`) and policy values are translated; internal state values stay English. Traffic-light colors: Green OK/APPLIED, Yellow DIFF, Red FAILED.
