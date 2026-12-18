@@ -12,6 +12,7 @@ PowerShell tooling that audits and hardens Windows against the DISA STIG. No bui
 | `Microsoft/Common/Providers/` | modular providers (Service, Feature, Firewall, Defender, IIS, Exchange, SQL, MySQL, ...) | `Microsoft/Common/Providers/CLAUDE.md` |
 | `Microsoft/Baselines/<Name>/` | OS-independent overlay STIGs (Firewall, Defender, browsers, Office, IIS, SQL, ...) | `Microsoft/Baselines/CLAUDE.md` |
 | `Microsoft/EntraID/` | standalone read-only Entra ID STIG V1R2 audit (`Invoke-EntraAudit.ps1` + `entra-stig-rules.csv`: 10 rules `ENTR-ID-000030`–`ENTR-ID-003350`, `Invoke-MgGraphRequest` with read-only scopes, `-ReportDir` → `Common/Export-HardeningReport.ps1`) | - |
+| `Microsoft/M365/` | offline CISA ScubaGear 2.0 JSON importer (`Import-ScubaResults.ps1`: converts `Results.*` to report rows, ignores `Raw`, `-ReportDir` → `Common/Export-HardeningReport.ps1`; tested on sample data only) | - |
 | `tests/` | Pester 5 unit tests; `tests/vm/` live VM round trip | `tests/CLAUDE.md` |
 | `docs/` | screenshots, `VM-TESTING.md`, `wiki/` (GitHub Wiki source: edit here, then publish to the wiki repo) | - |
 | `files/` | official DISA STIG zips (`U_*_VxRy_*.zip`) | - |
